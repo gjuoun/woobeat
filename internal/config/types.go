@@ -125,7 +125,7 @@ func ParseKeepalive(s string) (Keepalive, error) {
 // Seconds returns k as an int.
 func (k Keepalive) Seconds() int { return int(k) }
 
-// UnwrapPort is kept for symmetry with netip-style helpers.
+// Uint16 returns k as a plain uint16.
 func (k Keepalive) Uint16() uint16 { return uint16(k) }
 
 // ProcessName is an OS process name for per-app routing ("chrome.exe",
