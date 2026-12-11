@@ -13,17 +13,31 @@ const usage = `labctl: experimental WireGuard client backend (up|down|serve)
   labctl serve [-addr ADDR] run the local control API (default 127.0.0.1:9127)
 `
 
+// exitNeedsRoot tells callers "this is not broken, it just needs sudo".
+const exitNeedsRoot = 77
+
 func main() {
-	if len(os.Args) < 2 {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) == 0 {
 		fmt.Print(usage)
-		return
+		return 0
 	}
-	switch os.Args[1] {
+	switch args[0] {
+	case "up":
+		return cmdUp(args[1:])
+	case "down":
+		return cmdDown(args[1:])
+	case "serve":
+		return cmdServe(args[1:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
+		return 0
 	default:
-		fmt.Printf("labctl: %q is not implemented yet\n\n", os.Args[1])
-		fmt.Print(usage)
-		os.Exit(2)
+		fmt.Fprintf(os.Stderr, "labctl: %q is not a subcommand\n\n", args[0])
+		fmt.Fprint(os.Stderr, usage)
+		return 2
 	}
 }

@@ -1,0 +1,117 @@
+// Package-level helpers that turn a routing decision into privileged BSD/macOS
+// commands. Every command is printed before it runs, so a bring-up is auditable
+// from the log alone.
+package wg
+
+import (
+	"fmt"
+	"io"
+	"net/netip"
+	"os/exec"
+	"strings"
+)
+
+// Commander runs one external command. Tests substitute a recorder.
+type Commander func(name string, args ...string) error
+
+// Runner executes privileged network commands and audits them.
+type Runner struct {
+	Out io.Writer
+	Run Commander
+}
+
+// NewRunner returns a Runner that really executes commands, echoing them to out.
+func NewRunner(out io.Writer) *Runner {
+	return &Runner{
+		Out: out,
+		Run: func(name string, args ...string) error {
+			cmd := exec.Command(name, args...)
+			cmd.Stdout = out
+			cmd.Stderr = out
+			return cmd.Run()
+		},
+	}
+}
+
+func (r *Runner) exec(name string, args ...string) error {
+	if r.Out != nil {
+		fmt.Fprintf(r.Out, "run: %s %s\n", name, strings.Join(args, " "))
+	}
+	if r.Run == nil {
+		return nil
+	}
+	if err := r.Run(name, args...); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+// SetAddress configures the interface address, the way wg-quick does on macOS:
+// the same address is given as the peer destination, and the CIDR length
+// becomes a hex netmask, which makes the kernel add the connected route.
+func (r *Runner) SetAddress(iface string, addr netip.Prefix) error {
+	if !addr.Addr().Is4() {
+		return fmt.Errorf("interface address %s: only IPv4 is supported this round", addr)
+	}
+	a := addr.Addr().String()
+	return r.exec("ifconfig", iface, "inet", a, a, "netmask", netmaskHex(addr.Bits()), "up")
+}
+
+// AddRoute sends prefix through iface.
+func (r *Runner) AddRoute(iface string, prefix netip.Prefix) error {
+	return r.exec("route", routeArgs("add", iface, prefix)...)
+}
+
+// DeleteRoute removes the route for prefix. The interface is optional for
+// deletion on macOS, so it is left out: a stale route is removable even when
+// the interface is already gone.
+func (r *Runner) DeleteRoute(iface string, prefix netip.Prefix) error {
+	return r.exec("route", routeArgs("delete", "", prefix)...)
+}
+
+func routeArgs(op, iface string, prefix netip.Prefix) []string {
+	p := prefix.Masked()
+	args := []string{"-n", op}
+	if p.Addr().Is6() {
+		args = append(args, "-inet6", "-net", p.String())
+	} else {
+		args = append(args, "-net", p.Addr().String(), "-netmask", netmaskDotted(p.Bits()))
+	}
+	if iface != "" {
+		args = append(args, "-interface", iface)
+	}
+	return args
+}
+
+// netmaskHex renders a prefix length as the hex netmask ifconfig wants, e.g.
+// 24 -> 0xffffff00.
+func netmaskHex(bits int) string {
+	return fmt.Sprintf("0x%08x", mask32(bits))
+}
+
+// netmaskDotted renders a prefix length as a dotted netmask, e.g. 24 ->
+// 255.255.255.0.
+func netmaskDotted(bits int) string {
+	m := mask32(bits)
+	return fmt.Sprintf("%d.%d.%d.%d", byte(m>>24), byte(m>>16), byte(m>>8), byte(m))
+}
+
+// isRouteExists reports the "route already installed" case, which route(8)
+// signals with EEXIST. Treating it as success keeps bring-up idempotent.
+func isRouteExists(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "File exists") || strings.Contains(msg, "EEXIST")
+}
+
+func mask32(bits int) uint32 {
+	if bits <= 0 {
+		return 0
+	}
+	if bits >= 32 {
+		return 0xffffffff
+	}
+	return ^uint32(0) << (32 - bits)
+}
