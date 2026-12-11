@@ -2,6 +2,7 @@ package config
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,6 +72,31 @@ PersistentKeepalive = 25
 	}
 	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "DNS") {
 		t.Errorf("Warnings = %v, want one DNS warning", cfg.Warnings)
+	}
+}
+
+func TestParseAccumulatesRepeatedAllowedIPs(t *testing.T) {
+	src := `[Interface]
+Address = 10.191.0.2/24
+PrivateKey = ` + privKey + `
+
+[Peer]
+PublicKey = ` + peerKey + `
+Endpoint = 127.0.0.1:51820
+AllowedIPs = 10.0.0.0/8
+AllowedIPs = 192.168.0.0/16
+`
+	cfg, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	got := cfg.Peers[0].AllowedIPs.Prefixes()
+	want := []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("192.168.0.0/16"),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("AllowedIPs = %v, want the union of both lines %v", got, want)
 	}
 }
 

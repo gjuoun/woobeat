@@ -228,7 +228,9 @@ func parsePeerField(p *Peer, field, key, value string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", field, err)
 		}
-		list, err := NewPrefixList(prefixes)
+		// wg-quick lets a peer list AllowedIPs on several lines; the union
+		// re-runs NewPrefixList so the merged set stays masked and deduped.
+		list, err := NewPrefixList(append(p.AllowedIPs.Prefixes(), prefixes...))
 		if err != nil {
 			return fmt.Errorf("%s: %w", field, err)
 		}
