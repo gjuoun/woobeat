@@ -1,0 +1,10 @@
+# generated secrets and local configs — must exist before any key-generating script runs
+configs/*.conf
+!configs/*.example
+*.key
+.env
+
+# local build artifacts
+/labctl
+/bin/
+*.test
