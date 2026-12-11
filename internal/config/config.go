@@ -72,6 +72,8 @@ type Config struct {
 	Addresses  []netip.Prefix
 	PrivateKey Key
 	MTU        int
+	// ListenPort is the UDP port the device binds; 0 lets the kernel choose.
+	ListenPort int
 	Peers      []Peer
 	// Warnings are non-fatal remarks (today: an ignored DNS line).
 	Warnings []string
@@ -176,6 +178,15 @@ func parseInterfaceField(cfg *Config, key, value string) error {
 			return fmt.Errorf("interface.PrivateKey: %w", err)
 		}
 		cfg.PrivateKey = k
+	case "ListenPort":
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return fmt.Errorf("interface.ListenPort: %q is not a number", value)
+		}
+		if n < 0 || n > 65535 {
+			return fmt.Errorf("interface.ListenPort: %d is outside 0-65535", n)
+		}
+		cfg.ListenPort = n
 	case "MTU":
 		mtu, err := strconv.Atoi(value)
 		if err != nil {

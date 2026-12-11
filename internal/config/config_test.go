@@ -47,6 +47,9 @@ PersistentKeepalive = 25
 	if cfg.MTU != 1408 {
 		t.Errorf("MTU = %d, want 1408", cfg.MTU)
 	}
+	if cfg.ListenPort != 0 {
+		t.Errorf("ListenPort = %d, want 0 (unset)", cfg.ListenPort)
+	}
 	if len(cfg.Peers) != 1 {
 		t.Fatalf("Peers = %d, want 1", len(cfg.Peers))
 	}
@@ -124,6 +127,11 @@ func TestParseNegatives(t *testing.T) {
 			name: "bad address cidr",
 			src:  "[Interface]\nAddress = 10.191.0.2\nPrivateKey = " + privKey + "\n",
 			want: "interface.Address",
+		},
+		{
+			name: "bad listen port",
+			src:  "[Interface]\nAddress = 10.191.0.2/24\nPrivateKey = " + privKey + "\nListenPort = 99999\n",
+			want: "interface.ListenPort",
 		},
 		{
 			name: "bad mtu",
