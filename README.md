@@ -1,34 +1,59 @@
 # wireguard-lab
 
-Experimental WireGuard client backend for macOS, built to be read and modified: a Go module
-that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a wg-quick style
-config file, creates a \`utun\` interface, and routes traffic by destination CIDR
-(tunnel CIDRs go through the tunnel, everything else stays direct).
+Experimental WireGuard client backend for macOS, built to be read and modified: a Go
+module that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a wg-quick
+style config file, creates a `utun` interface, routes by destination CIDR (tunnel
+CIDRs go through the tunnel, everything else stays direct), and exposes a local control
+API skeleton.
 
-Status: skeleton under active build (see \`docs/\` and \`experiments/\`). No protocol is
-invented here: the data plane is the stock WireGuard protocol implementation, and
-censorship resistance is left to an outer carrier measured in \`experiments/\`.
+No protocol is invented here. The data plane is the stock WireGuard protocol
+implementation; censorship resistance is left to an outer carrier, measured rather than
+assumed (`experiments/`).
 
-## Layout
+## Architecture
 
-- \`cmd/labctl\` — the CLI: \`up\`, \`down\`, \`serve\`.
-- \`internal/config\` — wg-quick \`.conf\` parser (\`[Interface]\` / \`[Peer]\`).
-- \`internal/wg\` — embedded wireguard-go device, utun bring-up, CIDR routes, state file.
-- \`internal/rules\` — destination-CIDR split decisions and the per-app hook interface.
-- \`internal/api\` — local control API (\`/healthz\` today, draft in \`docs/control-api.md\`).
-- \`experiments/\` — measured notes; numbers come from runs on this machine, not from docs.
+```
+configs/*.conf  ──▶ internal/config ──▶ internal/wg.Device ──▶ wireguard-go (UDP, MIT)
+(wg-quick style)        (parse+validate)        │
+                                                ├── utun<N> interface (TUN, needs root)
+                                                └── internal/wg/routes.go
+                                                      ifconfig / route add per CIDR
+
+                 internal/rules: tunnel CIDR set ──▶ Route | Direct (longest prefix)
+
+                 internal/api: GET /healthz  (labctl serve, no root)
+```
+
+Data flow of one packet: the kernel hands the utun a packet the OS decided to send
+through the interface (that decision is the route table installed at bring-up) →
+wireguard-go encrypts and sends it over UDP to the peer endpoint → the reply is
+decrypted and written back to the utun → the kernel delivers it to the socket that
+asked. Anything without a route keeps following the default route, so "direct" traffic
+is untouched by construction rather than by policy code.
+
+Layout:
+
+- `cmd/labctl` — CLI: `up`, `down`, `serve`.
+- `internal/config` — wg-quick `.conf` parser (`[Interface]` / `[Peer]`), field-named errors.
+- `internal/wg` — embedded device, UAPI conversion, utun bring-up, routes, state file.
+- `internal/rules` — destination-CIDR decisions, per-app hook interface.
+- `internal/api` — control API (`/healthz` implemented; draft in `docs/control-api.md`).
+- `docs/rules.md` — matching semantics, platform status, macOS limits.
+- `experiments/` — notes with measured numbers, including the parts that are blocked.
 
 ## Running
 
-Bringing a tunnel up needs root (the \`utun\` device and \`route\` changes are privileged):
+Bringing a tunnel up needs root: the `utun` device, its address and the route
+entries are all privileged.
 
 ```sh
-sudo ./labctl up -c configs/lab.conf   # foreground; Ctrl-C tears down routes + device
-sudo ./labctl down                     # or tear down from the recorded state file
+go build -o labctl ./cmd/labctl
+sudo ./labctl up -c configs/lab.conf    # foreground; Ctrl-C removes routes and closes the interface
+sudo ./labctl down                      # or tear down what the state file records
 ```
 
-Non-root runs never fail silently: they print the reason and the exact command to run, then
-exit \`77\` so scripts can tell "needs sudo" apart from "broken".
+Non-root runs never fail silently: they print why and the exact command to run, then exit
+`77` so a script can tell "needs sudo" apart from "broken".
 
 The control API needs no privileges:
 
@@ -37,11 +62,72 @@ The control API needs no privileges:
 curl -s http://127.0.0.1:9127/healthz   # {"status":"ok"}
 ```
 
-## Gate
+Config format is the wg-quick one, so existing client configs work unchanged;
+`configs/sample.conf.example` is a template, and `configs/*.conf` is gitignored because
+it holds keys.
+
+## Embedding wireguard-go vs bridging through a proxy
+
+The chosen path is **embedding**: wireguard-go's `device.Device` takes a `tun.Device`,
+so the client owns the interface and the crypto in one process, with no extra socket
+hop and no userspace socks bridge to babysit.
+
+Evidence gathered this round:
+
+- Handshake and data plane are proven hermetically, without root: two embedded devices
+  talk over a real 127.0.0.1 UDP socket, an ICMP echo goes in one TUN and comes back out
+  the other, and the client records a non-zero `last_handshake_time_sec`
+  (`internal/wg/integration_test.go`).
+- The exact privileged commands the macOS path issues are asserted by tests
+  (`internal/wg/routes_test.go`): `ifconfig utun<N> inet <addr> <addr> netmask 0xffffff00 up`
+  plus `route -n add -net <cidr> -netmask <mask> -interface utun<N>` per tunnel CIDR that is
+  not the interface's own subnet.
+- The privileged bring-up itself was **not executed** during the build run: `sudo` is not
+  passwordless on this machine and the run was non-interactive. `experiments/e2e-2026-12-11.md`
+  records the blocker and the exact command to finish it. Nothing about that step is
+  claimed as verified.
+
+The documented fallbacks, if embedding is blocked on a host, are **wireproxy**
+(userspace WireGuard + SOCKS, ISC) or **tun2socks**. Both trade a socket hop and a
+process for the privilege requirement. They are not implemented, and no evidence here
+suggests they were needed — the blocker above is a build-run permission limit, not a
+technical failure. **boringtun** (Rust, BSD-3-Clause) stays a recorded alternative for a
+future evaluation; it is not built this round.
+
+## Per-app routing
+
+`internal/rules.AppMatcher` is the hook; the shipped implementation never matches, so
+CIDR decides everything. macOS has no reliable process-level mechanism for a `utun`
+(no supported "which process owns this packet" API; `pf` and routing hacks leak). Windows is
+the only desktop platform with shipped per-app splitting, via WireSock or TunnlTo, and
+Android's per-app is the platform `VpnService` list. Details and sources: `docs/rules.md`.
+
+## Experiments
+
+Measured on this machine, never copied from docs:
+
+- `experiments/compare-2026-12-11.md` — raw WireGuard vs WireGuard over a vless + websocket
+  + TLS carrier, 64KiB HTTP payload, 20 samples per path: A avg 1.8ms / p95 2.0ms,
+  B avg 2.5ms / p95 2.7ms. Both legs are loopback, so this is carrier overhead, not a
+  censorship-resistance result. The REALITY variant is written down but not run (needs a
+  reachable public cover site).
+- `experiments/e2e-2026-12-11.md` — the docker WireGuard node provisions and is ready; the
+  privileged ping/teardown half is pending with the exact command.
+
+Gate:
 
 ```sh
 go build ./... && go vet ./... && go test ./... && gofmt -l .   # gofmt prints nothing
 ```
+
+## Roadmap
+
+1. Run the privileged steps on a machine where sudo is available (`tun-smoke.sh`, then
+   `e2e-wg.sh`) and fill in the pending numbers.
+2. NSH frontend over the control API in `docs/control-api.md`; decide HTTP vs unix socket
+   and land the token check with the first mutating endpoint.
+3. Evaluate boringtun as a Rust data plane if the Go runtime becomes a constraint.
+4. REALITY on a real node with a cover site, replacing the WSS-only comparison.
 
 ## License provenance
 
@@ -49,11 +135,12 @@ This repository is MIT. Components it links against or shells out to keep their 
 
 | Component | License | How it is used here |
 |---|---|---|
-| wireguard-go (\`golang.zx2c4.com/wireguard\`) | MIT | linked into \`labctl\` as the data plane |
-| wireguard-tools (\`wg\`, \`wg-quick\`) | GPL-2.0 | config format only; invoked inside the throwaway e2e container |
-| sing-box | GPL-3.0 (incl. upstream) | external experiment binary only — never linked, never committed |
-| boringtun | BSD-3-Clause | documented Rust alternative, not built this round |
-| wireproxy | ISC | documented downgrade path if embedding TUN is blocked on the host |
+| wireguard-go (`golang.zx2c4.com/wireguard`, pinned `v0.0.0-20261024220952-b3bc704ef0ee`) | MIT | linked into `labctl` as the entire data plane |
+| wireguard-tools (`wg`, `wg-quick`) | GPL-2.0 | config format only; `wg genkey` runs inside the throwaway e2e container, never linked |
+| sing-box | GPL-3.0-or-later | external experiment binary in `/tmp`, never linked, never committed — used only for the carrier comparison |
+| boringtun | BSD-3-Clause | documented Rust alternative, not built |
+| wireproxy | ISC | documented downgrade path if TUN bring-up is blocked |
 
-GPL components stay quarantined in the experiment layer or inside disposable containers; the
-core (\`cmd/\`, \`internal/\`) links only MIT code.
+GPL components stay quarantined: the core (`cmd/`, `internal/`) links only MIT code, and GPL
+binaries live in the experiment layer or inside disposable containers. Nothing GPL is
+vendored into this repository.

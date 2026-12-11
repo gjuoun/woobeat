@@ -55,3 +55,30 @@ Net effect this round: per-app is an interface plus this documentation, not a
 feature. On macOS the honest answer is "route by destination only"; anyone
 needing process-level splitting on Windows should be pointed at WireSock or
 TunnlTo rather than at a from-scratch reimplementation.
+
+## Other platforms
+
+macOS is the only bring-up implemented this round: `internal/wg/tun_darwin.go` creates the
+interface with wireguard-go's `tun.CreateTUN` and configures it with `ifconfig` /
+`route`. On other platforms `internal/wg/tun_other.go` returns
+"implemented for macOS only this round", so a Linux or Windows build compiles and fails
+loudly instead of half-working.
+
+What a port needs:
+
+| Platform | Interface | Address | Routes | Notes |
+|---|---|---|---|---|
+| macOS (done) | `utun<N>` via `tun.CreateTUN("utun", mtu)` | `ifconfig utun<N> inet <addr> <addr> netmask <hex>` | `route -n add -net <cidr> -netmask <mask> -interface utun<N>` | `ifconfig` also creates the connected route for the interface subnet, so that CIDR is skipped |
+| Linux | `/dev/net/tun` (`tun.CreateTUN`) | `ip addr add <cidr> dev tun<N>` | `ip route add <cidr> dev tun<N>` | needs `CAP_NET_ADMIN`/root; `ip rule` is the lever for policy routing |
+| Windows | Wintun (`golang.zx2c4.com/wintun`) | adapter address via `netsh`/WinAPI | `route add` / WFP | only platform with a viable per-app story, via WireSock/TunnlTo, not via `utun`-style routing |
+
+## macOS implementation status (this round)
+
+- Interface creation, address assignment and per-CIDR routes: implemented, with the exact
+  command lines asserted by `internal/wg/routes_test.go`.
+- Privileged bring-up end-to-end: **not yet executed** — see
+  `experiments/e2e-2026-12-11.md`. The blocker is non-passwordless `sudo` in the build
+  environment, not a design failure.
+- Split routing decision logic: implemented and covered by `internal/rules` tests
+  (longest prefix, default direct, IPv6, no-match).
+

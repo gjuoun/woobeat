@@ -58,3 +58,12 @@ The acceptance criterion is "one runnable health check plus a written interface
 definition". Mutating endpoints need the privilege story solved first (`up` is
 root-only, while `serve` is not), and that decision belongs with the daemon design, not
 with a skeleton.
+
+## Implementation status
+
+| Piece | State |
+|---|---|
+| `GET /healthz` | implemented in `internal/api/server.go`, covered by `internal/api/server_test.go`, exercised end to end by the healthz smoke script (`labctl serve` → curl → stop) |
+| everything else in the endpoint table | draft only — no handlers exist, and `labctl serve` exposes nothing but `/healthz` |
+| bearer token | draft only — no token file is written yet, so the API is unauthenticated and loopback-only |
+
