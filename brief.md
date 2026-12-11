@@ -1,4 +1,4 @@
-# brief: wireguard-lab —— 实验性自研 VPN 后端（可二次开发，不发明新协议）
+# brief: wirebang —— 实验性自研 VPN 后端（可二次开发，不发明新协议）
 
 日期：2026-12-11。发起人：Jun。前置调研（已完成，先读）：
 - /tmp/wireguard-mesh-research-2026-12-11/research.md（mesh 产品分流能力结论）
@@ -18,7 +18,7 @@
 4. 管理面接口预留：给以后 NSH 前端用的本地控制 API 草案（HTTP 或 unix socket，二选一写进设计文档），本轮只落接口定义与一个健康检查端点，不做全套 CRUD。
 
 ## 约束
-- ~/code/gjuoun/wireguard-lab 新建 repo，第三方参考代码 clone 到 ~/code/<org>/<repo> 不进本 repo（Jun 的既有规约），实验对照二进制不入库。
+- ~/code/gjuoun/wirebang 新建 repo，第三方参考代码 clone 到 ~/code/<org>/<repo> 不进本 repo（Jun 的既有规约），实验对照二进制不入库。
 - 不留 .bak 备份文件；改动直接做完读回复核。
 - 本机已装 Go 1.27.1、Rust 1.100；mihomo/sing-box 本机未装，对照实验需要时自行下载到 ~/code 或 /tmp，不要提交二进制。
 - macOS arm64 本机验证 TUN 需要管理员权限时，脚本要显式提示，不要静默失败；跑不通就在实验笔记里如实记录阻塞点与错误原文。

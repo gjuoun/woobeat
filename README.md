@@ -1,4 +1,4 @@
-# wireguard-lab
+# wirebang
 
 Experimental WireGuard client backend for macOS, built to be read and modified: a Go
 module that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a wg-quick

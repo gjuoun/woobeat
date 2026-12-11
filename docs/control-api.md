@@ -34,7 +34,7 @@ Unknown paths return `404` with a JSON error body, never an HTML page.
 Loopback HTTP is reachable by any local process, so the draft is:
 
 - On first start, `labctl serve` writes a random 32-byte token to
-  `~/.config/wireguard-lab/token` (mode `0600`).
+  `~/.config/wirebang/token` (mode `0600`).
 - Clients send `Authorization: Bearer <token>`.
 - Missing/incorrect token → `401` with a JSON error body.
 - `GET /healthz` stays unauthenticated: it must be usable as a liveness probe

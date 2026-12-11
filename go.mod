@@ -1,4 +1,4 @@
-module wireguard-lab
+module wirebang
 
 go 1.23.1
 

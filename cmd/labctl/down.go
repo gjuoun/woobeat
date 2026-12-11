@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"wireguard-lab/internal/wg"
+	"wirebang/internal/wg"
 )
 
 func cmdDown(args []string) int {

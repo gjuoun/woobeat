@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"wireguard-lab/internal/api"
+	"wirebang/internal/api"
 )
 
 func cmdServe(args []string) int {

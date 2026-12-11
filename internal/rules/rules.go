@@ -13,7 +13,7 @@ import (
 	"slices"
 	"sort"
 
-	"wireguard-lab/internal/config"
+	"wirebang/internal/config"
 )
 
 // Decision is what to do with one destination.

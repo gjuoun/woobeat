@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"wireguard-lab/internal/config"
+	"wirebang/internal/config"
 )
 
 // ErrUnsupported reports that this build has no TUN bring-up for the platform.

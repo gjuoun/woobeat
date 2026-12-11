@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"wireguard-lab/internal/config"
+	"wirebang/internal/config"
 )
 
 // TestLoopbackTunnelICMPEcho proves handshake *and* data plane without root or
@@ -86,7 +86,7 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 	const (
 		icmpID  = 0x4c42
 		icmpSeq = 7
-		payload = "wireguard-lab loopback"
+		payload = "wirebang loopback"
 	)
 
 	request := icmpEchoRequest(netip.MustParseAddr("10.191.0.2"), netip.MustParseAddr("10.191.0.1"),

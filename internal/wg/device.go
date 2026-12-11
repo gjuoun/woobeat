@@ -14,7 +14,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
-	"wireguard-lab/internal/config"
+	"wirebang/internal/config"
 )
 
 // Device is an embedded wireguard-go device bound to a TUN interface.

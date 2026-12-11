@@ -1,4 +1,4 @@
-// Command labctl is the experimental WireGuard client backend for wireguard-lab.
+// Command labctl is the experimental WireGuard client backend for wirebang.
 package main
 
 import (

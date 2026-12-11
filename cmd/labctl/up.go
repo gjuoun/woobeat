@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"wireguard-lab/internal/config"
-	"wireguard-lab/internal/wg"
+	"wirebang/internal/config"
+	"wirebang/internal/wg"
 )
 
 func cmdUp(args []string) int {

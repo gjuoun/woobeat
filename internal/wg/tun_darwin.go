@@ -10,7 +10,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"wireguard-lab/internal/config"
+	"wirebang/internal/config"
 )
 
 // ErrNeedsRoot is returned when an operation needs privileges it does not have.
