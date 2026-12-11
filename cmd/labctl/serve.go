@@ -1,12 +1,58 @@
 package main
 
 import (
+	"context"
+	"flag"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"wireguard-lab/internal/api"
 )
 
-// cmdServe is filled in by the control-API step; until then it is explicit.
 func cmdServe(args []string) int {
-	fmt.Fprintln(os.Stderr, "labctl: serve is not implemented yet")
-	return 2
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	addr := fs.String("addr", api.DefaultAddr, "listen address (host:port)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: serve: %v\n", err)
+		return 1
+	}
+	srv := api.NewServer(*addr)
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(signals)
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+	fmt.Printf("labctl: control api listening on http://%s\n", ln.Addr().String())
+
+	select {
+	case sig := <-signals:
+		fmt.Printf("labctl: %s, shutting down\n", sig)
+	case err := <-serveErr:
+		if err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "labctl: serve: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: serve: shutdown: %v\n", err)
+		return 1
+	}
+	return 0
 }

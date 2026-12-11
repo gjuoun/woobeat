@@ -1,0 +1,60 @@
+// Package api is the local control API the future NSH frontend will talk to.
+//
+// This round ships the transport decision plus one real endpoint (GET /healthz);
+// the rest of the surface is a draft in docs/control-api.md.
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+// DefaultAddr is where `labctl serve` listens unless -addr overrides it.
+const DefaultAddr = "127.0.0.1:9127"
+
+// Handler returns the control API routes.
+func Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", healthz)
+	mux.HandleFunc("/", notFound)
+	return mux
+}
+
+// NewServer builds an http.Server for the API bound to addr.
+func NewServer(addr string) *http.Server {
+	return &http.Server{Addr: addr, Handler: Handler()}
+}
+
+func healthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeJSON(w, http.StatusMethodNotAllowed, errorBody("method not allowed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, statusBody{Status: "ok"})
+}
+
+func notFound(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusNotFound, errorBody("unknown endpoint: "+r.URL.Path+" (see docs/control-api.md)"))
+}
+
+type statusBody struct {
+	Status string `json:"status"`
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+func errorBody(msg string) errorResponse { return errorResponse{Error: msg} }
+
+func writeJSON(w http.ResponseWriter, code int, body any) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		http.Error(w, `{"error":"encoding failed"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	w.Write(append(b, '\n'))
+}
