@@ -111,6 +111,21 @@ func TestMalformedCIDRClassifiesAsErrInvalidPrefix(t *testing.T) {
 	}
 }
 
+func TestPrefixesReturnsDefensiveCopy(t *testing.T) {
+	list, err := NewPrefixList([]netip.Prefix{
+		netip.MustParsePrefix("10.191.0.0/24"),
+		netip.MustParsePrefix("198.18.77.0/24"),
+	})
+	if err != nil {
+		t.Fatalf("NewPrefixList: %v", err)
+	}
+	got := list.Prefixes()
+	got[0] = netip.MustParsePrefix("0.0.0.0/0")
+	if list.Prefixes()[0] != netip.MustParsePrefix("10.191.0.0/24") {
+		t.Errorf("Prefixes() aliased the backing slice: list is now %v", list.Prefixes())
+	}
+}
+
 func mustReader(t *testing.T, s string) *strings.Reader {
 	t.Helper()
 	return strings.NewReader(s)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -198,8 +199,11 @@ func NewAddressList(raw []netip.Prefix) (PrefixList, error) {
 	return out, nil
 }
 
-// Prefixes returns the underlying slice (treat as read-only).
-func (l PrefixList) Prefixes() []netip.Prefix { return []netip.Prefix(l) }
+// Prefixes returns a copy of the underlying prefixes. The list is meant to
+// be immutable after construction; returning a copy means a caller cannot
+// mutate the stored prefixes through the returned slice, matching what
+// rules.RuleSet.Prefixes already does.
+func (l PrefixList) Prefixes() []netip.Prefix { return slices.Clone([]netip.Prefix(l)) }
 
 // Len reports how many prefixes the list holds.
 func (l PrefixList) Len() int { return len(l) }
