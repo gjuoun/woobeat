@@ -17,17 +17,22 @@ import (
 func cmdServe(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	addr := fs.String("addr", api.DefaultAddr, "listen address (host:port)")
+	addrFlag := fs.String("addr", api.DefaultAddr.String(), "listen address (host:port)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	ln, err := net.Listen("tcp", *addr)
+	addr, err := api.ParseAddr(*addrFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: serve: %v\n", err)
+		return 2
+	}
+	ln, err := net.Listen("tcp", addr.String())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: serve: %v\n", err)
 		return 1
 	}
-	srv := api.NewServer(*addr)
+	srv := api.NewServer(addr)
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)

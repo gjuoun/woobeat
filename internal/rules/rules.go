@@ -7,8 +7,13 @@
 package rules
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
+
+	"wireguard-lab/internal/config"
 )
 
 // Decision is what to do with one destination.
@@ -32,42 +37,54 @@ func (d Decision) String() string {
 	}
 }
 
-// RuleSet holds the tunnel CIDRs, longest prefix first.
+// ErrInvalidPrefix is returned when a rule is built from a malformed CIDR,
+// so the caller can tell "bad input" from other failures with errors.Is.
+var ErrInvalidPrefix = errors.New("rules: invalid prefix")
+
+// RuleSet holds the tunnel CIDRs, longest prefix first. It is immutable
+// after New: callers share it without copying.
 type RuleSet struct {
 	prefixes []netip.Prefix
 }
 
-// New builds a RuleSet from tunnel CIDRs (typically the union of every peer's
-// AllowedIPs). The slice is copied and sorted by prefix length, longest first,
-// and host bits are masked off.
-func New(cidrs []netip.Prefix) *RuleSet {
-	prefixes := make([]netip.Prefix, 0, len(cidrs))
-	seen := make(map[netip.Prefix]bool, len(cidrs))
+// New builds a RuleSet from tunnel CIDRs (typically the union of every
+// peer's AllowedIPs). Prefixes are validated, masked, de-duplicated and
+// sorted longest-first. An invalid prefix is an error rather than a silent
+// drop: routing surprises must be loud at construction time.
+func New(cidrs []netip.Prefix) (*RuleSet, error) {
+	out := make([]netip.Prefix, 0, len(cidrs))
+	seen := make(map[netip.Prefix]struct{}, len(cidrs))
 	for _, c := range cidrs {
+		if !c.IsValid() {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, c)
+		}
 		p := c.Masked()
 		if p.Addr().Is4In6() {
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits())
 		}
-		if seen[p] {
+		if _, dup := seen[p]; dup {
 			continue
 		}
-		seen[p] = true
-		prefixes = append(prefixes, p)
+		seen[p] = struct{}{}
+		out = append(out, p)
 	}
-	sort.SliceStable(prefixes, func(i, j int) bool {
-		return prefixes[i].Bits() > prefixes[j].Bits()
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Bits() > out[j].Bits()
 	})
-	return &RuleSet{prefixes: prefixes}
+	return &RuleSet{prefixes: out}, nil
+}
+
+// FromPeerAllowedIPs builds a RuleSet from a peer's validated PrefixList.
+func FromPeerAllowedIPs(list config.PrefixList) (*RuleSet, error) {
+	return New(list.Prefixes())
 }
 
 // Len reports how many distinct tunnel CIDRs the set holds.
 func (r *RuleSet) Len() int { return len(r.prefixes) }
 
-// Prefixes returns the tunnel CIDRs, longest prefix first.
+// Prefixes returns a copy of the tunnel CIDRs, longest prefix first.
 func (r *RuleSet) Prefixes() []netip.Prefix {
-	out := make([]netip.Prefix, len(r.prefixes))
-	copy(out, r.prefixes)
-	return out
+	return slices.Clone(r.prefixes)
 }
 
 // MatchPrefix returns the longest tunnel CIDR containing dst.
@@ -83,8 +100,8 @@ func (r *RuleSet) MatchPrefix(dst netip.Addr) (netip.Prefix, bool) {
 	return netip.Prefix{}, false
 }
 
-// Match decides the path for dst. No matching CIDR means Direct, which is what
-// the kernel does with an empty route table.
+// Match decides the path for dst. No matching CIDR means Direct, which is
+// what the kernel does with an empty route table.
 func (r *RuleSet) Match(dst netip.Addr) Decision {
 	if _, ok := r.MatchPrefix(dst); ok {
 		return Route
@@ -97,12 +114,12 @@ func (r *RuleSet) Match(dst netip.Addr) Decision {
 // implementation would need per platform.
 type AppMatcher interface {
 	// MatchApp reports whether the named process must use the tunnel.
-	MatchApp(processName string) bool
+	MatchApp(config.ProcessName) bool
 }
 
-// NoopAppMatcher is the placeholder: it never matches, so every destination is
-// decided by CIDR alone.
+// NoopAppMatcher is the placeholder: it never matches, so every destination
+// is decided by CIDR alone.
 type NoopAppMatcher struct{}
 
 // MatchApp always returns false.
-func (NoopAppMatcher) MatchApp(string) bool { return false }
+func (NoopAppMatcher) MatchApp(config.ProcessName) bool { return false }

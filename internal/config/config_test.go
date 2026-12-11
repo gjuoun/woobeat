@@ -44,7 +44,7 @@ PersistentKeepalive = 25
 	if cfg.PrivateKey.String() != "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=" {
 		t.Errorf("PrivateKey = %q", cfg.PrivateKey.String())
 	}
-	if cfg.MTU != 1408 {
+	if cfg.MTU != MTU(1408) {
 		t.Errorf("MTU = %d, want 1408", cfg.MTU)
 	}
 	if cfg.ListenPort != 0 {
@@ -57,16 +57,16 @@ PersistentKeepalive = 25
 	if p.PublicKey.String() != "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=" {
 		t.Errorf("PublicKey = %q", p.PublicKey.String())
 	}
-	if !p.HasPresharedKey || p.PresharedKey.String() != "FpCyhws9cxwWoV4xELtfJvjJN+zQVRPISllRWgeopVE=" {
-		t.Errorf("PresharedKey = %q (set=%v)", p.PresharedKey.String(), p.HasPresharedKey)
+	if p.PresharedKey == nil || p.PresharedKey.String() != "FpCyhws9cxwWoV4xELtfJvjJN+zQVRPISllRWgeopVE=" {
+		t.Errorf("PresharedKey = %v", p.PresharedKey)
 	}
-	if p.Endpoint != "127.0.0.1:55120" {
+	if p.Endpoint.String() != "127.0.0.1:55120" {
 		t.Errorf("Endpoint = %q", p.Endpoint)
 	}
-	if len(p.AllowedIPs) != 2 || p.AllowedIPs[1] != netip.MustParsePrefix("0.0.0.0/0") {
+	if len(p.AllowedIPs) != 2 || p.AllowedIPs.Prefixes()[1] != netip.MustParsePrefix("0.0.0.0/0") {
 		t.Errorf("AllowedIPs = %v", p.AllowedIPs)
 	}
-	if p.PersistentKeepalive != 25 {
+	if p.PersistentKeepalive != Keepalive(25) {
 		t.Errorf("PersistentKeepalive = %d, want 25", p.PersistentKeepalive)
 	}
 	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "DNS") {
@@ -96,10 +96,10 @@ AllowedIPs = 192.168.0.0/16
 	if len(cfg.Peers) != 2 {
 		t.Fatalf("Peers = %d, want 2", len(cfg.Peers))
 	}
-	if cfg.Peers[0].Endpoint != "[2606:4700::1]:51820" {
+	if cfg.Peers[0].Endpoint.String() != "[2606:4700::1]:51820" {
 		t.Errorf("ipv6 endpoint = %q", cfg.Peers[0].Endpoint)
 	}
-	if cfg.Peers[1].HasPresharedKey {
+	if cfg.Peers[1].PresharedKey != nil {
 		t.Error("peer 2 should not have a preshared key")
 	}
 	if len(cfg.Warnings) != 0 {

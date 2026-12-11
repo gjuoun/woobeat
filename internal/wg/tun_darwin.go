@@ -38,7 +38,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		return nil, fmt.Errorf("config has no [Interface] Address")
 	}
 
-	tdev, err := tun.CreateTUN("utun", conf.MTU)
+	tdev, err := tun.CreateTUN("utun", conf.MTU.Int())
 	if err != nil {
 		return nil, fmt.Errorf("create utun: %w", err)
 	}

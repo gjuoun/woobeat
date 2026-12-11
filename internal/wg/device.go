@@ -66,22 +66,22 @@ func UAPIFromConfig(conf *config.Config) string {
 	}
 	line("private_key", hex.EncodeToString(conf.PrivateKey.Bytes()))
 	if conf.ListenPort != 0 {
-		line("listen_port", strconv.Itoa(conf.ListenPort))
+		line("listen_port", strconv.Itoa(int(conf.ListenPort)))
 	}
 	line("replace_peers", "true")
 	for _, p := range conf.Peers {
 		line("public_key", hex.EncodeToString(p.PublicKey.Bytes()))
-		if p.HasPresharedKey {
+		if p.PresharedKey != nil {
 			line("preshared_key", hex.EncodeToString(p.PresharedKey.Bytes()))
 		}
-		if p.Endpoint != "" {
-			line("endpoint", p.Endpoint)
+		if !p.Endpoint.IsZero() {
+			line("endpoint", p.Endpoint.Addr())
 		}
 		if p.PersistentKeepalive > 0 {
-			line("persistent_keepalive_interval", strconv.Itoa(p.PersistentKeepalive))
+			line("persistent_keepalive_interval", strconv.Itoa(p.PersistentKeepalive.Seconds()))
 		}
 		b.WriteString("replace_allowed_ips=true\n")
-		for _, prefix := range p.AllowedIPs {
+		for _, prefix := range p.AllowedIPs.Prefixes() {
 			line("allowed_ip", prefix.String())
 		}
 	}
@@ -107,7 +107,7 @@ func DerivePublicKey(sk config.Key) (config.Key, error) {
 func AllowedIPs(conf *config.Config) []netip.Prefix {
 	var out []netip.Prefix
 	for _, p := range conf.Peers {
-		out = append(out, p.AllowedIPs...)
+		out = append(out, p.AllowedIPs.Prefixes()...)
 	}
 	return out
 }

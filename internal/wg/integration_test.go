@@ -27,10 +27,10 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 	serverConf := &config.Config{
 		PrivateKey: srvPriv,
 		MTU:        config.DefaultMTU,
-		ListenPort: port,
+		ListenPort: config.Port(port),
 		Peers: []config.Peer{{
 			PublicKey:  cliPub,
-			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.191.0.2/32")},
+			AllowedIPs: mustPrefixList(t, "10.191.0.2/32"),
 		}},
 	}
 	clientConf := &config.Config{
@@ -38,13 +38,13 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 		MTU:        config.DefaultMTU,
 		Peers: []config.Peer{{
 			PublicKey:  srvPub,
-			Endpoint:   fmt.Sprintf("127.0.0.1:%d", port),
-			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.191.0.1/32")},
+			Endpoint:   mustEndpoint(t, port),
+			AllowedIPs: mustPrefixList(t, "10.191.0.1/32"),
 		}},
 	}
 
-	serverTUN := newFakeTUN("utun-server", config.DefaultMTU)
-	clientTUN := newFakeTUN("utun-client", config.DefaultMTU)
+	serverTUN := newFakeTUN("utun-server", config.DefaultMTU.Int())
+	clientTUN := newFakeTUN("utun-client", config.DefaultMTU.Int())
 
 	server, err := New(serverConf, serverTUN)
 	if err != nil {
@@ -135,6 +135,24 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 		t.Fatalf("client IpcGet never showed a handshake:\n%s", mustIpcGet(t, client))
 	}
 	t.Logf("handshake recorded: %s", hs)
+}
+
+func mustEndpoint(t *testing.T, port int) config.Endpoint {
+	t.Helper()
+	ep, err := config.ParseEndpoint(fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("endpoint: %v", err)
+	}
+	return ep
+}
+
+func mustPrefixList(t *testing.T, s string) config.PrefixList {
+	t.Helper()
+	l, err := config.NewPrefixList([]netip.Prefix{netip.MustParsePrefix(s)})
+	if err != nil {
+		t.Fatalf("prefix list: %v", err)
+	}
+	return l
 }
 
 func genKey(t *testing.T) (priv, pub config.Key) {

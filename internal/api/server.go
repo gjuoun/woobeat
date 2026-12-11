@@ -6,11 +6,27 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 )
 
 // DefaultAddr is where `labctl serve` listens unless -addr overrides it.
-const DefaultAddr = "127.0.0.1:9127"
+const DefaultAddr Addr = "127.0.0.1:9127"
+
+// Addr is a validated listen address. Use ParseAddr; a zero Addr is only the
+// "unset" marker and must not be passed to net.Listen.
+type Addr string
+
+func ParseAddr(s string) (Addr, error) {
+	if _, err := net.ResolveTCPAddr("tcp", s); err != nil {
+		return "", fmt.Errorf("bad listen address %q: %w", s, err)
+	}
+	return Addr(s), nil
+}
+
+// String returns the address.
+func (a Addr) String() string { return string(a) }
 
 // Handler returns the control API routes.
 func Handler() http.Handler {
@@ -21,8 +37,8 @@ func Handler() http.Handler {
 }
 
 // NewServer builds an http.Server for the API bound to addr.
-func NewServer(addr string) *http.Server {
-	return &http.Server{Addr: addr, Handler: Handler()}
+func NewServer(addr Addr) *http.Server {
+	return &http.Server{Addr: addr.String(), Handler: Handler()}
 }
 
 func healthz(w http.ResponseWriter, r *http.Request) {

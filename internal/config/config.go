@@ -14,15 +14,11 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"net"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 )
-
-// DefaultMTU is the WireGuard default used when [Interface] omits MTU.
-const DefaultMTU = 1420
 
 // Key is a 32-byte WireGuard key held in its wire form but rendered as the
 // base64 text wg-quick uses.
@@ -35,10 +31,10 @@ func (k *Key) UnmarshalText(text []byte) error {
 	s := strings.TrimSpace(string(text))
 	raw, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
-		return fmt.Errorf("not base64: %w", err)
+		return fmt.Errorf("%w: not base64: %w", ErrInvalidKey, err)
 	}
 	if len(raw) != 32 {
-		return fmt.Errorf("want 32 bytes, got %d", len(raw))
+		return fmt.Errorf("%w: want 32 bytes, got %d", ErrInvalidKey, len(raw))
 	}
 	copy(k.raw[:], raw)
 	return nil
@@ -60,20 +56,19 @@ func (k Key) IsZero() bool { return k.raw == [32]byte{} }
 // Peer is one [Peer] section.
 type Peer struct {
 	PublicKey           Key
-	PresharedKey        Key
-	HasPresharedKey     bool
-	Endpoint            string
-	AllowedIPs          []netip.Prefix
-	PersistentKeepalive int
+	PresharedKey        *Key
+	Endpoint            Endpoint
+	AllowedIPs          PrefixList
+	PersistentKeepalive Keepalive
 }
 
 // Config is a parsed client configuration.
 type Config struct {
-	Addresses  []netip.Prefix
+	Addresses  PrefixList
 	PrivateKey Key
-	MTU        int
+	MTU        MTU
 	// ListenPort is the UDP port the device binds; 0 lets the kernel choose.
-	ListenPort int
+	ListenPort Port
 	Peers      []Peer
 	// Warnings are non-fatal remarks (today: an ignored DNS line).
 	Warnings []string
@@ -147,14 +142,16 @@ func Parse(r io.Reader) (*Config, error) {
 		return nil, err
 	}
 	if cfg.PrivateKey.IsZero() {
-		return nil, fmt.Errorf("interface.PrivateKey: missing")
+		return nil, fmt.Errorf("interface.PrivateKey: %w: missing", ErrInvalidKey)
 	}
-	if len(cfg.Addresses) == 0 {
-		return nil, fmt.Errorf("interface.Address: missing")
+	addrs, err := NewAddressList(cfg.Addresses.Prefixes())
+	if err != nil {
+		return nil, fmt.Errorf("interface.Address: %w", err)
 	}
+	cfg.Addresses = addrs
 	for i, p := range cfg.Peers {
 		if p.PublicKey.IsZero() {
-			return nil, fmt.Errorf("peer[%d].PublicKey: missing", i)
+			return nil, fmt.Errorf("peer[%d].PublicKey: %w: missing", i, ErrInvalidKey)
 		}
 	}
 	return cfg, nil
@@ -179,21 +176,19 @@ func parseInterfaceField(cfg *Config, key, value string) error {
 		}
 		cfg.PrivateKey = k
 	case "ListenPort":
+		p, err := ParsePort(value, true)
+		if err != nil {
+			return fmt.Errorf("interface.ListenPort: %w", err)
+		}
+		cfg.ListenPort = p
+	case "MTU":
 		n, err := strconv.Atoi(value)
 		if err != nil {
-			return fmt.Errorf("interface.ListenPort: %q is not a number", value)
+			return fmt.Errorf("interface.MTU: %q is not a number: %w", value, ErrInvalidMTU)
 		}
-		if n < 0 || n > 65535 {
-			return fmt.Errorf("interface.ListenPort: %d is outside 0-65535", n)
-		}
-		cfg.ListenPort = n
-	case "MTU":
-		mtu, err := strconv.Atoi(value)
+		mtu, err := NewMTU(n)
 		if err != nil {
-			return fmt.Errorf("interface.MTU: %q is not a number", value)
-		}
-		if mtu < 1280 || mtu > 9100 {
-			return fmt.Errorf("interface.MTU: %d is outside 1280-9100", mtu)
+			return fmt.Errorf("interface.MTU: %w", err)
 		}
 		cfg.MTU = mtu
 	case "DNS":
@@ -221,34 +216,29 @@ func parsePeerField(p *Peer, field, key, value string) error {
 		if err := k.UnmarshalText([]byte(value)); err != nil {
 			return fmt.Errorf("%s: %w", field, err)
 		}
-		p.PresharedKey = k
-		p.HasPresharedKey = true
+		p.PresharedKey = &k
 	case "Endpoint":
-		if err := validateEndpoint(value); err != nil {
+		ep, err := ParseEndpoint(value)
+		if err != nil {
 			return fmt.Errorf("%s: %w", field, err)
 		}
-		p.Endpoint = value
+		p.Endpoint = ep
 	case "AllowedIPs":
 		prefixes, err := parsePrefixes(value)
 		if err != nil {
 			return fmt.Errorf("%s: %w", field, err)
 		}
-		for _, prefix := range prefixes {
-			p.AllowedIPs = append(p.AllowedIPs, prefix.Masked())
-		}
-	case "PersistentKeepalive":
-		if strings.EqualFold(value, "off") {
-			p.PersistentKeepalive = 0
-			return nil
-		}
-		n, err := strconv.Atoi(value)
+		list, err := NewPrefixList(prefixes)
 		if err != nil {
-			return fmt.Errorf("%s: %q is not a number", field, value)
+			return fmt.Errorf("%s: %w", field, err)
 		}
-		if n < 0 || n > 65535 {
-			return fmt.Errorf("%s: %d is outside 0-65535", field, n)
+		p.AllowedIPs = list
+	case "PersistentKeepalive":
+		k, err := ParseKeepalive(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", field, err)
 		}
-		p.PersistentKeepalive = n
+		p.PersistentKeepalive = k
 	default:
 		return fmt.Errorf("%s: unknown key", field)
 	}
@@ -269,22 +259,7 @@ func parsePrefixes(value string) ([]netip.Prefix, error) {
 		out = append(out, p)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no CIDR given")
+		return nil, ErrInvalidPrefix
 	}
 	return out, nil
-}
-
-func validateEndpoint(value string) error {
-	host, port, err := net.SplitHostPort(value)
-	if err != nil {
-		return fmt.Errorf("%q is not host:port: %w", value, err)
-	}
-	if host == "" {
-		return fmt.Errorf("%q has no host", value)
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("%q has a bad port %q", value, port)
-	}
-	return nil
 }
