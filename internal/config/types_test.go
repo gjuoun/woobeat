@@ -99,6 +99,18 @@ func TestParseErrorsAreTyped(t *testing.T) {
 	}
 }
 
+func TestMalformedCIDRClassifiesAsErrInvalidPrefix(t *testing.T) {
+	srcs := []string{
+		"[Interface]\nAddress = 10.191.0.2\nPrivateKey = " + privKey + "\n",
+		"[Interface]\nAddress = 10.191.0.2/24\nPrivateKey = " + privKey + "\n[Peer]\nPublicKey = " + peerKey + "\nAllowedIPs = notacidr\n",
+	}
+	for _, src := range srcs {
+		if _, err := Parse(mustReader(t, src)); !errors.Is(err, ErrInvalidPrefix) {
+			t.Errorf("Parse(%q) err = %v, want wrap ErrInvalidPrefix", src, err)
+		}
+	}
+}
+
 func mustReader(t *testing.T, s string) *strings.Reader {
 	t.Helper()
 	return strings.NewReader(s)

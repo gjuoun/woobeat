@@ -254,7 +254,7 @@ func parsePrefixes(value string) ([]netip.Prefix, error) {
 		}
 		p, err := netip.ParsePrefix(part)
 		if err != nil {
-			return nil, fmt.Errorf("%q is not a CIDR (want address/prefix, e.g. 10.191.0.0/24)", part)
+			return nil, fmt.Errorf("%w: %q is not a CIDR (want address/prefix, e.g. 10.191.0.0/24)", ErrInvalidPrefix, part)
 		}
 		out = append(out, p)
 	}
