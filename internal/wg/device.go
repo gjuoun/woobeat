@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/curve25519"
-	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -28,7 +27,7 @@ type Device struct {
 // created by the caller (see internal/wg/tun_*.go), which keeps this
 // constructor usable from tests with an in-memory TUN.
 func New(conf *config.Config, tdev tun.Device) (*Device, error) {
-	dev := device.NewDevice(tdev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "wg: "))
+	dev := device.NewDevice(tdev, newBind(conf), device.NewLogger(device.LogLevelError, "wg: "))
 	if err := dev.IpcSet(UAPIFromConfig(conf)); err != nil {
 		dev.Close()
 		return nil, fmt.Errorf("apply config: %w", err)
