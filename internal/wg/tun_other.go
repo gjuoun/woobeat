@@ -26,6 +26,9 @@ func BringUp(*config.Config, io.Writer) (*Tunnel, error) { return nil, ErrUnsupp
 // Interface is empty on platforms without a TUN implementation.
 func (t *Tunnel) Interface() string { return "" }
 
+// Carrier is empty on platforms without a TUN implementation.
+func (t *Tunnel) Carrier() config.Carrier { return "" }
+
 // RouteCount is always zero on platforms without a TUN implementation.
 func (t *Tunnel) RouteCount() int { return 0 }
 

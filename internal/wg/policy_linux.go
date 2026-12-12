@@ -1,0 +1,283 @@
+//go:build linux
+
+package wg
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"woobeat/internal/config"
+	"woobeat/internal/dns"
+	"woobeat/internal/rules"
+)
+
+const cgroupRoot = "/sys/fs/cgroup"
+
+type linuxPolicy struct {
+	iface      string
+	engine     *rules.Engine
+	plan       rules.CompiledPlan
+	dnsCfg     *config.DNSConfig
+	dnsSrv     *dns.Server
+	runner     *Runner
+	audit      io.Writer
+	ipRules    []IPRuleSpec
+	appCgroups map[string]string // lower(appName) -> cgroup dir path
+	nftLoaded  bool
+	stopCh     chan struct{}
+	wg         sync.WaitGroup
+}
+
+func needsLinuxPolicy(conf *config.Config, plan rules.CompiledPlan) bool {
+	return len(conf.Rules) > 0 || conf.DNS != nil || plan.FullTunnel
+}
+
+func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engine *rules.Engine, runner *Runner, audit io.Writer) (*linuxPolicy, error) {
+	plan := engine.Plan()
+	lp := &linuxPolicy{
+		iface:      iface,
+		engine:     engine,
+		plan:       plan,
+		dnsCfg:     conf.DNS,
+		runner:     runner,
+		audit:      audit,
+		appCgroups: make(map[string]string),
+		stopCh:     make(chan struct{}),
+	}
+
+	// 1. Install dedicated tunnel route table (table 51820).
+	if err := runner.exec("ip", "route", "replace", "default", "dev", iface, "table", strconv.Itoa(PolicyRouteTable)); err != nil {
+		return nil, fmt.Errorf("policy route table %d: %w", PolicyRouteTable, err)
+	}
+
+	// 2. Install ordered ip rules.
+	specs := BuildIPRuleSpecs(plan)
+	for _, sp := range specs {
+		args := append([]string{"rule", "add", "pref", strconv.Itoa(sp.Pref)}, sp.Args...)
+		if err := runner.exec("ip", args...); err != nil {
+			_ = lp.Close()
+			return nil, fmt.Errorf("policy ip rule pref %d: %w", sp.Pref, err)
+		}
+		lp.ipRules = append(lp.ipRules, sp)
+	}
+
+	// 3. Prepare cgroupv2 directories for app rules (step 1 confirmed cgroupv2).
+	if plan.HasAppRules {
+		if err := lp.setupAppCgroups(); err != nil {
+			_ = lp.Close()
+			return nil, err
+		}
+	}
+
+	// 4. Enable route_localnet when DNS redirect uses a non-127.0.0.1 loopback (e.g. 127.0.0.53).
+	if conf.DNS != nil && conf.DNS.Redirect && conf.DNS.Listen.Host != "127.0.0.1" && conf.DNS.Listen.Host != "0.0.0.0" {
+		_ = os.WriteFile("/proc/sys/net/ipv4/conf/all/route_localnet", []byte("1\n"), 0o644)
+	}
+
+	// 5. Load atomic nftables policy table.
+	script := RenderNFTPolicy(iface, tunIP, plan, conf.DNS)
+	if err := lp.applyNFT(script); err != nil {
+		_ = lp.Close()
+		return nil, err
+	}
+	lp.nftLoaded = true
+
+	// 6. Start local split-DNS forwarder if configured.
+	if conf.DNS != nil {
+		srv, err := dns.NewServer(dns.Options{
+			Config:     conf.DNS,
+			Engine:     engine,
+			Observer:   dns.IPObserverFunc(lp.onDNSResolve),
+			DirectMark: FirewallMarkDNSDirect,
+			TunnelMark: FirewallMarkDNSTunnel,
+		})
+		if err != nil {
+			_ = lp.Close()
+			return nil, fmt.Errorf("start split dns: %w", err)
+		}
+		lp.dnsSrv = srv
+		if audit != nil {
+			fmt.Fprintf(audit, "dns: listening on %s (redirect=%v)\n", srv.ListenAddr(), conf.DNS.Redirect)
+		}
+	}
+
+	// 7. Start lightweight /proc comm watcher for long-running processes matching app rules.
+	if len(lp.appCgroups) > 0 {
+		lp.scanProcCgroups()
+		lp.wg.Add(1)
+		go lp.watchProcCgroups()
+	}
+
+	return lp, nil
+}
+
+func (lp *linuxPolicy) setupAppCgroups() error {
+	// Ensure /sys/fs/cgroup is writable (containers often mount it ro by default).
+	testDir := filepath.Join(cgroupRoot, "woobeat-probe-rw")
+	if err := os.Mkdir(testDir, 0o755); err != nil {
+		if !os.IsExist(err) {
+			_ = exec.Command("mount", "-o", "remount,rw", cgroupRoot).Run()
+		}
+	} else {
+		_ = os.Remove(testDir)
+	}
+	for _, app := range lp.plan.AppNames {
+		cgName := AppCgroupName(app)
+		dir := filepath.Join(cgroupRoot, cgName)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create app cgroup %s: %w", dir, err)
+		}
+		lp.appCgroups[strings.ToLower(app.String())] = dir
+		if lp.audit != nil {
+			fmt.Fprintf(lp.audit, "cgroupv2: ready %s (app=%s)\n", dir, app)
+		}
+	}
+	return nil
+}
+
+func (lp *linuxPolicy) watchProcCgroups() {
+	defer lp.wg.Done()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-lp.stopCh:
+			return
+		case <-ticker.C:
+			lp.scanProcCgroups()
+		}
+	}
+}
+
+func (lp *linuxPolicy) scanProcCgroups() {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		pid := e.Name()
+		if pid == "" || pid[0] < '0' || pid[0] > '9' {
+			continue
+		}
+		commBytes, err := os.ReadFile(filepath.Join("/proc", pid, "comm"))
+		if err != nil {
+			continue
+		}
+		comm := strings.ToLower(strings.TrimSpace(string(commBytes)))
+		if dir, ok := lp.appCgroups[comm]; ok {
+			_ = os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(pid+"\n"), 0o644)
+		}
+	}
+}
+
+func (lp *linuxPolicy) applyNFT(script string) error {
+	// Delete any stale table first so BringUp is idempotent.
+	_ = exec.Command("nft", "delete", "table", "inet", NFTTableName).Run()
+	cmd := exec.Command("nft", "-f", "-")
+	cmd.Stdin = strings.NewReader(script)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("nft apply failed: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+	}
+	if lp.audit != nil {
+		fmt.Fprintf(lp.audit, "nft: loaded table inet %s (%d rules)\n", NFTTableName, len(lp.plan.Rules))
+	}
+	return nil
+}
+
+func (lp *linuxPolicy) onDNSResolve(domain string, _ rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	ruleIdx, dec, ok := lp.engine.MatchDomainRule(domain)
+	if !ok {
+		return
+	}
+	action := config.ActionDirect
+	if dec == rules.Route {
+		action = config.ActionTunnel
+	}
+	setName := DomainSetName(ruleIdx, action)
+	secs := int(ttl.Seconds())
+	if secs < 5 {
+		secs = 5
+	}
+	var elems []string
+	for _, ip := range ips {
+		if ip.Is4() {
+			elems = append(elems, fmt.Sprintf("%s timeout %ds", ip.String(), secs))
+		}
+	}
+	if len(elems) == 0 {
+		return
+	}
+	stmt := fmt.Sprintf("add element inet %s %s { %s }", NFTTableName, setName, strings.Join(elems, ", "))
+	_ = exec.Command("nft", stmt).Run()
+}
+
+func (lp *linuxPolicy) Close() error {
+	select {
+	case <-lp.stopCh:
+	default:
+		close(lp.stopCh)
+	}
+	lp.wg.Wait()
+
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if lp.dnsSrv != nil {
+		keep(lp.dnsSrv.Close())
+		lp.dnsSrv = nil
+	}
+	if lp.nftLoaded {
+		delArgs := NFTDeleteTableArgs()
+		if err := exec.Command(delArgs[0], delArgs[1:]...).Run(); err != nil {
+			keep(fmt.Errorf("nft delete table: %w", err))
+		}
+		lp.nftLoaded = false
+	}
+	for i := len(lp.ipRules) - 1; i >= 0; i-- {
+		sp := lp.ipRules[i]
+		args := append([]string{"rule", "del", "pref", strconv.Itoa(sp.Pref)}, sp.Args...)
+		_ = lp.runner.exec("ip", args...)
+	}
+	lp.ipRules = nil
+	_ = lp.runner.FlushIPRouteTable(PolicyRouteTable)
+
+	for _, dir := range lp.appCgroups {
+		// Move any remaining processes back to root cgroup before rmdir.
+		if data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil {
+			for _, pid := range strings.Fields(string(data)) {
+				_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o644)
+			}
+		}
+		_ = os.Remove(dir)
+	}
+	lp.appCgroups = nil
+	return firstErr
+}
+
+func cleanupPolicyLeftovers(runner *Runner, table int) {
+	delArgs := NFTDeleteTableArgs()
+	_ = exec.Command(delArgs[0], delArgs[1:]...).Run()
+	for _, pref := range []int{5185, 5184, 5183, 5182, 5181, 5180} {
+		_ = exec.Command("ip", "rule", "del", "pref", strconv.Itoa(pref)).Run()
+	}
+	if table > 0 {
+		_ = runner.FlushIPRouteTable(table)
+	}
+}

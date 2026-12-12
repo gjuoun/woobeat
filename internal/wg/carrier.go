@@ -21,6 +21,12 @@ const (
 	// FirewallMarkTunnel marks traffic explicitly forced into the tunnel,
 	// routed via PolicyRouteTable.
 	FirewallMarkTunnel = 0x51821
+	// FirewallMarkDNSDirect marks split-DNS upstream queries destined for direct
+	// upstreams so nftables dns_redirect exempts them and routes via main.
+	FirewallMarkDNSDirect = 0x51822
+	// FirewallMarkDNSTunnel marks split-DNS upstream queries destined for tunnel
+	// upstreams so nftables dns_redirect exempts them and routes via table 51820.
+	FirewallMarkDNSTunnel = 0x51823
 	// PolicyRouteTable is the dedicated Linux routing table holding the
 	// tunnel interface default route when policy routing is active.
 	PolicyRouteTable = 51820

@@ -272,20 +272,27 @@ func (e *Engine) Decide(q Query) Decision {
 	return e.fallback.Match(q.DstIP)
 }
 
+// MatchDomainRule returns the first rule index and decision whose domain
+// dimension matches domain.
+func (e *Engine) MatchDomainRule(domain string) (int, Decision, bool) {
+	if e == nil {
+		return -1, Direct, false
+	}
+	for i := range e.entries {
+		if e.entries[i].domains != nil && e.entries[i].domains.Match(domain) {
+			return e.entries[i].index, e.entries[i].decision, true
+		}
+	}
+	return -1, Direct, false
+}
+
 // MatchDomain checks only the domain dimension of rules (in declaration order)
 // for DNS query routing. Rules that constrain other dimensions alongside domain
 // still route their domain lookups according to their action so the resolved
 // IP lands in the corresponding nftables set before connection setup.
 func (e *Engine) MatchDomain(domain string) (Decision, bool) {
-	if e == nil {
-		return Direct, false
-	}
-	for i := range e.entries {
-		if e.entries[i].domains != nil && e.entries[i].domains.Match(domain) {
-			return e.entries[i].decision, true
-		}
-	}
-	return Direct, false
+	_, dec, ok := e.MatchDomainRule(domain)
+	return dec, ok
 }
 
 // DefaultTunnel reports whether peer AllowedIPs contain a default route

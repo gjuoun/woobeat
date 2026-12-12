@@ -12,6 +12,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"woobeat/internal/config"
+	"woobeat/internal/rules"
 )
 
 // ErrNeedsRoot is returned when an operation needs privileges it does not have.
@@ -32,6 +33,7 @@ type Tunnel struct {
 	carrier Carrier
 	runner  *Runner
 	routes  []netip.Prefix
+	policy  *darwinPolicy
 }
 
 // BringUp creates the utun interface, configures its address, installs one route
@@ -39,6 +41,11 @@ type Tunnel struct {
 // error is wrapped so callers can tell "needs sudo" from a real failure.
 func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	if err := validateDarwinCarrier(conf); err != nil {
+		return nil, err
+	}
+	if eng, err := rules.Compile(conf); err != nil {
+		return nil, fmt.Errorf("compile rules: %w", err)
+	} else if err := validateDarwinPolicy(eng.Plan()); err != nil {
 		return nil, err
 	}
 	if os.Geteuid() != 0 {
@@ -96,6 +103,14 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		_ = t.Close()
 		return nil, fmt.Errorf("device up: %w", err)
 	}
+	if len(conf.Rules) > 0 || conf.DNS != nil {
+		dp, err := startDarwinPolicy(name, conf, t.runner, audit)
+		if err != nil {
+			_ = t.Close()
+			return nil, err
+		}
+		t.policy = dp
+	}
 	return t, nil
 }
 
@@ -145,13 +160,17 @@ func (t *Tunnel) State(configPath string) State {
 	}
 }
 
-// Close removes the routes, stops the device and closes the interface.
+// Close removes policy rules, routes, stops the device and closes the interface.
 func (t *Tunnel) Close() error {
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
+	}
+	if t.policy != nil {
+		keep(t.policy.Close())
+		t.policy = nil
 	}
 	for _, p := range t.routes {
 		keep(t.runner.DeleteRoute(t.iface, p))

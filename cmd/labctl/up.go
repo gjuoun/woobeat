@@ -53,6 +53,8 @@ func cmdUp(args []string) int {
 	// Contract line: scripts parse this to learn the interface name.
 	fmt.Printf("labctl: interface %s up (addr %s, %d routes)\n",
 		tunnel.Interface(), conf.Addresses[0], tunnel.RouteCount())
+	fmt.Printf("labctl: carrier %s (rules=%d, dns=%v)\n",
+		tunnel.Carrier(), len(conf.Rules), conf.DNS != nil)
 
 	state := tunnel.State(*confPath)
 	if err := wg.SaveState(state); err != nil {

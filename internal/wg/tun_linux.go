@@ -13,6 +13,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"woobeat/internal/config"
+	"woobeat/internal/rules"
 )
 
 // ErrNeedsRoot is returned when an operation needs privileges it does not have.
@@ -32,10 +33,11 @@ type Tunnel struct {
 	runner     *Runner
 	routes     []netip.Prefix
 	routeTable int
+	policy     *linuxPolicy
 }
 
-// BringUp creates the interface, configures its address, installs routes and
-// starts the WireGuard carrier. On Linux, carrier: auto prefers kernel
+// BringUp creates the interface, configures its address, installs routes/policy
+// and starts the WireGuard carrier. On Linux, carrier: auto prefers kernel
 // wireguard.ko and falls back to userspace wireguard-go if unsupported;
 // explicit carrier: kernel fails loudly if the kernel module is unavailable.
 func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
@@ -45,6 +47,12 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	if len(conf.Addresses) == 0 {
 		return nil, fmt.Errorf("config has no [Interface] Address")
 	}
+
+	eng, err := rules.Compile(conf)
+	if err != nil {
+		return nil, fmt.Errorf("compile rules: %w", err)
+	}
+	plan := eng.Plan()
 
 	runner := NewRunner(audit)
 	t := &Tunnel{conf: conf, runner: runner}
@@ -91,24 +99,52 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedCarrier, carrierPref)
 	}
 
-	// AddrAdd / ip addr add already installed the connected route for the
-	// interface subnet, so only the remaining tunnel CIDRs need an explicit route.
-	local := conf.Addresses[0].Masked()
-	for _, prefix := range AllowedIPs(conf) {
-		p := prefix.Masked()
-		if p == local {
-			continue
+	if needsLinuxPolicy(conf, plan) {
+		lp, err := startLinuxPolicy(t.iface, conf.Addresses[0].Addr(), conf, eng, t.runner, audit)
+		if err != nil {
+			_ = t.Close()
+			return nil, err
 		}
-		if err := t.runner.AddIPRoute(t.iface, p); err != nil {
-			if !isRouteExists(err) {
-				_ = t.Close()
-				return nil, err
-			}
-			if audit != nil {
-				fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+		t.policy = lp
+		t.routeTable = PolicyRouteTable
+		if !plan.FullTunnel {
+			local := conf.Addresses[0].Masked()
+			for _, prefix := range AllowedIPs(conf) {
+				p := prefix.Masked()
+				if p == local || p.Bits() == 0 {
+					continue
+				}
+				if err := t.runner.AddIPRoute(t.iface, p); err != nil {
+					if !isRouteExists(err) {
+						_ = t.Close()
+						return nil, err
+					}
+					if audit != nil {
+						fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+					}
+				}
+				t.routes = append(t.routes, p)
 			}
 		}
-		t.routes = append(t.routes, p)
+	} else {
+		// Simple CIDR-only path (no rules / no DNS / no full-tunnel policy): zero nft overhead.
+		local := conf.Addresses[0].Masked()
+		for _, prefix := range AllowedIPs(conf) {
+			p := prefix.Masked()
+			if p == local {
+				continue
+			}
+			if err := t.runner.AddIPRoute(t.iface, p); err != nil {
+				if !isRouteExists(err) {
+					_ = t.Close()
+					return nil, err
+				}
+				if audit != nil {
+					fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+				}
+			}
+			t.routes = append(t.routes, p)
+		}
 	}
 
 	return t, nil
@@ -192,13 +228,17 @@ func (t *Tunnel) State(configPath string) State {
 	}
 }
 
-// Close removes the routes and closes/destroys the active carrier interface.
+// Close removes policy rules, routes, and destroys the active carrier interface.
 func (t *Tunnel) Close() error {
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
+	}
+	if t.policy != nil {
+		keep(t.policy.Close())
+		t.policy = nil
 	}
 	for _, p := range t.routes {
 		keep(t.runner.DeleteIPRoute(t.iface, p))
@@ -211,7 +251,7 @@ func (t *Tunnel) Close() error {
 	return firstErr
 }
 
-// CleanupLeftovers removes Linux routes, policy route table, and link left
+// CleanupLeftovers removes Linux nft table, ip rules, routes, and link left
 // behind by an abnormally terminated `labctl up`.
 func CleanupLeftovers(state State, audit io.Writer) error {
 	runner := NewRunner(audit)
@@ -221,6 +261,7 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 			firstErr = err
 		}
 	}
+	cleanupPolicyLeftovers(runner, state.RouteTable)
 	for _, route := range state.Routes {
 		prefix, err := netip.ParsePrefix(route)
 		if err != nil {
@@ -228,9 +269,6 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 			continue
 		}
 		_ = runner.DeleteIPRoute(state.Interface, prefix)
-	}
-	if state.RouteTable > 0 {
-		_ = runner.FlushIPRouteTable(state.RouteTable)
 	}
 	if state.Interface != "" {
 		_ = runner.DeleteLink(state.Interface)
