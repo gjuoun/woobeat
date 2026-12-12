@@ -192,7 +192,7 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		return nil, fmt.Errorf("line %d: want a mapping at the document root", root.Line)
 	}
 
-	cfg := &Config{MTU: DefaultMTU}
+	cfg := &Config{MTU: DefaultMTU, Carrier: CarrierAuto}
 	// One shared deadline for every host-alias lookup this parse performs.
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
@@ -208,8 +208,12 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		case "peers":
 			havePeers = true
 			return parseYAMLPeers(ctx, cfg, val)
+		case "dns":
+			return parseYAMLTopDNS(cfg, val)
+		case "rules":
+			return parseYAMLRules(cfg, val)
 		default:
-			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers"))
+			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules"))
 		}
 	})
 	if err != nil {
@@ -229,6 +233,20 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		return nil, fmt.Errorf("interface.addresses: %w", err)
 	}
 	cfg.Addresses = addrs
+	for i, r := range cfg.Rules {
+		if len(r.Match.Domains) == 0 {
+			continue
+		}
+		if cfg.DNS == nil {
+			return nil, fmt.Errorf("rules[%d].match.domain: %w: top-level dns section is required for domain rules", i, ErrInvalidDNS)
+		}
+		if r.Action == ActionTunnel && len(cfg.DNS.TunnelUpstream) == 0 {
+			return nil, fmt.Errorf("dns.tunnel-upstream: %w: required by rules[%d] tunnel domain rule", ErrInvalidDNS, i)
+		}
+		if r.Action == ActionDirect && len(cfg.DNS.DirectUpstream) == 0 {
+			return nil, fmt.Errorf("dns.direct-upstream: %w: required by rules[%d] direct domain rule", ErrInvalidDNS, i)
+		}
+	}
 	return cfg, nil
 }
 
@@ -279,10 +297,20 @@ func parseYAMLInterface(cfg *Config, m *yaml.Node) error {
 				return fieldErr(path, val.Line, err)
 			}
 			cfg.ListenPort = p
+		case "carrier":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c, err := ParseCarrier(s)
+			if err != nil {
+				return fieldErr(path, val.Line, err)
+			}
+			cfg.Carrier = c
 		case "dns":
 			return parseYAMLDNS(cfg, val, path)
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "addresses, private-key, mtu, listen-port, dns"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "addresses, private-key, mtu, listen-port, carrier, dns"))
 		}
 		return nil
 	})
@@ -374,6 +402,271 @@ func parseYAMLPeers(ctx context.Context, cfg *Config, seq *yaml.Node) error {
 		cfg.Peers = append(cfg.Peers, p)
 	}
 	return nil
+}
+
+func parseYAMLTopDNS(cfg *Config, m *yaml.Node) error {
+	if err := rejectCommand(m, "dns"); err != nil {
+		return err
+	}
+	if m.Kind != yaml.MappingNode {
+		return fieldErr("dns", m.Line, fmt.Errorf("%w: want a mapping", ErrInvalidDNS))
+	}
+	d := &DNSConfig{}
+	err := walkMapping(m, "dns", func(key string, keyNode, val *yaml.Node) error {
+		path := "dns." + key
+		switch key {
+		case "listen":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			ep, err := ParseEndpoint(s)
+			if err != nil {
+				return fieldErr(path, val.Line, fmt.Errorf("%w: %w", ErrInvalidDNS, err))
+			}
+			d.Listen = ep
+		case "tunnel-upstream":
+			eps, err := yamlEndpoints(val, path)
+			if err != nil {
+				return err
+			}
+			d.TunnelUpstream = eps
+		case "direct-upstream":
+			eps, err := yamlEndpoints(val, path)
+			if err != nil {
+				return err
+			}
+			d.DirectUpstream = eps
+		case "redirect":
+			if err := rejectCommand(val, path); err != nil {
+				return err
+			}
+			if val.Kind != yaml.ScalarNode || val.Tag != "!!bool" {
+				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidDNS))
+			}
+			d.Redirect = strings.EqualFold(val.Value, "true")
+		default:
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, tunnel-upstream, direct-upstream, redirect"))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if d.Listen.IsZero() {
+		return fieldErr("dns.listen", m.Line, fmt.Errorf("%w: required", ErrInvalidDNS))
+	}
+	if len(d.TunnelUpstream) == 0 && len(d.DirectUpstream) == 0 {
+		return fieldErr("dns", m.Line, fmt.Errorf("%w: at least one of tunnel-upstream or direct-upstream is required", ErrInvalidDNS))
+	}
+	cfg.DNS = d
+	return nil
+}
+
+func yamlEndpoints(val *yaml.Node, path string) ([]Endpoint, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return nil, err
+	}
+	if val.Kind != yaml.SequenceNode {
+		return nil, fieldErr(path, val.Line, fmt.Errorf("%w: want a list of host:port endpoints", ErrInvalidDNS))
+	}
+	if len(val.Content) == 0 {
+		return nil, fieldErr(path, val.Line, fmt.Errorf("%w: list must not be empty", ErrInvalidDNS))
+	}
+	out := make([]Endpoint, 0, len(val.Content))
+	for i, el := range val.Content {
+		elPath := fmt.Sprintf("%s[%d]", path, i)
+		s, err := yamlStr(el, elPath)
+		if err != nil {
+			return nil, err
+		}
+		ep, err := ParseEndpoint(s)
+		if err != nil {
+			return nil, fieldErr(elPath, el.Line, fmt.Errorf("%w: %w", ErrInvalidDNS, err))
+		}
+		out = append(out, ep)
+	}
+	return out, nil
+}
+
+func parseYAMLRules(cfg *Config, seq *yaml.Node) error {
+	if err := rejectCommand(seq, "rules"); err != nil {
+		return err
+	}
+	if seq.Kind != yaml.SequenceNode {
+		return fieldErr("rules", seq.Line, fmt.Errorf("%w: want a list of rules", ErrInvalidRule))
+	}
+	for i, el := range seq.Content {
+		path := "rules[" + strconv.Itoa(i) + "]"
+		if err := rejectCommand(el, path); err != nil {
+			return err
+		}
+		if el.Kind != yaml.MappingNode {
+			return fieldErr(path, el.Line, fmt.Errorf("%w: want a mapping", ErrInvalidRule))
+		}
+		var (
+			r          Rule
+			haveMatch  bool
+			haveAction bool
+			matchLine  int
+		)
+		err := walkMapping(el, path, func(key string, keyNode, val *yaml.Node) error {
+			field := path + "." + key
+			switch key {
+			case "match":
+				haveMatch = true
+				matchLine = val.Line
+				m, err := parseYAMLRuleMatch(val, field)
+				if err != nil {
+					return err
+				}
+				r.Match = m
+			case "action":
+				haveAction = true
+				s, err := yamlStr(val, field)
+				if err != nil {
+					return err
+				}
+				act, err := ParseRuleAction(s)
+				if err != nil {
+					return fieldErr(field, val.Line, err)
+				}
+				r.Action = act
+			default:
+				return fieldErr(field, keyNode.Line, unknownKeyErr(key, "match, action"))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !haveMatch {
+			return fieldErr(path+".match", el.Line, fmt.Errorf("%w: required", ErrInvalidRule))
+		}
+		if len(r.Match.Domains) == 0 && len(r.Match.DestinationCIDR) == 0 && len(r.Match.Apps) == 0 && len(r.Match.Ports) == 0 && r.Match.Protocol == "" {
+			return fieldErr(path+".match", matchLine, fmt.Errorf("%w: must specify at least one match dimension", ErrInvalidRule))
+		}
+		if !haveAction {
+			return fieldErr(path+".action", el.Line, fmt.Errorf("%w: required", ErrInvalidAction))
+		}
+		cfg.Rules = append(cfg.Rules, r)
+	}
+	return nil
+}
+
+func parseYAMLRuleMatch(m *yaml.Node, path string) (RuleMatch, error) {
+	if err := rejectCommand(m, path); err != nil {
+		return RuleMatch{}, err
+	}
+	if m.Kind != yaml.MappingNode {
+		return RuleMatch{}, fieldErr(path, m.Line, fmt.Errorf("%w: want a mapping", ErrInvalidRule))
+	}
+	var out RuleMatch
+	err := walkMapping(m, path, func(key string, keyNode, val *yaml.Node) error {
+		field := path + "." + key
+		switch key {
+		case "domain":
+			if err := rejectCommand(val, field); err != nil {
+				return err
+			}
+			if val.Kind != yaml.SequenceNode || len(val.Content) == 0 {
+				return fieldErr(field, val.Line, fmt.Errorf("%w: want a non-empty list of domain patterns", ErrInvalidDomain))
+			}
+			for i, el := range val.Content {
+				elPath := fmt.Sprintf("%s[%d]", field, i)
+				s, err := yamlStr(el, elPath)
+				if err != nil {
+					return err
+				}
+				dp, err := ParseDomainPattern(s)
+				if err != nil {
+					return fieldErr(elPath, el.Line, err)
+				}
+				out.Domains = append(out.Domains, dp)
+			}
+		case "destination-cidr":
+			cidrs, err := yamlCIDRs(val, field)
+			if err != nil {
+				return err
+			}
+			list, err := NewPrefixList(cidrs)
+			if err != nil {
+				return fieldErr(field, val.Line, err)
+			}
+			out.DestinationCIDR = list
+		case "app":
+			if err := rejectCommand(val, field); err != nil {
+				return err
+			}
+			if val.Kind != yaml.SequenceNode || len(val.Content) == 0 {
+				return fieldErr(field, val.Line, fmt.Errorf("%w: want a non-empty list of process names", ErrInvalidApp))
+			}
+			for i, el := range val.Content {
+				elPath := fmt.Sprintf("%s[%d]", field, i)
+				s, err := yamlStr(el, elPath)
+				if err != nil {
+					return err
+				}
+				pn, err := NewProcessName(s)
+				if err != nil {
+					return fieldErr(elPath, el.Line, err)
+				}
+				out.Apps = append(out.Apps, pn)
+			}
+		case "port":
+			if err := rejectCommand(val, field); err != nil {
+				return err
+			}
+			if val.Kind != yaml.SequenceNode || len(val.Content) == 0 {
+				return fieldErr(field, val.Line, fmt.Errorf("%w: want a non-empty list of ports or port ranges", ErrInvalidPort))
+			}
+			for i, el := range val.Content {
+				elPath := fmt.Sprintf("%s[%d]", field, i)
+				if err := rejectCommand(el, elPath); err != nil {
+					return err
+				}
+				if el.Kind != yaml.ScalarNode {
+					return fieldErr(elPath, el.Line, fmt.Errorf("%w: want an integer port or \"lo-hi\" range", ErrInvalidPort))
+				}
+				switch el.Tag {
+				case "!!int":
+					p, err := ParsePort(el.Value, false)
+					if err != nil {
+						return fieldErr(elPath, el.Line, err)
+					}
+					out.Ports = append(out.Ports, PortRange{Start: p, End: p})
+				case "!!str":
+					if !strings.Contains(el.Value, "-") {
+						return fieldErr(elPath, el.Line, fmt.Errorf("%w: %q (use an integer for a single port or \"lo-hi\" for a range)", ErrInvalidPort, el.Value))
+					}
+					pr, err := ParsePortRange(el.Value)
+					if err != nil {
+						return fieldErr(elPath, el.Line, err)
+					}
+					out.Ports = append(out.Ports, pr)
+				default:
+					return fieldErr(elPath, el.Line, fmt.Errorf("%w: want an integer port or \"lo-hi\" range", ErrInvalidPort))
+				}
+			}
+		case "protocol":
+			s, err := yamlStr(val, field)
+			if err != nil {
+				return err
+			}
+			proto, err := ParseProtocol(s)
+			if err != nil {
+				return fieldErr(field, val.Line, err)
+			}
+			out.Protocol = proto
+		default:
+			return fieldErr(field, keyNode.Line, unknownKeyErr(key, "domain, destination-cidr, app, port, protocol"))
+		}
+		return nil
+	})
+	if err != nil {
+		return RuleMatch{}, err
+	}
+	return out, nil
 }
 
 // fieldErr prefixes err with the YAML path and the line the value came from.

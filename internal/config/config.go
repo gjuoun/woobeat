@@ -2,9 +2,11 @@
 //
 // The supported schema is deliberately small:
 //
-//	interface: addresses, private-key, mtu, listen-port, dns (accepted but ignored)
+//	interface: addresses, private-key, mtu, listen-port, carrier, dns (accepted but ignored)
+//	dns:       listen, tunnel-upstream, direct-upstream, redirect
 //	peers[]:   public-key, preshared-key, endpoint, allowed-ips (CIDRs or
 //	           host aliases), keepalive
+//	rules[]:   match (domain, destination-cidr, app, port, protocol), action
 //
 // Every rejected value comes back as an error naming the field it came from,
 // so a bad key is never mistaken for a bad endpoint.
@@ -30,8 +32,14 @@ type Config struct {
 	MTU        MTU
 	// ListenPort is the UDP port the device binds; 0 lets the kernel choose.
 	ListenPort Port
-	Peers      []Peer
-	// Warnings are non-fatal remarks (today: accepted-but-ignored dns
+	// Carrier selects the WireGuard data-plane implementation (auto/kernel/userspace).
+	Carrier Carrier
+	// DNS is the optional split-DNS forwarder configuration.
+	DNS   *DNSConfig
+	Peers []Peer
+	// Rules is the optional ordered first-match-wins routing rule list.
+	Rules []Rule
+	// Warnings are non-fatal remarks (today: accepted-but-ignored interface.dns
 	// entries).
 	Warnings []string
 }

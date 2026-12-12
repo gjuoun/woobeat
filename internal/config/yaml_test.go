@@ -317,7 +317,7 @@ func TestParseYAMLUnknownKey(t *testing.T) {
 			name:      "unknown interface key",
 			src:       "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\n  tun-name: utun9\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n",
 			wantPath:  "interface.tun-name",
-			wantValid: "valid keys are addresses, private-key, mtu, listen-port, dns",
+			wantValid: "valid keys are addresses, private-key, mtu, listen-port, carrier, dns",
 		},
 		{
 			name:      "unknown peer key",
@@ -329,7 +329,7 @@ func TestParseYAMLUnknownKey(t *testing.T) {
 			name:      "unknown top-level key",
 			src:       "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeer:\n  - public-key: " + yPeer + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n",
 			wantPath:  "peer",
-			wantValid: "valid keys are interface, peers",
+			wantValid: "valid keys are interface, peers, dns, rules",
 		},
 	}
 	for _, tc := range cases {
@@ -692,5 +692,208 @@ func TestAllowedIPsAliasResolveTimeout(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "deadline exceeded") {
 		t.Errorf("err = %q, want the deadline in the message", err.Error())
+	}
+}
+
+func TestParseYAMLCarrierDNSAndRules(t *testing.T) {
+	t.Run("browser direct + specific domain tunnel + L4 CIDR rule", func(t *testing.T) {
+		src := "interface:\n" +
+			"  addresses: [10.191.0.2/24]\n" +
+			"  private-key: " + yPriv + "\n" +
+			"  mtu: 1420\n" +
+			"  carrier: kernel\n" +
+			"dns:\n" +
+			"  listen: 127.0.0.53:53\n" +
+			"  tunnel-upstream: [10.191.0.1:53]\n" +
+			"  direct-upstream: [192.168.99.2:53]\n" +
+			"  redirect: true\n" +
+			"peers:\n" +
+			"  - public-key: " + yPeer + "\n" +
+			"    endpoint: 192.168.99.2:51820\n" +
+			"    allowed-ips: [0.0.0.0/0]\n" +
+			"    keepalive: 25\n" +
+			"rules:\n" +
+			"  - match:\n" +
+			"      domain: [api.example.com, \"*.corp.example\"]\n" +
+			"    action: tunnel\n" +
+			"  - match:\n" +
+			"      app: [chrome, google-chrome, firefox, Safari]\n" +
+			"    action: direct\n" +
+			"  - match:\n" +
+			"      destination-cidr: [198.18.77.0/24]\n" +
+			"      protocol: tcp\n" +
+			"      port: [80, 443, \"8000-8080\"]\n" +
+			"    action: direct\n"
+		cfg := mustParseYAML(t, src)
+		if cfg.Carrier != CarrierKernel {
+			t.Errorf("Carrier = %q, want %q", cfg.Carrier, CarrierKernel)
+		}
+		if cfg.DNS == nil {
+			t.Fatal("DNS is nil, want populated")
+		}
+		if cfg.DNS.Listen.String() != "127.0.0.53:53" || !cfg.DNS.Redirect {
+			t.Errorf("DNS = %+v", cfg.DNS)
+		}
+		if len(cfg.DNS.TunnelUpstream) != 1 || cfg.DNS.TunnelUpstream[0].String() != "10.191.0.1:53" {
+			t.Errorf("TunnelUpstream = %v", cfg.DNS.TunnelUpstream)
+		}
+		if len(cfg.DNS.DirectUpstream) != 1 || cfg.DNS.DirectUpstream[0].String() != "192.168.99.2:53" {
+			t.Errorf("DirectUpstream = %v", cfg.DNS.DirectUpstream)
+		}
+		if len(cfg.Rules) != 3 {
+			t.Fatalf("len(Rules) = %d, want 3", len(cfg.Rules))
+		}
+		if len(cfg.Rules[0].Match.Domains) != 2 || cfg.Rules[0].Action != ActionTunnel {
+			t.Errorf("Rules[0] = %+v", cfg.Rules[0])
+		}
+		if len(cfg.Rules[1].Match.Apps) != 4 || cfg.Rules[1].Action != ActionDirect {
+			t.Errorf("Rules[1] = %+v", cfg.Rules[1])
+		}
+		r2 := cfg.Rules[2]
+		if r2.Match.Protocol != ProtocolTCP || len(r2.Match.Ports) != 3 || r2.Match.Ports[2].Start != 8000 || r2.Match.Ports[2].End != 8080 {
+			t.Errorf("Rules[2] = %+v", r2)
+		}
+	})
+
+	t.Run("reverse browser-only tunnel config", func(t *testing.T) {
+		src := "interface:\n" +
+			"  addresses: [10.191.0.2/24]\n" +
+			"  private-key: " + yPriv + "\n" +
+			"peers:\n" +
+			"  - public-key: " + yPeer + "\n" +
+			"    allowed-ips: [10.191.0.0/24]\n" +
+			"rules:\n" +
+			"  - match:\n" +
+			"      app: [chrome, firefox, Safari]\n" +
+			"    action: tunnel\n" +
+			"  - match:\n" +
+			"      destination-cidr: [0.0.0.0/0]\n" +
+			"    action: direct\n"
+		cfg := mustParseYAML(t, src)
+		if cfg.Carrier != CarrierAuto {
+			t.Errorf("default Carrier = %q, want %q", cfg.Carrier, CarrierAuto)
+		}
+		if len(cfg.Rules) != 2 || cfg.Rules[0].Action != ActionTunnel || cfg.Rules[1].Action != ActionDirect {
+			t.Errorf("Rules = %+v", cfg.Rules)
+		}
+	})
+}
+
+func TestParseYAMLCarrierDNSAndRulesRejects(t *testing.T) {
+	base := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n"
+	cases := []struct {
+		name     string
+		src      string
+		sentinel error
+		wantPath string
+		wantText string
+	}{
+		{
+			name:     "invalid carrier",
+			src:      "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\n  carrier: dpdk\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n",
+			sentinel: ErrInvalidCarrier,
+			wantPath: "interface.carrier",
+		},
+		{
+			name:     "command disallowed on carrier",
+			src:      "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\n  carrier: !command \"echo kernel\"\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n",
+			wantPath: "interface.carrier",
+			wantText: "only allowed on",
+		},
+		{
+			name:     "domain rule without top-level dns",
+			src:      base + "rules:\n  - match:\n      domain: [api.example.com]\n    action: tunnel\n",
+			sentinel: ErrInvalidDNS,
+			wantPath: "rules[0].match.domain",
+		},
+		{
+			name:     "tunnel domain rule missing tunnel-upstream",
+			src:      base + "dns:\n  listen: 127.0.0.53:53\n  direct-upstream: [192.168.99.2:53]\nrules:\n  - match:\n      domain: [api.example.com]\n    action: tunnel\n",
+			sentinel: ErrInvalidDNS,
+			wantPath: "dns.tunnel-upstream",
+		},
+		{
+			name:     "direct domain rule missing direct-upstream",
+			src:      base + "dns:\n  listen: 127.0.0.53:53\n  tunnel-upstream: [10.191.0.1:53]\nrules:\n  - match:\n      domain: [direct.example.com]\n    action: direct\n",
+			sentinel: ErrInvalidDNS,
+			wantPath: "dns.direct-upstream",
+		},
+		{
+			name:     "invalid domain wildcard in middle",
+			src:      base + "dns:\n  listen: 127.0.0.53:53\n  tunnel-upstream: [10.191.0.1:53]\nrules:\n  - match:\n      domain: [api.example.com, \"a.*.example\"]\n    action: tunnel\n",
+			sentinel: ErrInvalidDomain,
+			wantPath: "rules[0].match.domain[1]",
+		},
+		{
+			name:     "invalid rule action",
+			src:      base + "rules:\n  - match:\n      app: [chrome]\n    action: drop\n",
+			sentinel: ErrInvalidAction,
+			wantPath: "rules[0].action",
+		},
+		{
+			name:     "empty rule match",
+			src:      base + "rules:\n  - match: {}\n    action: direct\n",
+			sentinel: ErrInvalidRule,
+			wantPath: "rules[0].match",
+		},
+		{
+			name:     "invalid protocol",
+			src:      base + "rules:\n  - match:\n      protocol: icmp\n    action: direct\n",
+			sentinel: ErrInvalidProtocol,
+			wantPath: "rules[0].match.protocol",
+		},
+		{
+			name:     "invalid port range reversed",
+			src:      base + "rules:\n  - match:\n      port: [\"8080-8000\"]\n    action: direct\n",
+			sentinel: ErrInvalidPort,
+			wantPath: "rules[0].match.port[0]",
+		},
+		{
+			name:     "invalid app empty",
+			src:      base + "rules:\n  - match:\n      app: [\"\"]\n    action: direct\n",
+			sentinel: ErrInvalidApp,
+			wantPath: "rules[0].match.app[0]",
+		},
+		{
+			name:     "command disallowed in rules",
+			src:      base + "rules:\n  - match:\n      app: [!command \"echo chrome\"]\n    action: direct\n",
+			wantPath: "rules[0].match.app[0]",
+			wantText: "only allowed on",
+		},
+		{
+			name:     "unknown key in dns",
+			src:      base + "dns:\n  listen: 127.0.0.53:53\n  direct-upstream: [1.1.1.1:53]\n  bogus: true\n",
+			wantPath: "dns.bogus",
+			wantText: "unknown key",
+		},
+		{
+			name:     "unknown key in rule match",
+			src:      base + "rules:\n  - match:\n      sni: [example.com]\n    action: tunnel\n",
+			wantPath: "rules[0].match.sni",
+			wantText: "unknown key",
+		},
+		{
+			name:     "dns redirect non-bool rejected",
+			src:      base + "dns:\n  listen: 127.0.0.53:53\n  direct-upstream: [1.1.1.1:53]\n  redirect: \"true\"\n",
+			sentinel: ErrInvalidDNS,
+			wantPath: "dns.redirect",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseYAML(strings.NewReader(tc.src))
+			if err == nil {
+				t.Fatalf("ParseYAML succeeded, want error")
+			}
+			if tc.sentinel != nil && !errors.Is(err, tc.sentinel) {
+				t.Errorf("err = %v, want errors.Is(err, %v)", err, tc.sentinel)
+			}
+			if tc.wantPath != "" && !strings.Contains(err.Error(), tc.wantPath) {
+				t.Errorf("err = %q, want path %q", err.Error(), tc.wantPath)
+			}
+			if tc.wantText != "" && !strings.Contains(err.Error(), tc.wantText) {
+				t.Errorf("err = %q, want text %q", err.Error(), tc.wantText)
+			}
+		})
 	}
 }

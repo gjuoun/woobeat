@@ -126,6 +126,142 @@ func TestPrefixesReturnsDefensiveCopy(t *testing.T) {
 	}
 }
 
+func TestParseCarrier(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Carrier
+	}{
+		{"auto", CarrierAuto},
+		{"kernel", CarrierKernel},
+		{"userspace", CarrierUserspace},
+		{"KERNEL", CarrierKernel},
+	} {
+		got, err := ParseCarrier(tc.in)
+		if err != nil {
+			t.Fatalf("ParseCarrier(%q): %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Errorf("ParseCarrier(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "ebpf", "wireguard", "tun"} {
+		if _, err := ParseCarrier(bad); !errors.Is(err, ErrInvalidCarrier) {
+			t.Errorf("ParseCarrier(%q) err = %v, want ErrInvalidCarrier", bad, err)
+		}
+	}
+}
+
+func TestParseRuleAction(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want RuleAction
+	}{
+		{"direct", ActionDirect},
+		{"tunnel", ActionTunnel},
+		{"TUNNEL", ActionTunnel},
+	} {
+		got, err := ParseRuleAction(tc.in)
+		if err != nil {
+			t.Fatalf("ParseRuleAction(%q): %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Errorf("ParseRuleAction(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "drop", "reject", "route"} {
+		if _, err := ParseRuleAction(bad); !errors.Is(err, ErrInvalidAction) {
+			t.Errorf("ParseRuleAction(%q) err = %v, want ErrInvalidAction", bad, err)
+		}
+	}
+}
+
+func TestParseDomainPattern(t *testing.T) {
+	for _, tc := range []struct {
+		in       string
+		want     string
+		wildcard bool
+	}{
+		{"api.example.com", "api.example.com", false},
+		{"API.Example.COM.", "api.example.com", false},
+		{"*.corp.example", "*.corp.example", true},
+		{"*.sub.domain-1.example", "*.sub.domain-1.example", true},
+	} {
+		got, err := ParseDomainPattern(tc.in)
+		if err != nil {
+			t.Fatalf("ParseDomainPattern(%q): %v", tc.in, err)
+		}
+		if got.String() != tc.want || got.IsWildcard() != tc.wildcard {
+			t.Errorf("ParseDomainPattern(%q) = (%q, wild=%v), want (%q, wild=%v)", tc.in, got.String(), got.IsWildcard(), tc.want, tc.wildcard)
+		}
+	}
+	for _, bad := range []string{"", "*", "*.", "a.*.com", "foo..bar", ".example.com", "-bad.com", "bad-.com", "bad space.com", "*example.com"} {
+		if _, err := ParseDomainPattern(bad); !errors.Is(err, ErrInvalidDomain) {
+			t.Errorf("ParseDomainPattern(%q) err = %v, want ErrInvalidDomain", bad, err)
+		}
+	}
+}
+
+func TestParseProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Protocol
+	}{
+		{"tcp", ProtocolTCP},
+		{"udp", ProtocolUDP},
+		{"TCP", ProtocolTCP},
+	} {
+		got, err := ParseProtocol(tc.in)
+		if err != nil {
+			t.Fatalf("ParseProtocol(%q): %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Errorf("ParseProtocol(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "icmp", "sctp", "all"} {
+		if _, err := ParseProtocol(bad); !errors.Is(err, ErrInvalidProtocol) {
+			t.Errorf("ParseProtocol(%q) err = %v, want ErrInvalidProtocol", bad, err)
+		}
+	}
+}
+
+func TestParsePortRange(t *testing.T) {
+	for _, tc := range []struct {
+		in         string
+		start, end Port
+	}{
+		{"80", 80, 80},
+		{"443", 443, 443},
+		{"8000-8080", 8000, 8080},
+		{"1-65535", 1, 65535},
+	} {
+		got, err := ParsePortRange(tc.in)
+		if err != nil {
+			t.Fatalf("ParsePortRange(%q): %v", tc.in, err)
+		}
+		if got.Start != tc.start || got.End != tc.end {
+			t.Errorf("ParsePortRange(%q) = %+v, want %d-%d", tc.in, got, tc.start, tc.end)
+		}
+	}
+	for _, bad := range []string{"", "0", "0-80", "8080-8000", "65536", "80-65536", "80-90-100", "http"} {
+		if _, err := ParsePortRange(bad); !errors.Is(err, ErrInvalidPort) {
+			t.Errorf("ParsePortRange(%q) err = %v, want ErrInvalidPort", bad, err)
+		}
+	}
+}
+
+func TestNewProcessNameWrapsSentinel(t *testing.T) {
+	p, err := NewProcessName(" chrome ")
+	if err != nil || p != "chrome" {
+		t.Fatalf("NewProcessName(chrome) = (%q, %v)", p, err)
+	}
+	for _, bad := range []string{"", "   ", "bad/name", "bad\nname"} {
+		if _, err := NewProcessName(bad); !errors.Is(err, ErrInvalidApp) {
+			t.Errorf("NewProcessName(%q) err = %v, want ErrInvalidApp", bad, err)
+		}
+	}
+}
+
 func mustReader(t *testing.T, s string) *strings.Reader {
 	t.Helper()
 	return strings.NewReader(s)

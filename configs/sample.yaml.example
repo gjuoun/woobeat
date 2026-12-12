@@ -13,13 +13,22 @@ interface:
   # stdout is validated like a literal key. It is ONLY accepted on those two
   # fields — anywhere else it is a hard error.
   #
-  # mtu, listen-port and dns may be omitted:
+  # mtu, listen-port, carrier and dns may be omitted:
   #   mtu: 1420           # default (range 1280-9000); safe for 1500B internet paths.
   #                       # For jumbo-capable VPC / same-AZ links (outer MTU 9000),
   #                       # set mtu: 8920 (or 9000 when outer MTU >= 9080) to avoid
   #                       # outer fragmentation and raise throughput ~2.5x.
   #   listen-port: 51820  # omitted = 0 = the kernel picks a port
-  #   dns: [10.191.0.1]   # accepted but ignored; a warning is printed
+  #   carrier: auto       # auto | kernel | userspace (Linux kernel carrier for ~100% native throughput; darwin uses userspace)
+  #   dns: [10.191.0.1]   # legacy field: accepted but ignored; a warning is printed
+
+# Optional split-DNS forwarder (required when using domain rules):
+# dns:
+#   listen: 127.0.0.53:53
+#   tunnel-upstream: [10.191.0.1:53]
+#   direct-upstream: [192.168.99.2:53]
+#   redirect: true        # Linux nft output redirect :53 -> listen to prevent DNS leaks
+
 peers:
   - public-key: mxY1HrvonPzFBBzmADN2NsOu7AaObkwcXKDfUrBzQvo=
     endpoint: 127.0.0.1:55120
@@ -33,3 +42,18 @@ peers:
     #   allowed-ips: [10.191.0.0/24, lab-gateway]
     # only names that resolve outside the tunnel (/etc/hosts or plain DNS)
     # are reliable — the tunnel cannot be up yet when they resolve.
+
+# Optional ordered first-match-wins routing rules (dimensions inside match are ANDed;
+# values inside a list are ORed; unmatched traffic falls back to peers[].allowed-ips):
+# rules:
+#   - match:
+#       domain: [api.example.com, "*.corp.example"]
+#     action: tunnel
+#   - match:
+#       app: [chrome, google-chrome, firefox, Safari]
+#     action: direct
+#   - match:
+#       destination-cidr: [198.18.77.0/24]
+#       protocol: tcp
+#       port: [80, 443, "8000-8080"]
+#     action: direct
