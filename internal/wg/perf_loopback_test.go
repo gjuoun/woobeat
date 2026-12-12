@@ -96,12 +96,25 @@ func newPerfDeviceBind(t *testing.T, conf *config.Config, tdev tun.Device) (*Dev
 	return &Device{conf: conf, tun: tdev, dev: dev}, bind
 }
 
-// makePerfTUNs builds the client/server fake TUN pair. Step 5 adds the
-// WOOBEAT_PERF_BATCH branch behind this seam (batch fake type lives in
-// batchfaketun_test.go); the returned batchUsed reports the batch in effect.
-func makePerfTUNs(t *testing.T, mtu, inflight, batchSel int) (*fakeTUN, *fakeTUN, int) {
+// perfTUN is the harness view of a fake TUN: a tun.Device plus the
+// test-side inject/out accessors both fakes provide.
+type perfTUN interface {
+	tun.Device
+	inject([]byte)
+	outChan() <-chan []byte
+}
+
+// makePerfTUNs builds the client/server fake TUN pair. WOOBEAT_PERF_BATCH=128
+// selects the batch fake (BatchSize 128, read fills queued buffers) on BOTH
+// ends, mirroring a Linux real TUN pair; anything else keeps the historic
+// 1-batch fakeTUN. batchUsed reports the batch actually in effect.
+func makePerfTUNs(t *testing.T, mtu, inflight, batchSel int) (perfTUN, perfTUN, int) {
 	t.Helper()
-	_ = batchSel
+	if batchSel == 128 {
+		client := newBatchFakeTUN("utun-client", mtu, inflight, inflight)
+		server := newBatchFakeTUN("utun-server", mtu, inflight, inflight)
+		return client, server, 128
+	}
 	client := newFakeTUNWithCap("utun-client", mtu, inflight, inflight)
 	server := newFakeTUNWithCap("utun-server", mtu, inflight, inflight)
 	return client, server, 1
@@ -208,7 +221,7 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 	go func() {
 		for {
 			select {
-			case pkt := <-serverTUN.out:
+			case pkt := <-serverTUN.outChan():
 				received.Add(1)
 				if len(pkt) < 36 {
 					continue
