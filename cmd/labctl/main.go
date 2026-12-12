@@ -8,9 +8,13 @@ import (
 
 const usage = `labctl: experimental WireGuard client backend (up|down|serve)
 
-  labctl up    -c <conf>   bring the tunnel up (needs sudo) and stay in the foreground
-  labctl down              tear down the tunnel recorded in the state file
-  labctl serve [-addr ADDR] run the local control API (default 127.0.0.1:9127)
+  labctl up    -c <file.yaml> bring the tunnel up (needs sudo) and stay in the foreground
+  labctl down                 tear down the tunnel recorded in the state file
+  labctl serve [-addr ADDR]   run the local control API (default 127.0.0.1:9127)
+
+configs are YAML only (.yaml/.yml): interface.private-key and peers[].preshared-key
+accept !command secrets (sh -c, fixed 30s timeout), and allowed-ips accepts host
+aliases resolved at parse time; wg-quick .conf files are no longer supported.
 `
 
 // exitNeedsRoot tells callers "this is not broken, it just needs sudo".

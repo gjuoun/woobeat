@@ -15,15 +15,15 @@ import (
 func cmdUp(args []string) int {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	confPath := fs.String("c", "", "path to the wg-quick style client config")
+	confPath := fs.String("c", "", "path to the YAML client config (<file.yaml> or <file.yml>)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *confPath == "" {
-		fmt.Fprintln(os.Stderr, "labctl: up needs -c <conf>")
+		fmt.Fprintln(os.Stderr, "labctl: up needs -c <file.yaml>")
 		return 2
 	}
-	conf, err := config.ParseFile(*confPath)
+	conf, err := config.LoadFile(*confPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: %v\n", err)
 		return 1
