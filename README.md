@@ -1,6 +1,6 @@
 # woobeat
 
-Experimental WireGuard client backend for macOS, built to be read and modified: a Go
+Experimental WireGuard client backend for macOS and Linux, built to be read and modified: a Go
 module that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a YAML
 config file, creates a `utun` interface, routes by destination CIDR (tunnel
 CIDRs go through the tunnel, everything else stays direct), and exposes a local control
@@ -15,9 +15,12 @@ assumed (`experiments/`).
 ```
 configs/*.yaml ──▶ internal/config ──▶ internal/wg.Device ──▶ wireguard-go (UDP, MIT)
 (YAML only)        (parse+validate)             │
-                                                ├── utun<N> interface (TUN, needs root)
-                                                └── internal/wg/routes.go
-                                                      ifconfig / route add per CIDR
+                                                ├── TUN interface (needs root; platform layer)
+                                                │     macOS: utun<N> · Linux: woobeat
+                                                ├── internal/wg/routes.go
+                                                │     ifconfig / route add per CIDR    (macOS)
+                                                └── internal/wg/routes_ip.go
+                                                      ip address / ip route per CIDR   (Linux)
 
                  internal/rules: tunnel CIDR set ──▶ Route | Direct (longest prefix)
 
@@ -35,10 +38,11 @@ Layout:
 
 - `cmd/labctl` — CLI: `up`, `down`, `serve`.
 - `internal/config` — YAML parser: strict types, field-named errors, `allowed-ips` host aliases, `!command` secrets.
-- `internal/wg` — embedded device, UAPI conversion, utun bring-up, routes, state file.
+- `internal/wg` — embedded device, UAPI conversion, TUN bring-up (`tun_darwin.go` with
+  `ifconfig`/`route`, `tun_linux.go` with `ip`), routes, state file.
 - `internal/rules` — destination-CIDR decisions, per-app hook interface.
 - `internal/api` — control API (`/healthz` implemented; draft in `docs/control-api.md`).
-- `docs/rules.md` — matching semantics, platform status, macOS limits.
+- `docs/rules.md` — matching semantics, platform status, platform limits.
 - `experiments/` — notes with measured numbers, including the parts that are blocked.
 
 ## Running
@@ -54,6 +58,34 @@ sudo ./labctl down                      # or tear down what the state file recor
 
 Non-root runs never fail silently: they print why and the exact command to run, then exit
 `77` so a script can tell "needs sudo" apart from "broken".
+
+### Linux
+
+`internal/wg/tun_linux.go` implements the same `Tunnel` contract with iproute2:
+
+| Step | macOS | Linux |
+|---|---|---|
+| create | `tun.CreateTUN("utun", mtu)` → `utun<N>` | `tun.CreateTUN("woobeat", mtu)` → `woobeat` (`Name()` is read back either way) |
+| address | `ifconfig utun<N> inet <addr> <addr> netmask 0x…` | `ip address add <addr> dev woobeat` |
+| up | trailing `up` on the ifconfig line | `ip link set dev woobeat up` |
+| routes | `route -n add -net <cidr> -netmask <mask> -interface utun<N>` | `ip route add <cidr> dev woobeat` |
+
+Cross-build the Linux binary (the e2e containers are linux/arm64):
+
+```sh
+GOOS=linux GOARCH=arm64 go build -o /tmp/labctl-linux-arm64 ./cmd/labctl
+```
+
+`exit 77` is not a macOS-only contract: a non-root Linux run fails the same check (no
+`CAP_NET_ADMIN`), so it prints the sudo line and exits `77`; inside a root container the
+check simply passes.
+
+Limitation this round: the leftovers branch of `labctl down` (no live process to signal)
+still runs macOS `route delete`, so it is not usable on Linux. On Linux, tear a tunnel
+down by sending SIGINT/SIGTERM to the `up` process: `Close()` deletes the routes, stops
+the device and closes the TUN, and the interface disappears with its last fd (so no
+`ip link del` is needed). A Linux `down` that cleans up after a killed process is not
+implemented yet.
 
 The control API needs no privileges:
 
@@ -112,7 +144,11 @@ Evidence gathered this round:
   (`internal/wg/routes_test.go`): `ifconfig utun<N> inet <addr> <addr> netmask 0xffffff00 up`
   plus `route -n add -net <cidr> -netmask <mask> -interface utun<N>` per tunnel CIDR that is
   not the interface's own subnet.
-- The privileged bring-up itself was **not executed** during the build run: `sudo` is not
+- The Linux command surface is pinned the same way (`internal/wg/routes_ip_test.go`):
+  `ip address add <cidr> dev <iface>`, `ip link set dev <iface> up`, and
+  `ip route add|del <prefix> dev <iface>` per tunnel CIDR that is not the interface's own
+  subnet.
+- The privileged bring-up itself was **not executed on macOS** during the build run: `sudo` is not
   passwordless on this machine and the run was non-interactive. `experiments/e2e-2026-12-11.md`
   records the blocker and the exact command to finish it. Nothing about that step is
   claimed as verified.
@@ -148,6 +184,7 @@ Gate:
 
 ```sh
 go build ./... && go vet ./... && go test ./... && gofmt -l .   # gofmt prints nothing
+GOOS=linux GOARCH=arm64 go build ./... && GOOS=linux GOARCH=arm64 go vet ./...
 ```
 
 ## Roadmap
