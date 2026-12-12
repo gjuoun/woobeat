@@ -22,11 +22,19 @@ type fakeTUN struct {
 }
 
 func newFakeTUN(name string, mtu int) *fakeTUN {
+	return newFakeTUNWithCap(name, mtu, 16, 16)
+}
+
+// newFakeTUNWithCap is newFakeTUN with caller-chosen channel capacities. The
+// old constructor keeps the historic 16/16 depths so integration_test.go
+// behavior is unchanged byte for byte; the perf harness passes its inflight
+// window here.
+func newFakeTUNWithCap(name string, mtu, capIn, capOut int) *fakeTUN {
 	f := &fakeTUN{
 		name:   name,
 		mtu:    mtu,
-		in:     make(chan []byte, 16),
-		out:    make(chan []byte, 16),
+		in:     make(chan []byte, capIn),
+		out:    make(chan []byte, capOut),
 		events: make(chan tun.Event, 4),
 		closed: make(chan struct{}),
 	}
