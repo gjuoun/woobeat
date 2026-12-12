@@ -75,18 +75,25 @@ func perfEnvInt(t *testing.T, name string, def int) int {
 // perfBind is the Bind seam for the perf harness. Step 1 always returns the
 // production default; Step 4 adds the WOOBEAT_PERF_BUFSIZE test-only branch
 // here (perf_bind_test.go). Production New()/device.go stay untouched.
-func perfBind() conn.Bind { return conn.NewDefaultBind() }
+func perfBind(t *testing.T) conn.Bind {
+	t.Helper()
+	if sz := perfEnvInt(t, "WOOBEAT_PERF_BUFSIZE", 0); sz > 0 {
+		return newPerfBufBind(sz)
+	}
+	return conn.NewDefaultBind()
+}
 
 // newPerfDeviceBind mirrors New() with an explicit Bind so the harness can
 // select variants without touching production device.go.
-func newPerfDeviceBind(t *testing.T, conf *config.Config, tdev tun.Device) *Device {
+func newPerfDeviceBind(t *testing.T, conf *config.Config, tdev tun.Device) (*Device, conn.Bind) {
 	t.Helper()
-	dev := device.NewDevice(tdev, perfBind(), device.NewLogger(device.LogLevelError, "wg: "))
+	bind := perfBind(t)
+	dev := device.NewDevice(tdev, bind, device.NewLogger(device.LogLevelError, "wg: "))
 	if err := dev.IpcSet(UAPIFromConfig(conf)); err != nil {
 		dev.Close()
 		t.Fatalf("perf device IpcSet: %v", err)
 	}
-	return &Device{conf: conf, tun: tdev, dev: dev}
+	return &Device{conf: conf, tun: tdev, dev: dev}, bind
 }
 
 // makePerfTUNs builds the client/server fake TUN pair. Step 5 adds the
@@ -179,9 +186,9 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 		Peers: []config.Peer{{PublicKey: srvPub, Endpoint: mustEndpoint(t, port), AllowedIPs: mustPrefixList(t, "10.191.0.1/32")}},
 	}
 	clientTUN, serverTUN, batchUsed := makePerfTUNs(t, tunMTU, inflight, batchSel)
-	server := newPerfDeviceBind(t, serverConf, serverTUN)
+	server, serverBind := newPerfDeviceBind(t, serverConf, serverTUN)
 	defer server.Close()
-	client := newPerfDeviceBind(t, clientConf, clientTUN)
+	client, clientBind := newPerfDeviceBind(t, clientConf, clientTUN)
 	defer client.Close()
 	if err := server.Up(); err != nil {
 		t.Fatalf("server Up: %v", err)
@@ -229,6 +236,16 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 	}
 	if hs := waitForHandshake(t, client); hs == "" {
 		t.Fatalf("no handshake:\n%s", mustIpcGet(t, client))
+	}
+	// Effective (post-clamp) socket buffer readback for the Step 4 variant;
+	// -1/absent for the default bind. Reports name tiers by this value.
+	for _, nb := range []struct {
+		name string
+		b    conn.Bind
+	}{{"client", clientBind}, {"server", serverBind}} {
+		if pb, ok := nb.b.(*perfBufBind); ok {
+			t.Logf("perf: bufsize requested=%d effective_rcvbuf=%d side=%s", bufsize, pb.EffectiveRCVBUF(), nb.name)
+		}
 	}
 
 	var outFile *os.File
