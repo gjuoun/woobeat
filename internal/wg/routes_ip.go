@@ -48,3 +48,14 @@ func (r *Runner) DeleteIPRoute(iface string, prefix netip.Prefix) error {
 	}
 	return r.exec("ip", "route", "del", p.String(), "dev", iface)
 }
+
+// DeleteLink removes a Linux network interface (used for kernel WireGuard
+// leftover cleanup in `labctl down`).
+func (r *Runner) DeleteLink(iface string) error {
+	return r.exec("ip", "link", "del", "dev", iface)
+}
+
+// FlushIPRouteTable flushes all routes in a numbered Linux routing table.
+func (r *Runner) FlushIPRouteTable(table int) error {
+	return r.exec("ip", "route", "flush", "table", fmt.Sprintf("%d", table))
+}

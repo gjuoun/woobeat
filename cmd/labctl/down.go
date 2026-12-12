@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net/netip"
 	"os"
 	"syscall"
 	"time"
@@ -26,8 +25,8 @@ func cmdDown(args []string) int {
 		return exitNeedsRoot
 	}
 
-	// The "up" process owns the tun fd, so the clean teardown is its signal
-	// handler: ask it to shut down and wait for it to exit.
+	// The "up" process owns the interface/policy, so the clean teardown is its
+	// signal handler: ask it to shut down and wait for it to exit.
 	if state.PID > 0 && processAlive(state.PID) {
 		if err := syscall.Kill(state.PID, syscall.SIGTERM); err != nil {
 			fmt.Fprintf(os.Stderr, "labctl: down: signal %d: %v\n", state.PID, err)
@@ -41,23 +40,14 @@ func cmdDown(args []string) int {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		fmt.Fprintf(os.Stderr, "labctl: down: pid %d did not exit, removing routes anyway\n", state.PID)
+		fmt.Fprintf(os.Stderr, "labctl: down: pid %d did not exit, cleaning leftovers anyway\n", state.PID)
 	}
 
-	// No live process: clean up whatever is left behind.
-	runner := wg.NewRunner(os.Stdout)
+	// No live process: clean up platform-specific leftovers.
 	status := 0
-	for _, route := range state.Routes {
-		prefix, err := netip.ParsePrefix(route)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: state has a bad route %q: %v\n", route, err)
-			status = 1
-			continue
-		}
-		if err := runner.DeleteRoute(state.Interface, prefix); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
-			status = 1
-		}
+	if err := wg.CleanupLeftovers(state, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+		status = 1
 	}
 	if err := wg.RemoveState(); err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)

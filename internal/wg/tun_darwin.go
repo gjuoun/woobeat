@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -26,18 +27,20 @@ const darwinCoalesceBatchSize = 2
 
 // Tunnel is a live utun interface with the embedded device attached.
 type Tunnel struct {
-	iface  string
-	conf   *config.Config
-	tdev   tun.Device
-	dev    *Device
-	runner *Runner
-	routes []netip.Prefix
+	iface   string
+	conf    *config.Config
+	carrier Carrier
+	runner  *Runner
+	routes  []netip.Prefix
 }
 
 // BringUp creates the utun interface, configures its address, installs one route
 // per tunnel CIDR and starts the embedded device. It must run as root; the
 // error is wrapped so callers can tell "needs sudo" from a real failure.
 func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
+	if err := validateDarwinCarrier(conf); err != nil {
+		return nil, err
+	}
 	if os.Geteuid() != 0 {
 		return nil, ErrNeedsRoot
 	}
@@ -55,7 +58,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		tdev.Close()
 		return nil, fmt.Errorf("utun name: %w", err)
 	}
-	t := &Tunnel{iface: name, conf: conf, tdev: tdev, runner: NewRunner(audit)}
+	t := &Tunnel{iface: name, conf: conf, runner: NewRunner(audit)}
 
 	if err := t.runner.SetAddress(name, conf.Addresses[0]); err != nil {
 		tdev.Close()
@@ -67,7 +70,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		tdev.Close()
 		return nil, err
 	}
-	t.dev = dev
+	t.carrier = newUserspaceCarrier(name, tdev, dev)
 
 	// ifconfig already created the connected route for the interface subnet, so
 	// only the remaining tunnel CIDRs need an explicit route.
@@ -82,7 +85,9 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 				_ = t.Close()
 				return nil, err
 			}
-			fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+			if audit != nil {
+				fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+			}
 		}
 		t.routes = append(t.routes, p)
 	}
@@ -96,6 +101,22 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 
 // Interface is the utun name, e.g. utun4.
 func (t *Tunnel) Interface() string { return t.iface }
+
+// Carrier returns the active data-plane carrier kind (always userspace on darwin).
+func (t *Tunnel) Carrier() config.Carrier {
+	if t.carrier == nil {
+		return ""
+	}
+	return t.carrier.Kind()
+}
+
+// Status queries live handshake and transfer stats from the active carrier.
+func (t *Tunnel) Status() (CarrierStatus, error) {
+	if t.carrier == nil {
+		return CarrierStatus{}, nil
+	}
+	return t.carrier.Status()
+}
 
 // Routes returns the CIDRs routed through the tunnel.
 func (t *Tunnel) Routes() []netip.Prefix {
@@ -116,9 +137,11 @@ func (t *Tunnel) State(configPath string) State {
 	return State{
 		Interface: t.iface,
 		Address:   t.conf.Addresses[0].String(),
+		Carrier:   string(t.Carrier()),
 		Routes:    routes,
 		Config:    configPath,
 		PID:       os.Getpid(),
+		StartedAt: time.Now().UTC(),
 	}
 }
 
@@ -134,14 +157,28 @@ func (t *Tunnel) Close() error {
 		keep(t.runner.DeleteRoute(t.iface, p))
 	}
 	t.routes = nil
-	if t.dev != nil {
-		keep(t.dev.Down())
-		t.dev.Close()
-		t.dev = nil
+	if t.carrier != nil {
+		keep(t.carrier.Close())
+		t.carrier = nil
 	}
-	if t.tdev != nil {
-		keep(t.tdev.Close())
-		t.tdev = nil
+	return firstErr
+}
+
+// CleanupLeftovers removes macOS routes left behind by a crashed `labctl up`.
+func CleanupLeftovers(state State, audit io.Writer) error {
+	runner := NewRunner(audit)
+	var firstErr error
+	for _, route := range state.Routes {
+		prefix, err := netip.ParsePrefix(route)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("state has a bad route %q: %w", route, err)
+			}
+			continue
+		}
+		if err := runner.DeleteRoute(state.Interface, prefix); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	return firstErr
 }

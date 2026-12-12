@@ -3,10 +3,12 @@
 package wg
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
 	"os"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -17,33 +19,25 @@ import (
 // The caller (cmd/labctl) turns it into exit 77, the same contract as darwin.
 var ErrNeedsRoot = os.ErrPermission
 
-// tunName is the name handed to TUNSETIFF, which the Linux kernel honours
-// verbatim (probe 2026-12-11: CreateTUN("woobeat") -> Name() == "woobeat").
-// BringUp still reads Name() back, so a kernel-assigned suffix would not be
-// silently ignored. Keep it under IFNAMSIZ (15 chars).
+// tunName is the name handed to TUNSETIFF or netlink wireguard LinkAdd.
+// Keep it under IFNAMSIZ (15 chars).
 const tunName = "woobeat"
 
-// Tunnel is a live TUN interface with the embedded device attached. It mirrors
-// the darwin contract exactly: BringUp / Interface / Routes / RouteCount /
-// State / Close, and the same JSON state shape.
+// Tunnel is a live WireGuard interface backed by either the Linux kernel
+// wireguard module (carrier: kernel) or embedded wireguard-go (carrier: userspace).
 type Tunnel struct {
-	iface  string
-	conf   *config.Config
-	tdev   tun.Device
-	dev    *Device
-	runner *Runner
-	routes []netip.Prefix
+	iface      string
+	conf       *config.Config
+	carrier    Carrier
+	runner     *Runner
+	routes     []netip.Prefix
+	routeTable int
 }
 
-// BringUp creates the TUN interface, configures its address, installs one route
-// per tunnel CIDR and starts the embedded device. It must run as root; the
-// error is wrapped so callers can tell "needs sudo" from a real failure.
-//
-// The command sequence is the iproute2 counterpart of the macOS one:
-//
-//	ip address add <addr> dev <iface>   (also installs the connected route)
-//	ip link set dev <iface> up
-//	ip route add <prefix> dev <iface>   (per non-local AllowedIPs entry)
+// BringUp creates the interface, configures its address, installs routes and
+// starts the WireGuard carrier. On Linux, carrier: auto prefers kernel
+// wireguard.ko and falls back to userspace wireguard-go if unsupported;
+// explicit carrier: kernel fails loudly if the kernel module is unavailable.
 func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	if os.Geteuid() != 0 {
 		return nil, ErrNeedsRoot
@@ -52,6 +46,75 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		return nil, fmt.Errorf("config has no [Interface] Address")
 	}
 
+	runner := NewRunner(audit)
+	t := &Tunnel{conf: conf, runner: runner}
+
+	carrierPref := conf.Carrier
+	if carrierPref == "" {
+		carrierPref = config.CarrierAuto
+	}
+
+	switch carrierPref {
+	case config.CarrierKernel:
+		kc, err := openKernelCarrier(tunName, conf, FirewallMarkDirect, audit)
+		if err != nil {
+			return nil, err
+		}
+		t.carrier = kc
+		t.iface = kc.Name()
+	case config.CarrierAuto:
+		kc, err := openKernelCarrier(tunName, conf, FirewallMarkDirect, audit)
+		if err == nil {
+			t.carrier = kc
+			t.iface = kc.Name()
+		} else if errors.Is(err, ErrUnsupportedCarrier) {
+			if audit != nil {
+				fmt.Fprintf(audit, "carrier auto: kernel unavailable (%v), falling back to userspace\n", err)
+			}
+			uc, uerr := openUserspaceLinux(conf, runner)
+			if uerr != nil {
+				return nil, uerr
+			}
+			t.carrier = uc
+			t.iface = uc.Name()
+		} else {
+			return nil, err
+		}
+	case config.CarrierUserspace:
+		uc, err := openUserspaceLinux(conf, runner)
+		if err != nil {
+			return nil, err
+		}
+		t.carrier = uc
+		t.iface = uc.Name()
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedCarrier, carrierPref)
+	}
+
+	// AddrAdd / ip addr add already installed the connected route for the
+	// interface subnet, so only the remaining tunnel CIDRs need an explicit route.
+	local := conf.Addresses[0].Masked()
+	for _, prefix := range AllowedIPs(conf) {
+		p := prefix.Masked()
+		if p == local {
+			continue
+		}
+		if err := t.runner.AddIPRoute(t.iface, p); err != nil {
+			if !isRouteExists(err) {
+				_ = t.Close()
+				return nil, err
+			}
+			if audit != nil {
+				fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+			}
+		}
+		t.routes = append(t.routes, p)
+	}
+
+	return t, nil
+}
+
+func openUserspaceLinux(conf *config.Config, runner *Runner) (*userspaceCarrier, error) {
 	tdev, err := tun.CreateTUN(tunName, conf.MTU.Int())
 	if err != nil {
 		return nil, fmt.Errorf("create tun %q: %w", tunName, err)
@@ -61,54 +124,45 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		tdev.Close()
 		return nil, fmt.Errorf("tun name: %w", err)
 	}
-	t := &Tunnel{iface: name, conf: conf, tdev: tdev, runner: NewRunner(audit)}
-
-	if err := t.runner.SetIPAddress(name, conf.Addresses[0]); err != nil {
+	if err := runner.SetIPAddress(name, conf.Addresses[0]); err != nil {
 		tdev.Close()
 		return nil, err
 	}
-	// Unlike macOS, where the trailing "up" rides along on the ifconfig line,
-	// Linux needs the link up before a route can point at it: `ip route add …
-	// dev <iface>` answers "Device for nexthop is not up" on a down device.
-	if err := t.runner.LinkUp(name); err != nil {
+	if err := runner.LinkUp(name); err != nil {
 		tdev.Close()
 		return nil, err
 	}
-
 	dev, err := New(conf, tdev)
 	if err != nil {
 		tdev.Close()
 		return nil, err
 	}
-	t.dev = dev
-
-	// ip addr add already installed the connected route for the interface
-	// subnet, so only the remaining tunnel CIDRs need an explicit route.
-	local := conf.Addresses[0].Masked()
-	for _, prefix := range AllowedIPs(conf) {
-		p := prefix.Masked()
-		if p == local {
-			continue
-		}
-		if err := t.runner.AddIPRoute(name, p); err != nil {
-			if !isRouteExists(err) {
-				_ = t.Close()
-				return nil, err
-			}
-			fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
-		}
-		t.routes = append(t.routes, p)
-	}
-
 	if err := dev.Up(); err != nil {
-		_ = t.Close()
+		dev.Close()
+		tdev.Close()
 		return nil, fmt.Errorf("device up: %w", err)
 	}
-	return t, nil
+	return newUserspaceCarrier(name, tdev, dev), nil
 }
 
-// Interface is the TUN name read back from the kernel, e.g. woobeat.
+// Interface is the interface name read back from the kernel, e.g. woobeat.
 func (t *Tunnel) Interface() string { return t.iface }
+
+// Carrier returns the active data-plane carrier kind.
+func (t *Tunnel) Carrier() config.Carrier {
+	if t.carrier == nil {
+		return ""
+	}
+	return t.carrier.Kind()
+}
+
+// Status queries live handshake and transfer stats from the active carrier.
+func (t *Tunnel) Status() (CarrierStatus, error) {
+	if t.carrier == nil {
+		return CarrierStatus{}, nil
+	}
+	return t.carrier.Status()
+}
 
 // Routes returns the CIDRs routed through the tunnel.
 func (t *Tunnel) Routes() []netip.Prefix {
@@ -120,28 +174,25 @@ func (t *Tunnel) Routes() []netip.Prefix {
 // RouteCount is how many routes were installed (printed in the contract line).
 func (t *Tunnel) RouteCount() int { return len(t.routes) }
 
-// State renders what a later `labctl down` needs. The JSON shape is identical
-// to darwin's on purpose: state files stay portable between the two.
+// State renders what a later `labctl down` needs.
 func (t *Tunnel) State(configPath string) State {
 	routes := make([]string, 0, len(t.routes))
 	for _, p := range t.routes {
 		routes = append(routes, p.String())
 	}
 	return State{
-		Interface: t.iface,
-		Address:   t.conf.Addresses[0].String(),
-		Routes:    routes,
-		Config:    configPath,
-		PID:       os.Getpid(),
+		Interface:  t.iface,
+		Address:    t.conf.Addresses[0].String(),
+		Carrier:    string(t.Carrier()),
+		RouteTable: t.routeTable,
+		Routes:     routes,
+		Config:     configPath,
+		PID:        os.Getpid(),
+		StartedAt:  time.Now().UTC(),
 	}
 }
 
-// Close removes the routes, stops the device and closes the interface.
-//
-// No explicit `ip link del` is needed: a TUN interface created through
-// TUNSETIFF without IFF_PERSIST is destroyed when its last fd closes. The
-// probe measured exactly that (iface_gone_after_close=yes, 2026-12-11), and
-// Step 6's teardown check re-confirms it in the e2e container.
+// Close removes the routes and closes/destroys the active carrier interface.
 func (t *Tunnel) Close() error {
 	var firstErr error
 	keep := func(err error) {
@@ -153,14 +204,36 @@ func (t *Tunnel) Close() error {
 		keep(t.runner.DeleteIPRoute(t.iface, p))
 	}
 	t.routes = nil
-	if t.dev != nil {
-		keep(t.dev.Down())
-		t.dev.Close()
-		t.dev = nil
+	if t.carrier != nil {
+		keep(t.carrier.Close())
+		t.carrier = nil
 	}
-	if t.tdev != nil {
-		keep(t.tdev.Close())
-		t.tdev = nil
+	return firstErr
+}
+
+// CleanupLeftovers removes Linux routes, policy route table, and link left
+// behind by an abnormally terminated `labctl up`.
+func CleanupLeftovers(state State, audit io.Writer) error {
+	runner := NewRunner(audit)
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for _, route := range state.Routes {
+		prefix, err := netip.ParsePrefix(route)
+		if err != nil {
+			keep(fmt.Errorf("state has a bad route %q: %w", route, err))
+			continue
+		}
+		_ = runner.DeleteIPRoute(state.Interface, prefix)
+	}
+	if state.RouteTable > 0 {
+		_ = runner.FlushIPRouteTable(state.RouteTable)
+	}
+	if state.Interface != "" {
+		_ = runner.DeleteLink(state.Interface)
 	}
 	return firstErr
 }

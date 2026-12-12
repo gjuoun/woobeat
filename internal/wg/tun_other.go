@@ -34,3 +34,6 @@ func (t *Tunnel) Close() error { return nil }
 
 // State is the zero value on platforms without a TUN implementation.
 func (t *Tunnel) State(string) State { return State{} }
+
+// CleanupLeftovers is a no-op on unsupported platforms.
+func CleanupLeftovers(State, io.Writer) error { return ErrUnsupported }

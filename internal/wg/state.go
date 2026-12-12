@@ -13,12 +13,14 @@ const StatePath = "/tmp/woobeat-state.json"
 
 // State is the on-disk record of a live tunnel.
 type State struct {
-	Interface string    `json:"interface"`
-	Address   string    `json:"address"`
-	Routes    []string  `json:"routes"`
-	Config    string    `json:"config"`
-	PID       int       `json:"pid"`
-	StartedAt time.Time `json:"started_at"`
+	Interface  string    `json:"interface"`
+	Address    string    `json:"address"`
+	Carrier    string    `json:"carrier,omitempty"`
+	RouteTable int       `json:"route_table,omitempty"`
+	Routes     []string  `json:"routes"`
+	Config     string    `json:"config"`
+	PID        int       `json:"pid"`
+	StartedAt  time.Time `json:"started_at"`
 }
 
 // SaveState writes s to StatePath with 0600 permissions.
