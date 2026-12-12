@@ -1,0 +1,445 @@
+package config
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// cmdTag marks a YAML scalar whose value is a shell command: at parse time
+// the command runs under sh -c (no stdin, a fixed 30s timeout) and its
+// stdout, with trailing whitespace trimmed, becomes the field value. Only
+// the two secret fields accept it — everywhere else it is a hard error.
+const cmdTag = "!command"
+
+// errCommandScope explains the !command whitelist.
+var errCommandScope = errors.New("!command is only allowed on interface.private-key and peers[].preshared-key")
+
+// commandTimeout bounds each !command execution. It is a package var so
+// tests can shorten it; the shipped value is a fixed 30s by design, not a
+// user-configurable knob.
+var commandTimeout = 30 * time.Second
+
+// yamlSecret resolves val to a secret value: a plain scalar, or a !command
+// scalar whose trimmed stdout becomes the value. Command stdout is never
+// echoed — not in errors, not anywhere.
+func yamlSecret(val *yaml.Node, path string) (value string, fromCommand bool, err error) {
+	if val.Tag != cmdTag {
+		if val.Kind != yaml.ScalarNode {
+			return "", false, fieldErr(path, val.Line, errors.New("want a scalar"))
+		}
+		return val.Value, false, nil
+	}
+	if val.Kind != yaml.ScalarNode {
+		return "", false, fieldErr(path, val.Line, errors.New("!command wants a scalar command string"))
+	}
+	out, err := runCommand(val.Value, path, val.Line)
+	if err != nil {
+		return "", false, err
+	}
+	return out, true, nil
+}
+
+// runCommand executes cmd via sh -c with no stdin and the fixed
+// commandTimeout. On failure the error carries the exit status and a stderr
+// summary; stdout is discarded, never reported.
+func runCommand(cmd, path string, line int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, "sh", "-c", cmd)
+	var stdout, stderr bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = &stderr
+	runErr := c.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", fieldErr(path, line, fmt.Errorf("!command timed out after %s", commandTimeout))
+	}
+	if runErr != nil {
+		sum := strings.TrimSpace(stderr.String())
+		if len(sum) > 160 {
+			sum = sum[:160] + "..."
+		}
+		if sum == "" {
+			return "", fieldErr(path, line, fmt.Errorf("!command failed: %v (no stderr output)", runErr))
+		}
+		return "", fieldErr(path, line, fmt.Errorf("!command failed: %v (stderr: %s)", runErr, sum))
+	}
+	return strings.TrimRight(stdout.String(), " \t\r\n"), nil
+}
+
+// rejectCommand reports a !command on a field outside the secret whitelist.
+func rejectCommand(val *yaml.Node, path string) error {
+	if val.Tag == cmdTag {
+		return fieldErr(path, val.Line, errCommandScope)
+	}
+	return nil
+}
+
+// ParseYAML parses a YAML client configuration from r.
+//
+// The schema mirrors Config: an interface mapping (addresses, private-key,
+// mtu, listen-port, dns) and a non-empty peers list (public-key,
+// preshared-key, endpoint, allowed-ips, keepalive). Every value is routed
+// through the package's validated constructors, and every error names the
+// YAML path and line it came from, so errors.Is keeps classifying by the
+// existing sentinels. Scalar types are strict: integer fields reject quoted
+// numbers, and the library's raw "cannot unmarshal" wording never surfaces.
+func ParseYAML(r io.Reader) (*Config, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err // yaml.v3 syntax errors already carry "line N"
+	}
+	root := &doc
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	if root.Kind == 0 {
+		return nil, errors.New("empty document: want interface and peers")
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("line %d: want a mapping at the document root", root.Line)
+	}
+
+	cfg := &Config{MTU: DefaultMTU}
+	var haveInterface, havePeers bool
+	err = walkMapping(root, "", func(key string, keyNode, val *yaml.Node) error {
+		switch key {
+		case "interface":
+			haveInterface = true
+			if val.Kind != yaml.MappingNode {
+				return fieldErr("interface", val.Line, errors.New("want a mapping"))
+			}
+			return parseYAMLInterface(cfg, val)
+		case "peers":
+			havePeers = true
+			return parseYAMLPeers(cfg, val)
+		default:
+			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers"))
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !haveInterface {
+		return nil, errors.New("interface: missing required section")
+	}
+	if !havePeers {
+		return nil, errors.New("peers: missing required section")
+	}
+	if cfg.PrivateKey.IsZero() {
+		return nil, fmt.Errorf("interface.private-key: %w: required", ErrInvalidKey)
+	}
+	addrs, err := NewAddressList(cfg.Addresses.Prefixes())
+	if err != nil {
+		return nil, fmt.Errorf("interface.addresses: %w", err)
+	}
+	cfg.Addresses = addrs
+	return cfg, nil
+}
+
+func parseYAMLInterface(cfg *Config, m *yaml.Node) error {
+	return walkMapping(m, "interface", func(key string, keyNode, val *yaml.Node) error {
+		path := "interface." + key
+		switch key {
+		case "addresses":
+			addrs, err := yamlCIDRs(val, path)
+			if err != nil {
+				return err
+			}
+			cfg.Addresses = append(cfg.Addresses, addrs...)
+		case "private-key":
+			s, fromCmd, err := yamlSecret(val, path)
+			if err != nil {
+				return err
+			}
+			var k Key
+			if err := k.UnmarshalText([]byte(s)); err != nil {
+				if fromCmd {
+					err = fmt.Errorf("!command output: %w", err)
+				}
+				return fieldErr(path, val.Line, err)
+			}
+			cfg.PrivateKey = k
+		case "mtu":
+			s, err := yamlIntScalar(val, path)
+			if err != nil {
+				return err
+			}
+			n, err := strconv.Atoi(s)
+			if err != nil {
+				return fieldErr(path, val.Line, fmt.Errorf("want an integer: %w", err))
+			}
+			mtu, err := NewMTU(n)
+			if err != nil {
+				return fieldErr(path, val.Line, err)
+			}
+			cfg.MTU = mtu
+		case "listen-port":
+			s, err := yamlIntScalar(val, path)
+			if err != nil {
+				return err
+			}
+			p, err := ParsePort(s, true)
+			if err != nil {
+				return fieldErr(path, val.Line, err)
+			}
+			cfg.ListenPort = p
+		case "dns":
+			return parseYAMLDNS(cfg, val, path)
+		default:
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "addresses, private-key, mtu, listen-port, dns"))
+		}
+		return nil
+	})
+}
+
+func parseYAMLPeers(cfg *Config, seq *yaml.Node) error {
+	if seq.Kind != yaml.SequenceNode {
+		return fieldErr("peers", seq.Line, errors.New("want a list of peers"))
+	}
+	if len(seq.Content) == 0 {
+		return errors.New("peers: at least one peer is required")
+	}
+	for i, el := range seq.Content {
+		path := "peers[" + strconv.Itoa(i) + "]"
+		if el.Kind != yaml.MappingNode {
+			return fieldErr(path, el.Line, errors.New("want a mapping"))
+		}
+		p := Peer{}
+		var allowed []netip.Prefix
+		err := walkMapping(el, path, func(key string, keyNode, val *yaml.Node) error {
+			field := path + "." + key
+			switch key {
+			case "public-key":
+				s, err := yamlStr(val, field)
+				if err != nil {
+					return err
+				}
+				var k Key
+				if err := k.UnmarshalText([]byte(s)); err != nil {
+					return fieldErr(field, val.Line, err)
+				}
+				p.PublicKey = k
+			case "preshared-key":
+				s, fromCmd, err := yamlSecret(val, field)
+				if err != nil {
+					return err
+				}
+				var k Key
+				if err := k.UnmarshalText([]byte(s)); err != nil {
+					if fromCmd {
+						err = fmt.Errorf("!command output: %w", err)
+					}
+					return fieldErr(field, val.Line, err)
+				}
+				p.PresharedKey = &k
+			case "endpoint":
+				s, err := yamlStr(val, field)
+				if err != nil {
+					return err
+				}
+				ep, err := ParseEndpoint(s)
+				if err != nil {
+					return fieldErr(field, val.Line, err)
+				}
+				p.Endpoint = ep
+			case "allowed-ips":
+				cidrs, err := yamlCIDRs(val, field)
+				if err != nil {
+					return err
+				}
+				allowed = append(allowed, cidrs...)
+			case "keepalive":
+				ka, err := yamlKeepalive(val, field)
+				if err != nil {
+					return err
+				}
+				p.PersistentKeepalive = ka
+			default:
+				return fieldErr(field, keyNode.Line, unknownKeyErr(key, "public-key, preshared-key, endpoint, allowed-ips, keepalive"))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if p.PublicKey.IsZero() {
+			return fmt.Errorf("%s.public-key: %w: required", path, ErrInvalidKey)
+		}
+		list, err := NewPrefixList(allowed)
+		if err != nil {
+			return fmt.Errorf("%s.allowed-ips: %w", path, err)
+		}
+		p.AllowedIPs = list
+		cfg.Peers = append(cfg.Peers, p)
+	}
+	return nil
+}
+
+// fieldErr prefixes err with the YAML path and the line the value came from.
+func fieldErr(path string, line int, err error) error {
+	if path == "" {
+		return fmt.Errorf("line %d: %w", line, err)
+	}
+	if line <= 0 {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return fmt.Errorf("%s (line %d): %w", path, line, err)
+}
+
+// unknownKeyErr names the offending key and the legal alternatives.
+func unknownKeyErr(key, valid string) error {
+	return fmt.Errorf("unknown key %q: valid keys are %s", key, valid)
+}
+
+// walkMapping iterates a YAML mapping in document order. yaml.v3 keeps
+// duplicate keys in the Node tree without complaint, so duplicates are
+// rejected here — explicitly, not last-wins.
+func walkMapping(m *yaml.Node, path string, fn func(key string, keyNode, val *yaml.Node) error) error {
+	if len(m.Content)%2 != 0 {
+		return fmt.Errorf("line %d: malformed mapping (odd number of entries)", m.Line)
+	}
+	seen := make(map[string]int, len(m.Content)/2)
+	for i := 0; i < len(m.Content); i += 2 {
+		keyNode, valNode := m.Content[i], m.Content[i+1]
+		if keyNode.Kind != yaml.ScalarNode {
+			return fieldErr(path, keyNode.Line, errors.New("want a scalar key"))
+		}
+		key := keyNode.Value
+		if first, dup := seen[key]; dup {
+			return fieldErr(joinPath(path, key), keyNode.Line,
+				fmt.Errorf("duplicate key %q (first set at line %d)", key, first))
+		}
+		seen[key] = keyNode.Line
+		if err := fn(key, keyNode, valNode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func joinPath(parent, key string) string {
+	if parent == "" {
+		return key
+	}
+	return parent + "." + key
+}
+
+// yamlStr returns the text of a scalar node; the field's constructor
+// validates it. !command is rejected here: only the two secret fields run
+// commands.
+func yamlStr(val *yaml.Node, path string) (string, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return "", err
+	}
+	if val.Kind != yaml.ScalarNode {
+		return "", fieldErr(path, val.Line, errors.New("want a scalar"))
+	}
+	return val.Value, nil
+}
+
+// yamlIntScalar returns the text of an !!int scalar. Quoted numbers (tag
+// !!str) and every other tag are rejected: the strict-scalar decision.
+func yamlIntScalar(val *yaml.Node, path string) (string, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return "", err
+	}
+	if val.Kind != yaml.ScalarNode {
+		return "", fieldErr(path, val.Line, errors.New("want an integer"))
+	}
+	if val.Tag != "!!int" {
+		return "", fieldErr(path, val.Line, errors.New("want an integer (a quoted or non-integer value is rejected)"))
+	}
+	return val.Value, nil
+}
+
+// yamlKeepalive parses an integer or the literal "off"; anything else —
+// including a quoted number — is a type error.
+func yamlKeepalive(val *yaml.Node, path string) (Keepalive, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return 0, err
+	}
+	if val.Kind != yaml.ScalarNode {
+		return 0, fieldErr(path, val.Line, errors.New(`want an integer or "off"`))
+	}
+	if val.Tag == "!!int" {
+		ka, err := ParseKeepalive(val.Value)
+		if err != nil {
+			return 0, fieldErr(path, val.Line, err)
+		}
+		return ka, nil
+	}
+	if val.Tag == "!!str" && strings.EqualFold(val.Value, "off") {
+		return 0, nil
+	}
+	return 0, fieldErr(path, val.Line, errors.New(`want an integer or "off" (quoted numbers are rejected)`))
+}
+
+// parseYAMLDNS records one warning per dns entry. dns is accepted (scalar or
+// scalar list) and never acted on, matching the old conf parser's stance.
+func parseYAMLDNS(cfg *Config, val *yaml.Node, path string) error {
+	switch val.Kind {
+	case yaml.ScalarNode:
+		if err := rejectCommand(val, path); err != nil {
+			return err
+		}
+		cfg.Warnings = append(cfg.Warnings, dnsWarning(val.Value))
+	case yaml.SequenceNode:
+		for i, el := range val.Content {
+			elPath := fmt.Sprintf("%s[%d]", path, i)
+			if err := rejectCommand(el, elPath); err != nil {
+				return err
+			}
+			if el.Kind != yaml.ScalarNode {
+				return fieldErr(elPath, el.Line, errors.New("want a scalar or a list of scalars"))
+			}
+			cfg.Warnings = append(cfg.Warnings, dnsWarning(el.Value))
+		}
+	default:
+		return fieldErr(path, val.Line, errors.New("want a scalar or a list of scalars"))
+	}
+	return nil
+}
+
+func dnsWarning(v string) string {
+	return "ignoring dns: " + v + ": DNS is not configured by labctl, so queries may leak outside the tunnel"
+}
+
+// yamlCIDRs reads a list of CIDR text elements for addresses/allowed-ips.
+func yamlCIDRs(val *yaml.Node, path string) ([]netip.Prefix, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return nil, err
+	}
+	if val.Kind != yaml.SequenceNode {
+		return nil, fieldErr(path, val.Line, errors.New("want a list of CIDRs"))
+	}
+	out := make([]netip.Prefix, 0, len(val.Content))
+	for i, el := range val.Content {
+		elPath := fmt.Sprintf("%s[%d]", path, i)
+		if err := rejectCommand(el, elPath); err != nil {
+			return nil, err
+		}
+		if el.Kind != yaml.ScalarNode || el.Tag != "!!str" {
+			return nil, fieldErr(elPath, el.Line, errors.New("want a CIDR"))
+		}
+		p, err := netip.ParsePrefix(el.Value)
+		if err != nil {
+			return nil, fieldErr(elPath, el.Line, fmt.Errorf("%w: %q is not a CIDR (want address/prefix, e.g. 10.191.0.0/24)", ErrInvalidPrefix, el.Value))
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
