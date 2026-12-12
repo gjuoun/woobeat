@@ -1,8 +1,8 @@
 # wirebang
 
 Experimental WireGuard client backend for macOS, built to be read and modified: a Go
-module that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a wg-quick
-style config file, creates a `utun` interface, routes by destination CIDR (tunnel
+module that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a YAML
+config file, creates a `utun` interface, routes by destination CIDR (tunnel
 CIDRs go through the tunnel, everything else stays direct), and exposes a local control
 API skeleton.
 
@@ -13,8 +13,8 @@ assumed (`experiments/`).
 ## Architecture
 
 ```
-configs/*.conf  ──▶ internal/config ──▶ internal/wg.Device ──▶ wireguard-go (UDP, MIT)
-(wg-quick style)        (parse+validate)        │
+configs/*.yaml ──▶ internal/config ──▶ internal/wg.Device ──▶ wireguard-go (UDP, MIT)
+(YAML only)        (parse+validate)             │
                                                 ├── utun<N> interface (TUN, needs root)
                                                 └── internal/wg/routes.go
                                                       ifconfig / route add per CIDR
@@ -34,7 +34,7 @@ is untouched by construction rather than by policy code.
 Layout:
 
 - `cmd/labctl` — CLI: `up`, `down`, `serve`.
-- `internal/config` — wg-quick `.conf` parser (`[Interface]` / `[Peer]`), field-named errors.
+- `internal/config` — YAML parser: strict types, field-named errors, `allowed-ips` host aliases, `!command` secrets.
 - `internal/wg` — embedded device, UAPI conversion, utun bring-up, routes, state file.
 - `internal/rules` — destination-CIDR decisions, per-app hook interface.
 - `internal/api` — control API (`/healthz` implemented; draft in `docs/control-api.md`).
@@ -48,7 +48,7 @@ entries are all privileged.
 
 ```sh
 go build -o labctl ./cmd/labctl
-sudo ./labctl up -c configs/lab.conf    # foreground; Ctrl-C removes routes and closes the interface
+sudo ./labctl up -c configs/lab.yaml    # foreground; Ctrl-C removes routes and closes the interface
 sudo ./labctl down                      # or tear down what the state file records
 ```
 
@@ -62,9 +62,39 @@ The control API needs no privileges:
 curl -s http://127.0.0.1:9127/healthz   # {"status":"ok"}
 ```
 
-Config format is the wg-quick one, so existing client configs work unchanged;
-`configs/sample.conf.example` is a template, and `configs/*.conf` is gitignored because
-it holds keys.
+## Config format
+
+YAML is the only config format: `labctl up -c` accepts `.yaml`/`.yml` and nothing
+else — a `.conf` file is refused with `unsupported config format .conf: use a .yaml
+file`. The wg-quick compatibility that shipped first was removed outright (no
+import path, no conversion tool), so migrate by rewriting the file once.
+`configs/sample.yaml.example` is a template, and `configs/*.yaml` / `configs/*.yml`
+are gitignored because they hold keys.
+
+### allowed-ips host aliases
+
+An `allowed-ips` entry may be a CIDR or a host name. Host names resolve once, at
+parse time (system resolver, `/etc/hosts` included); every answer becomes a /32
+prefix (IPv6: /128), sorted so the same file always parses to the same config.
+The raw alias is kept in the parsed config for a future re-resolution loop that
+does not exist yet — aliases resolve exactly once per `up`. Only names that
+resolve before the tunnel exists (`/etc/hosts` or plain DNS) are reliable.
+
+### !command secrets
+
+`interface.private-key` and `peers[].preshared-key` accept a `!command` tag whose
+value runs under `sh -c` (no stdin, a fixed 30s timeout); its trimmed stdout is
+validated like a literal key:
+
+```yaml
+private-key: !command "security find-generic-password -s wirebang -a private-key -w"
+```
+
+This grants whoever owns the config file the same code-execution ability as the
+repository's own shell scripts — treat it at that trust level and keep configs
+`0600`. On any other field `!command` is a hard error. A failed command is
+reported with its exit status and a stderr summary only; its stdout is never
+echoed, not even in error messages.
 
 ## Embedding wireguard-go vs bridging through a proxy
 
@@ -136,7 +166,8 @@ This repository is MIT. Components it links against or shells out to keep their 
 | Component | License | How it is used here |
 |---|---|---|
 | wireguard-go (`golang.zx2c4.com/wireguard`, pinned `v0.0.0-20261024220952-b3bc704ef0ee`) | MIT | linked into `labctl` as the entire data plane |
-| wireguard-tools (`wg`, `wg-quick`) | GPL-2.0 | config format only; `wg genkey` runs inside the throwaway e2e container, never linked |
+| wireguard-tools (`wg`, `wg-quick`) | GPL-2.0 | `wg genkey` runs inside the throwaway e2e container, never linked; the wg-quick config format is no longer used |
+| gopkg.in/yaml.v3 (pinned `v3.0.1`) | MIT | pure-Go YAML parsing, used only in `internal/config/yaml.go` |
 | sing-box | GPL-3.0-or-later | external experiment binary in `/tmp`, never linked, never committed — used only for the carrier comparison |
 | boringtun | BSD-3-Clause | documented Rust alternative, not built |
 | wireproxy | ISC | documented downgrade path if TUN bring-up is blocked |
