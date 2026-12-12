@@ -1,0 +1,32 @@
+# Sample labctl client configuration (YAML is the only supported format).
+# Copy to configs/lab.yaml — that path is gitignored — then fill in real keys.
+# The keys below are disposable placeholders from `openssl rand -base64 32`,
+# never a real identity.
+
+interface:
+  addresses: [10.191.0.2/24]
+  private-key: VXZ5+t2saHxaqF0Rx09Cx/u3qZFSY0DTO22h8ecG8Mc=
+  # private-key (and peers[].preshared-key) may instead come from a command,
+  # so the secret never sits in the file:
+  #   private-key: !command "security find-generic-password -s wirebang -a private-key -w"
+  # !command runs sh -c with no stdin and a fixed 30s timeout; the trimmed
+  # stdout is validated like a literal key. It is ONLY accepted on those two
+  # fields — anywhere else it is a hard error.
+  #
+  # mtu, listen-port and dns may be omitted:
+  #   mtu: 1420           # the default when omitted
+  #   listen-port: 51820  # omitted = 0 = the kernel picks a port
+  #   dns: [10.191.0.1]   # accepted but ignored; a warning is printed
+peers:
+  - public-key: mxY1HrvonPzFBBzmADN2NsOu7AaObkwcXKDfUrBzQvo=
+    endpoint: 127.0.0.1:55120
+    allowed-ips: [10.191.0.0/24]
+    keepalive: 25
+  - public-key: 3xAoTSB3vpBFKqdVSXpYiV9GzK61EShUOGcNjPywXmE=
+    # endpoint omitted: a roaming peer that calls in
+    allowed-ips: [10.191.0.0/24, 10.191.0.1/32]
+    # allowed-ips entries may also be host names, resolved once at parse time
+    # (each answer becomes a /32, IPv6 /128):
+    #   allowed-ips: [10.191.0.0/24, lab-gateway]
+    # only names that resolve outside the tunnel (/etc/hosts or plain DNS)
+    # are reliable — the tunnel cannot be up yet when they resolve.
