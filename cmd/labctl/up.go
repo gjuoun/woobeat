@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"wirebang/internal/config"
-	"wirebang/internal/wg"
+	"woobeat/internal/config"
+	"woobeat/internal/wg"
 )
 
 func cmdUp(args []string) int {

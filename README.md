@@ -1,4 +1,4 @@
-# wirebang
+# woobeat
 
 Experimental WireGuard client backend for macOS, built to be read and modified: a Go
 module that embeds [wireguard-go](https://git.zx2c4.com/wireguard-go) behind a YAML
@@ -87,7 +87,7 @@ value runs under `sh -c` (no stdin, a fixed 30s timeout); its trimmed stdout is
 validated like a literal key:
 
 ```yaml
-private-key: !command "security find-generic-password -s wirebang -a private-key -w"
+private-key: !command "security find-generic-password -s woobeat -a private-key -w"
 ```
 
 This grants whoever owns the config file the same code-execution ability as the

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"sort"
 
-	"wirebang/internal/config"
+	"woobeat/internal/config"
 )
 
 // Decision is what to do with one destination.

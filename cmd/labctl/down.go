@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"wirebang/internal/wg"
+	"woobeat/internal/wg"
 )
 
 func cmdDown(args []string) int {

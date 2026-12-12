@@ -9,7 +9,7 @@ import (
 
 // StatePath is where `labctl up` records what it created, so `labctl down` can
 // clean up without the config in hand.
-const StatePath = "/tmp/wirebang-state.json"
+const StatePath = "/tmp/woobeat-state.json"
 
 // State is the on-disk record of a live tunnel.
 type State struct {

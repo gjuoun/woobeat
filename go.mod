@@ -1,4 +1,4 @@
-module wirebang
+module woobeat
 
 go 1.23.1
 

@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"wirebang/internal/api"
+	"woobeat/internal/api"
 )
 
 func cmdServe(args []string) int {

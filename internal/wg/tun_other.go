@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"wirebang/internal/config"
+	"woobeat/internal/config"
 )
 
 // ErrUnsupported reports that this build has no TUN bring-up for the platform.

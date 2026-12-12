@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"wirebang/internal/config"
+	"woobeat/internal/config"
 )
 
 func mustPrefixes(t *testing.T, cidrs ...string) []netip.Prefix {

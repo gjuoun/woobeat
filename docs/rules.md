@@ -41,7 +41,7 @@ calls it yet: the CIDR path decides every packet. That is deliberate — see bel
 - **macOS** — no reliable process-level mechanism. `pf` and routing-table hacks
   leak and misfire; there is no supported API that asks "which process owns this
   packet" for a `utun` device. The research note behind this repo
-  (`~/.notebook/project/gjuoun/wirebang/research/wireguard-mesh-research.md`,
+  (`~/.notebook/project/gjuoun/woobeat/research/wireguard-mesh-research.md`,
   §"第三方补 per-app") records the same conclusion: macOS/Linux have no official or
   mature project doing it.
 - **Android** — per-app exists, but it is the platform's `VpnService` allow/disallow
