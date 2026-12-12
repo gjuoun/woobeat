@@ -55,6 +55,34 @@ func (f *fakeTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	}
 }
 
+// ReadDeadline implements the optional deadlineReader hook used by
+// coalescingTUN in hermetic tests where File() is nil.
+func (f *fakeTUN) ReadDeadline(bufs [][]byte, sizes []int, offset int, deadline time.Time) (int, error) {
+	select {
+	case pkt := <-f.in:
+		sizes[0] = copy(bufs[0][offset:], pkt)
+		return 1, nil
+	case <-f.closed:
+		return 0, os.ErrClosed
+	default:
+	}
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return 0, os.ErrDeadlineExceeded
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case pkt := <-f.in:
+		sizes[0] = copy(bufs[0][offset:], pkt)
+		return 1, nil
+	case <-f.closed:
+		return 0, os.ErrClosed
+	case <-timer.C:
+		return 0, os.ErrDeadlineExceeded
+	}
+}
+
 func (f *fakeTUN) Write(bufs [][]byte, offset int) (int, error) {
 	for _, buf := range bufs {
 		if len(buf) <= offset {

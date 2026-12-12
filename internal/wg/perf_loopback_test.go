@@ -108,6 +108,14 @@ type perfTUN interface {
 // selects the batch fake (BatchSize 128, read fills queued buffers) on BOTH
 // ends, mirroring a Linux real TUN pair; anything else keeps the historic
 // 1-batch fakeTUN. batchUsed reports the batch actually in effect.
+type wrappedPerfTUN struct {
+	tun.Device
+	raw *fakeTUN
+}
+
+func (w *wrappedPerfTUN) inject(pkt []byte)      { w.raw.inject(pkt) }
+func (w *wrappedPerfTUN) outChan() <-chan []byte { return w.raw.outChan() }
+
 func makePerfTUNs(t *testing.T, mtu, inflight, batchSel int) (perfTUN, perfTUN, int) {
 	t.Helper()
 	if batchSel == 128 {
@@ -115,9 +123,15 @@ func makePerfTUNs(t *testing.T, mtu, inflight, batchSel int) (perfTUN, perfTUN, 
 		server := newBatchFakeTUN("utun-server", mtu, inflight, inflight)
 		return client, server, 128
 	}
-	client := newFakeTUNWithCap("utun-client", mtu, inflight, inflight)
-	server := newFakeTUNWithCap("utun-server", mtu, inflight, inflight)
-	return client, server, 1
+	clientRaw := newFakeTUNWithCap("utun-client", mtu, inflight, inflight)
+	serverRaw := newFakeTUNWithCap("utun-server", mtu, inflight, inflight)
+	if cb := perfEnvInt(t, "WOOBEAT_PERF_COALESCE_BATCH", 0); cb > 1 {
+		win := time.Duration(perfEnvInt(t, "WOOBEAT_PERF_COALESCE_US", 0)) * time.Microsecond
+		cWrap := wrapCoalescingTUN(clientRaw, cb, win)
+		sWrap := wrapCoalescingTUN(serverRaw, cb, win)
+		return &wrappedPerfTUN{Device: cWrap, raw: clientRaw}, &wrappedPerfTUN{Device: sWrap, raw: serverRaw}, cWrap.BatchSize()
+	}
+	return clientRaw, serverRaw, 1
 }
 
 func perfPacket(size int, seq uint64) []byte {

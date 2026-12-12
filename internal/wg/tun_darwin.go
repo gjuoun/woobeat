@@ -17,6 +17,13 @@ import (
 // The caller (cmd/labctl) turns it into exit 77 with the exact sudo command.
 var ErrNeedsRoot = os.ErrPermission
 
+// darwinCoalesceBatchSize wraps upstream darwin utun (hardcoded BatchSize=1)
+// with zero-timeout poll(2) coalescing. Measured in perf-round2: batch=2 gains
+// +11..17% across 64/512/1200B while keeping 64B p50 at ~1.58x of 1-batch
+// (under the 2x latency cap; batch>=3 breaches 2x due to upstream's 1024-deep
+// outbound container queue).
+const darwinCoalesceBatchSize = 2
+
 // Tunnel is a live utun interface with the embedded device attached.
 type Tunnel struct {
 	iface  string
@@ -42,6 +49,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create utun: %w", err)
 	}
+	tdev = wrapCoalescingTUN(tdev, darwinCoalesceBatchSize, 0)
 	name, err := tdev.Name()
 	if err != nil {
 		tdev.Close()
