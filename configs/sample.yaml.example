@@ -14,7 +14,10 @@ interface:
   # fields — anywhere else it is a hard error.
   #
   # mtu, listen-port and dns may be omitted:
-  #   mtu: 1420           # the default when omitted
+  #   mtu: 1420           # default (range 1280-9000); safe for 1500B internet paths.
+  #                       # For jumbo-capable VPC / same-AZ links (outer MTU 9000),
+  #                       # set mtu: 8920 (or 9000 when outer MTU >= 9080) to avoid
+  #                       # outer fragmentation and raise throughput ~2.5x.
   #   listen-port: 51820  # omitted = 0 = the kernel picks a port
   #   dns: [10.191.0.1]   # accepted but ignored; a warning is printed
 peers:

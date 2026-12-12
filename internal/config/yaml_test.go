@@ -122,6 +122,27 @@ func TestParseYAMLHappy(t *testing.T) {
 		}
 	})
 
+	t.Run("jumbo MTU 8920 and 9000 accepted", func(t *testing.T) {
+		for _, tc := range []struct {
+			raw  string
+			want int
+		}{
+			{"8920", 8920},
+			{"9000", 9000},
+		} {
+			cfg := mustParseYAML(t, "interface:\n"+
+				"  addresses: [10.191.0.2/24]\n"+
+				"  private-key: "+yPriv+"\n"+
+				"  mtu: "+tc.raw+"\n"+
+				"peers:\n"+
+				"  - public-key: "+yPeer+"\n"+
+				"    allowed-ips: [10.191.0.0/24]\n")
+			if cfg.MTU.Int() != tc.want {
+				t.Errorf("MTU = %d, want %d", cfg.MTU.Int(), tc.want)
+			}
+		}
+	})
+
 	t.Run("dns as a list warns once per entry", func(t *testing.T) {
 		cfg := mustParseYAML(t, "interface:\n"+
 			"  addresses: [10.191.0.2/24]\n"+

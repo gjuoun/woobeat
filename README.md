@@ -112,6 +112,16 @@ The raw alias is kept in the parsed config for a future re-resolution loop that
 does not exist yet — aliases resolve exactly once per `up`. Only names that
 resolve before the tunnel exists (`/etc/hosts` or plain DNS) are reliable.
 
+### MTU and jumbo frames
+
+`interface.mtu` accepts `1280..9000` and defaults to `1420`, which stays safe on
+standard 1500-byte internet and overlay paths. On private VPC or same-AZ links that
+carry 9000-byte jumbo frames end-to-end, setting `mtu: 8920` (leaving 80 bytes for
+WireGuard + outer IP/UDP headers so outer datagrams do not fragment — or `mtu: 9000`
+when the underlay MTU is at least 9080) raises Linux container throughput by ~2.5x,
+cuts per-MiB CPU in half, and eliminates TCP retransmits (see
+`experiments/perf-round2-2026-12-11.md`).
+
 ### !command secrets
 
 `interface.private-key` and `peers[].preshared-key` accept a `!command` tag whose
