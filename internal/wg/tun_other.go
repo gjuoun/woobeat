@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !linux
 
 package wg
 
@@ -10,26 +10,27 @@ import (
 )
 
 // ErrUnsupported reports that this build has no TUN bring-up for the platform.
-// macOS is the only platform implemented this round; see docs/rules.md.
-var ErrUnsupported = errors.New("labctl: TUN bring-up is implemented for macOS only in this round")
+// macOS (tun_darwin.go) and Linux (tun_linux.go) are implemented this round;
+// everything else still compiles and fails loudly here. See docs/rules.md.
+var ErrUnsupported = errors.New("labctl: TUN bring-up is implemented for macOS and Linux only in this round")
 
 // ErrNeedsRoot mirrors the darwin definition so callers compile everywhere.
 var ErrNeedsRoot = ErrUnsupported
 
-// Tunnel is a stub on non-darwin platforms.
+// Tunnel is a stub on platforms without a TUN implementation.
 type Tunnel struct{}
 
-// BringUp always fails on non-darwin platforms.
+// BringUp always fails on platforms without a TUN implementation.
 func BringUp(*config.Config, io.Writer) (*Tunnel, error) { return nil, ErrUnsupported }
 
-// Interface is empty on non-darwin platforms.
+// Interface is empty on platforms without a TUN implementation.
 func (t *Tunnel) Interface() string { return "" }
 
-// RouteCount is always zero on non-darwin platforms.
+// RouteCount is always zero on platforms without a TUN implementation.
 func (t *Tunnel) RouteCount() int { return 0 }
 
-// Close does nothing on non-darwin platforms.
+// Close does nothing on platforms without a TUN implementation.
 func (t *Tunnel) Close() error { return nil }
 
-// State is the zero value on non-darwin platforms.
+// State is the zero value on platforms without a TUN implementation.
 func (t *Tunnel) State(string) State { return State{} }
