@@ -14,7 +14,7 @@ const usage = `labctl: experimental WireGuard client backend (up|down|serve)
 
 configs are YAML only (.yaml/.yml): interface.private-key and peers[].preshared-key
 accept !command secrets (sh -c, fixed 30s timeout), and allowed-ips accepts host
-aliases resolved at parse time; wg-quick .conf files are no longer supported.
+aliases resolved at parse time; .conf files are no longer supported.
 `
 
 // exitNeedsRoot tells callers "this is not broken, it just needs sudo".

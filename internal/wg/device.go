@@ -55,7 +55,7 @@ func (d *Device) Key() config.Key { return d.conf.PrivateKey }
 // UAPIFromConfig renders conf as the UAPI text IpcSet consumes.
 //
 // wireguard-go's IpcSet expects the kernel UAPI dialect, where keys are hex: the
-// base64 keys found in .conf files have to be decoded first.
+// base64 keys in the YAML config have to be decoded first.
 func UAPIFromConfig(conf *config.Config) string {
 	var b strings.Builder
 	line := func(k, v string) {
@@ -89,7 +89,7 @@ func UAPIFromConfig(conf *config.Config) string {
 }
 
 // DerivePublicKey returns the curve25519 public key for sk, base64 encoded the
-// way wg-quick prints it.
+// way the config format writes keys.
 func DerivePublicKey(sk config.Key) (config.Key, error) {
 	pub, err := curve25519.X25519(sk.Bytes(), curve25519.Basepoint)
 	if err != nil {

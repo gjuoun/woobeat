@@ -89,11 +89,11 @@ func TestAddressListKeepsHostBits(t *testing.T) {
 }
 
 func TestParseErrorsAreTyped(t *testing.T) {
-	_, err := Parse(mustReader(t, "[Interface]\nAddress = 10.191.0.2/24\nPrivateKey = "+shortKey+"\n"))
+	_, err := ParseYAML(mustReader(t, "interface:\n  addresses: [10.191.0.2/24]\n  private-key: AAAA\npeers:\n  - public-key: "+yPeer+"\n    allowed-ips: [10.191.0.0/24]\n"))
 	if !errors.Is(err, ErrInvalidKey) {
 		t.Errorf("short key err = %v, want wrap ErrInvalidKey", err)
 	}
-	_, err = Parse(mustReader(t, "[Interface]\nAddress = 10.191.0.2/24\nPrivateKey = "+privKey+"\nMTU = 9001\n"))
+	_, err = ParseYAML(mustReader(t, "interface:\n  addresses: [10.191.0.2/24]\n  private-key: "+yPriv+"\n  mtu: 9001\npeers:\n  - public-key: "+yPeer+"\n    allowed-ips: [10.191.0.0/24]\n"))
 	if !errors.Is(err, ErrInvalidMTU) {
 		t.Errorf("bad MTU err = %v, want wrap ErrInvalidMTU", err)
 	}
@@ -101,12 +101,12 @@ func TestParseErrorsAreTyped(t *testing.T) {
 
 func TestMalformedCIDRClassifiesAsErrInvalidPrefix(t *testing.T) {
 	srcs := []string{
-		"[Interface]\nAddress = 10.191.0.2\nPrivateKey = " + privKey + "\n",
-		"[Interface]\nAddress = 10.191.0.2/24\nPrivateKey = " + privKey + "\n[Peer]\nPublicKey = " + peerKey + "\nAllowedIPs = notacidr\n",
+		"interface:\n  addresses: [10.191.0.2]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n",
+		"interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.0.0.0/33]\n",
 	}
 	for _, src := range srcs {
-		if _, err := Parse(mustReader(t, src)); !errors.Is(err, ErrInvalidPrefix) {
-			t.Errorf("Parse(%q) err = %v, want wrap ErrInvalidPrefix", src, err)
+		if _, err := ParseYAML(mustReader(t, src)); !errors.Is(err, ErrInvalidPrefix) {
+			t.Errorf("ParseYAML(%q) err = %v, want wrap ErrInvalidPrefix", src, err)
 		}
 	}
 }

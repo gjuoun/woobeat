@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// Keys for the YAML tests, named apart from the wg-quick era constants in
-// config_test.go so the two files never share a symbol.
+// Base64 placeholder keys for the YAML tests.
 const (
 	yPriv = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 	yPeer = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw="

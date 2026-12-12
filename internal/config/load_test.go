@@ -49,7 +49,7 @@ func TestLoadFile_acceptsYamlExampleTemplate(t *testing.T) {
 }
 
 func TestLoadFile_rejectsConf(t *testing.T) {
-	path := writeConfig(t, "wg-quick.conf", "[Interface]\nPrivateKey = whatever\n")
+	path := writeConfig(t, "old-style.conf", "[Interface]\nPrivateKey = whatever\n")
 	_, err := LoadFile(path)
 	if err == nil {
 		t.Fatal("LoadFile succeeded, want .conf to be refused by extension")

@@ -11,7 +11,7 @@ import (
 // stderr.
 //
 // YAML is the only config format: .yaml and .yml files are parsed; every
-// other extension — including legacy wg-quick .conf files, and files with
+// other extension — including legacy .conf files, and files with
 // no extension at all — is rejected by extension alone, without reading the
 // file. There is no content sniffing and no fallback format. A trailing
 // .example suffix is ignored when deriving the format, so the shipped

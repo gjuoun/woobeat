@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -21,6 +22,39 @@ var (
 	ErrInvalidPrefix    = errors.New("invalid prefix")
 	ErrUnresolvedHost   = errors.New("unresolved host alias")
 )
+
+// Key is a 32-byte WireGuard key held in its wire form but rendered as the
+// base64 text the config format writes.
+type Key struct {
+	raw [32]byte
+}
+
+// UnmarshalText decodes a base64 32-byte key.
+func (k *Key) UnmarshalText(text []byte) error {
+	s := strings.TrimSpace(string(text))
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return fmt.Errorf("%w: not base64: %w", ErrInvalidKey, err)
+	}
+	if len(raw) != 32 {
+		return fmt.Errorf("%w: want 32 bytes, got %d", ErrInvalidKey, len(raw))
+	}
+	copy(k.raw[:], raw)
+	return nil
+}
+
+// Bytes returns the raw key material.
+func (k Key) Bytes() []byte {
+	out := make([]byte, 32)
+	copy(out, k.raw[:])
+	return out
+}
+
+// String renders the key as base64.
+func (k Key) String() string { return base64.StdEncoding.EncodeToString(k.raw[:]) }
+
+// IsZero reports whether the key was never set.
+func (k Key) IsZero() bool { return k.raw == [32]byte{} }
 
 // MTURange is inclusive on both ends.
 const (
