@@ -1,7 +1,10 @@
 package config
 
 import (
+	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -516,5 +519,158 @@ func TestParseYAMLCommandTimeout(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("err = %q, want it to say the command timed out", err.Error())
+	}
+}
+
+// withLookupIP swaps the resolver for the duration of one test.
+func withLookupIP(t *testing.T, fn func(context.Context, string) ([]netip.Addr, error)) {
+	t.Helper()
+	old := lookupIP
+	lookupIP = fn
+	t.Cleanup(func() { lookupIP = old })
+}
+
+func stubLookup(ips []netip.Addr, err error) func(context.Context, string) ([]netip.Addr, error) {
+	return func(context.Context, string) ([]netip.Addr, error) { return ips, err }
+}
+
+func TestAllowedIPsAliasMixed(t *testing.T) {
+	withLookupIP(t, stubLookup([]netip.Addr{netip.MustParseAddr("10.9.9.9")}, nil))
+	src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24, lab-host]\n"
+	cfg := mustParseYAML(t, src)
+	p := cfg.Peers[0]
+	want := []string{"10.191.0.0/24", "10.9.9.9/32"}
+	if len(p.AllowedIPs) != len(want) {
+		t.Fatalf("AllowedIPs = %v, want %v", p.AllowedIPs, want)
+	}
+	for i, w := range want {
+		if p.AllowedIPs[i].String() != w {
+			t.Errorf("AllowedIPs[%d] = %v, want %s", i, p.AllowedIPs[i], w)
+		}
+	}
+	if len(p.Aliases) != 1 || p.Aliases[0].Host != "lab-host" {
+		t.Fatalf("Aliases = %v, want one lab-host entry", p.Aliases)
+	}
+
+	t.Run("a host name in addresses stays a prefix error", func(t *testing.T) {
+		src := "interface:\n  addresses: [lab-host]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24]\n"
+		_, err := ParseYAML(strings.NewReader(src))
+		if !errors.Is(err, ErrInvalidPrefix) {
+			t.Errorf("err = %v, want errors.Is(err, ErrInvalidPrefix) — aliases do not spread to addresses", err)
+		}
+		if err == nil || !strings.Contains(err.Error(), "interface.addresses") {
+			t.Errorf("err = %v, want it to name interface.addresses", err)
+		}
+	})
+}
+
+func TestAllowedIPsAliasExpandsEveryAddress(t *testing.T) {
+	// Two A records, one AAAA, one 4-in-6 — handed over out of order.
+	withLookupIP(t, stubLookup([]netip.Addr{
+		netip.MustParseAddr("fd00::1"),
+		netip.MustParseAddr("10.0.0.5"),
+		netip.MustParseAddr("::ffff:10.0.0.99"),
+		netip.MustParseAddr("10.0.0.3"),
+	}, nil))
+	src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [lab-net]\n"
+	cfg := mustParseYAML(t, src)
+	p := cfg.Peers[0]
+	want := []string{"10.0.0.3/32", "10.0.0.5/32", "10.0.0.99/32", "fd00::1/128"}
+	if len(p.AllowedIPs) != len(want) {
+		t.Fatalf("AllowedIPs = %v, want %v", p.AllowedIPs, want)
+	}
+	for i, w := range want {
+		if p.AllowedIPs[i].String() != w {
+			t.Errorf("AllowedIPs[%d] = %v, want %s", i, p.AllowedIPs[i], w)
+		}
+	}
+	if len(p.Aliases) != 1 || len(p.Aliases[0].Prefixes) != len(want) {
+		t.Fatalf("Aliases = %v, want every address kept", p.Aliases)
+	}
+}
+
+func TestAllowedIPsAliasUnresolved(t *testing.T) {
+	t.Run("resolver error", func(t *testing.T) {
+		withLookupIP(t, stubLookup(nil, &net.DNSError{Err: "no such host", Name: "gone.invalid", IsNotFound: true}))
+		src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24, gone.invalid]\n"
+		_, err := ParseYAML(strings.NewReader(src))
+		if !errors.Is(err, ErrUnresolvedHost) {
+			t.Fatalf("err = %v, want errors.Is(err, ErrUnresolvedHost)", err)
+		}
+		if !strings.Contains(err.Error(), "peers[0].allowed-ips[1]") {
+			t.Errorf("err = %q, want the element path", err.Error())
+		}
+		if !strings.Contains(err.Error(), "gone.invalid") {
+			t.Errorf("err = %q, want the host name in the message", err.Error())
+		}
+	})
+	t.Run("empty answer", func(t *testing.T) {
+		withLookupIP(t, stubLookup(nil, nil))
+		src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [silent.invalid]\n"
+		_, err := ParseYAML(strings.NewReader(src))
+		if !errors.Is(err, ErrUnresolvedHost) {
+			t.Errorf("err = %v, want errors.Is(err, ErrUnresolvedHost) for an empty answer", err)
+		}
+		if !strings.Contains(err.Error(), "no addresses") {
+			t.Errorf("err = %q, want it to say the resolver returned no addresses", err.Error())
+		}
+	})
+}
+
+func TestAllowedIPsAliasLocalhost(t *testing.T) {
+	// The real resolver, /etc/hosts included. Only the IPv4 loopback prefix
+	// is asserted — the total count is machine-dependent.
+	src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24, localhost]\n"
+	cfg := mustParseYAML(t, src)
+	p := cfg.Peers[0]
+	found := false
+	for _, prefix := range p.AllowedIPs {
+		if prefix.String() == "127.0.0.1/32" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("AllowedIPs = %v, want 127.0.0.1/32 from localhost", p.AllowedIPs)
+	}
+	if len(p.Aliases) != 1 || p.Aliases[0].Host != "localhost" {
+		t.Errorf("Aliases = %v, want one localhost entry", p.Aliases)
+	}
+}
+
+func TestAllowedIPsAliasKeepsRaw(t *testing.T) {
+	withLookupIP(t, stubLookup([]netip.Addr{netip.MustParseAddr("10.9.9.9")}, nil))
+	src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24, alias-one, 10.191.0.5/32, alias-two]\n"
+	cfg := mustParseYAML(t, src)
+	p := cfg.Peers[0]
+	if len(p.Aliases) != 2 {
+		t.Fatalf("Aliases = %v, want two entries in config order", p.Aliases)
+	}
+	if p.Aliases[0].Host != "alias-one" || p.Aliases[1].Host != "alias-two" {
+		t.Errorf("Aliases = %v, want [alias-one alias-two] verbatim", p.Aliases)
+	}
+	if p.Aliases[1].Prefixes[0].String() != "10.9.9.9/32" {
+		t.Errorf("Aliases[1].Prefixes = %v, want the expanded /32", p.Aliases[1].Prefixes)
+	}
+}
+
+func TestAllowedIPsAliasResolveTimeout(t *testing.T) {
+	old := resolveTimeout
+	resolveTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { resolveTimeout = old })
+	withLookupIP(t, func(ctx context.Context, host string) ([]netip.Addr, error) {
+		select {
+		case <-time.After(time.Second):
+			return []netip.Addr{netip.MustParseAddr("10.9.9.9")}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [slow.invalid]\n"
+	_, err := ParseYAML(strings.NewReader(src))
+	if !errors.Is(err, ErrUnresolvedHost) {
+		t.Fatalf("err = %v, want errors.Is(err, ErrUnresolvedHost)", err)
+	}
+	if !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Errorf("err = %q, want the deadline in the message", err.Error())
 	}
 }

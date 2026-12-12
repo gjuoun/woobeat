@@ -19,6 +19,7 @@ var (
 	ErrInvalidKeepalive = errors.New("invalid persistent keepalive")
 	ErrInvalidEndpoint  = errors.New("invalid endpoint")
 	ErrInvalidPrefix    = errors.New("invalid prefix")
+	ErrUnresolvedHost   = errors.New("unresolved host alias")
 )
 
 // MTURange is inclusive on both ends.
@@ -197,6 +198,15 @@ func NewAddressList(raw []netip.Prefix) (PrefixList, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// HostAlias remembers an allowed-ips entry that was a host name: the raw
+// text exactly as written, plus the prefixes its parse-time resolution
+// produced. The raw alias is kept so a future re-resolution loop can
+// refresh the set without re-reading the file.
+type HostAlias struct {
+	Host     string
+	Prefixes PrefixList
 }
 
 // Prefixes returns a copy of the underlying prefixes. The list is meant to

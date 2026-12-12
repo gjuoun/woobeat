@@ -60,6 +60,10 @@ type Peer struct {
 	Endpoint            Endpoint
 	AllowedIPs          PrefixList
 	PersistentKeepalive Keepalive
+	// Aliases are allowed-ips entries that were host names, resolved at
+	// parse time into prefixes that are also part of AllowedIPs. The raw
+	// text is kept verbatim for future re-resolution.
+	Aliases []HostAlias
 }
 
 // Config is a parsed client configuration.

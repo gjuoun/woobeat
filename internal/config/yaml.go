@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +78,83 @@ func runCommand(cmd, path string, line int) (string, error) {
 	return strings.TrimRight(stdout.String(), " \t\r\n"), nil
 }
 
+// resolveTimeout bounds all host-alias lookups of one parse, shared across
+// aliases. A package var so tests can shorten it; the shipped value is a
+// fixed 5s, not configurable.
+var resolveTimeout = 5 * time.Second
+
+// lookupIP resolves a host name to its addresses. A package var so tests
+// swap in a stub instead of betting on the machine's resolver.
+var lookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// yamlAllowedIPs reads allowed-ips entries: CIDRs (anything containing "/")
+// and host aliases (everything else). Aliases are resolved synchronously
+// under ctx, expanded to one /32 (IPv6 /128) per address in Addr.Compare
+// order, appended to the CIDR pool, and recorded with their raw text kept
+// verbatim. A malformed slash-shaped entry is a prefix error, never treated
+// as a host name.
+func yamlAllowedIPs(ctx context.Context, val *yaml.Node, path string) ([]netip.Prefix, []HostAlias, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return nil, nil, err
+	}
+	if val.Kind != yaml.SequenceNode {
+		return nil, nil, fieldErr(path, val.Line, errors.New("want a list of CIDRs or host names"))
+	}
+	var (
+		cidrs   []netip.Prefix
+		aliases []HostAlias
+	)
+	for i, el := range val.Content {
+		elPath := fmt.Sprintf("%s[%d]", path, i)
+		if err := rejectCommand(el, elPath); err != nil {
+			return nil, nil, err
+		}
+		if el.Kind != yaml.ScalarNode || el.Tag != "!!str" {
+			return nil, nil, fieldErr(elPath, el.Line, errors.New("want a CIDR or a host name"))
+		}
+		s := el.Value
+		if strings.Contains(s, "/") {
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				return nil, nil, fieldErr(elPath, el.Line, fmt.Errorf("%w: %q is not a CIDR (want address/prefix, e.g. 10.191.0.0/24)", ErrInvalidPrefix, s))
+			}
+			cidrs = append(cidrs, p)
+			continue
+		}
+		ips, err := lookupIP(ctx, s)
+		if err != nil || len(ips) == 0 {
+			return nil, nil, fieldErr(elPath, el.Line, unresolvedHost(s, err))
+		}
+		addrs := make([]netip.Addr, 0, len(ips))
+		for _, ip := range ips {
+			addrs = append(addrs, ip.Unmap())
+		}
+		slices.SortFunc(addrs, netip.Addr.Compare)
+		expanded := make([]netip.Prefix, 0, len(addrs))
+		for _, a := range addrs {
+			expanded = append(expanded, netip.PrefixFrom(a, a.BitLen()))
+		}
+		list, err := NewPrefixList(expanded)
+		if err != nil {
+			return nil, nil, fieldErr(elPath, el.Line, err)
+		}
+		cidrs = append(cidrs, list...)
+		aliases = append(aliases, HostAlias{Host: s, Prefixes: list})
+	}
+	return cidrs, aliases, nil
+}
+
+// unresolvedHost classifies an alias lookup failure. The message never
+// contains resolver output beyond the error summary.
+func unresolvedHost(host string, err error) error {
+	if err == nil {
+		return fmt.Errorf("%w %q: the resolver returned no addresses", ErrUnresolvedHost, host)
+	}
+	return fmt.Errorf("%w %q: %v", ErrUnresolvedHost, host, err)
+}
+
 // rejectCommand reports a !command on a field outside the secret whitelist.
 func rejectCommand(val *yaml.Node, path string) error {
 	if val.Tag == cmdTag {
@@ -114,6 +193,9 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	}
 
 	cfg := &Config{MTU: DefaultMTU}
+	// One shared deadline for every host-alias lookup this parse performs.
+	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
+	defer cancel()
 	var haveInterface, havePeers bool
 	err = walkMapping(root, "", func(key string, keyNode, val *yaml.Node) error {
 		switch key {
@@ -125,7 +207,7 @@ func ParseYAML(r io.Reader) (*Config, error) {
 			return parseYAMLInterface(cfg, val)
 		case "peers":
 			havePeers = true
-			return parseYAMLPeers(cfg, val)
+			return parseYAMLPeers(ctx, cfg, val)
 		default:
 			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers"))
 		}
@@ -206,7 +288,7 @@ func parseYAMLInterface(cfg *Config, m *yaml.Node) error {
 	})
 }
 
-func parseYAMLPeers(cfg *Config, seq *yaml.Node) error {
+func parseYAMLPeers(ctx context.Context, cfg *Config, seq *yaml.Node) error {
 	if seq.Kind != yaml.SequenceNode {
 		return fieldErr("peers", seq.Line, errors.New("want a list of peers"))
 	}
@@ -219,7 +301,10 @@ func parseYAMLPeers(cfg *Config, seq *yaml.Node) error {
 			return fieldErr(path, el.Line, errors.New("want a mapping"))
 		}
 		p := Peer{}
-		var allowed []netip.Prefix
+		var (
+			allowed []netip.Prefix
+			aliases []HostAlias
+		)
 		err := walkMapping(el, path, func(key string, keyNode, val *yaml.Node) error {
 			field := path + "." + key
 			switch key {
@@ -257,11 +342,12 @@ func parseYAMLPeers(cfg *Config, seq *yaml.Node) error {
 				}
 				p.Endpoint = ep
 			case "allowed-ips":
-				cidrs, err := yamlCIDRs(val, field)
+				cidrs, als, err := yamlAllowedIPs(ctx, val, field)
 				if err != nil {
 					return err
 				}
 				allowed = append(allowed, cidrs...)
+				aliases = als
 			case "keepalive":
 				ka, err := yamlKeepalive(val, field)
 				if err != nil {
@@ -284,6 +370,7 @@ func parseYAMLPeers(cfg *Config, seq *yaml.Node) error {
 			return fmt.Errorf("%s.allowed-ips: %w", path, err)
 		}
 		p.AllowedIPs = list
+		p.Aliases = aliases
 		cfg.Peers = append(cfg.Peers, p)
 	}
 	return nil
