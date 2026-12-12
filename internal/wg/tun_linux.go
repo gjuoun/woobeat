@@ -67,6 +67,13 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		tdev.Close()
 		return nil, err
 	}
+	// Unlike macOS, where the trailing "up" rides along on the ifconfig line,
+	// Linux needs the link up before a route can point at it: `ip route add …
+	// dev <iface>` answers "Device for nexthop is not up" on a down device.
+	if err := t.runner.LinkUp(name); err != nil {
+		tdev.Close()
+		return nil, err
+	}
 
 	dev, err := New(conf, tdev)
 	if err != nil {
