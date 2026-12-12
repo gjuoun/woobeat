@@ -1,97 +1,89 @@
-# Split routing rules
+# Multi-dimensional routing rules
 
-How `labctl` decides whether a destination goes through the tunnel or stays direct,
-and where the per-app hook stands.
+How `labctl` decides whether traffic traverses the WireGuard tunnel or stays direct across
+`domain`, `app`, `destination-cidr`, `port`, and `protocol`, how Linux enforces rules in
+the kernel fast path with zero userspace data-plane copies, and where macOS boundaries stand.
 
-## Semantics
+## Rule semantics (`internal/config` + `internal/rules`)
 
-- **Rule source** — the tunnel CIDR set is the union of every `[Peer] AllowedIPs` entry in
-  the client config. That is the only input: no DNS lookups, no domain rules, no
-  host-by-host exceptions this round.
-- **Decision** — `Match(dst)` returns `Route` when the destination falls inside a tunnel
-  CIDR and `Direct` otherwise. A destination that matches nothing is **direct**, the
-  same default as a kernel routing table with no route for that prefix.
-- **Longest prefix wins** — overlapping CIDRs resolve like a route table: with
-  `10.0.0.0/8` and `10.191.0.128/25` in the set, `10.191.0.200` resolves to the
-  `/25` (`MatchPrefix` returns it). Rules are deduplicated and host bits masked off
-  at construction.
-- **IPv6** — `fd00:191::/64` style prefixes work the same way; IPv4-mapped destinations
-  are unmapped before matching.
+- **Ordered first-match-wins** — top-level `rules:` are evaluated strictly from top to bottom.
+  Putting a `domain` rule ahead of an `app` rule allows overriding a browser's default action
+  for specific domains (e.g., `api.example.com` and `*.corp.example` via tunnel while the rest
+  of `chrome` / `firefox` / `Safari` stays direct).
+- **Dimensions inside one rule are ANDed; values in a list are ORed** — a rule specifying
+  `destination-cidr: [198.18.77.0/24]`, `protocol: tcp`, and `port: [80, 443, "8000-8080"]`
+  matches only TCP traffic to that subnet on those ports.
+- **Fallback** — packets matching no explicit rule fall back to the union of `peers[].allowed-ips`
+  (longest-prefix CIDR match → `tunnel`; no match → `direct`). For full-tunnel + exceptions,
+  set `allowed-ips: [0.0.0.0/0]`; for app-only tunneling, set `allowed-ips: [0.0.0.0/0]`
+  (WireGuard cryptokey permission) and terminate `rules:` with `destination-cidr: [0.0.0.0/0]`
+  → `action: direct`.
+- **Strict validation** — unknown keys, duplicate keys, invalid domains/ports/actions/carriers,
+  and `!command` outside `interface.private-key` / `peers[].preshared-key` are hard parse errors.
+  Using `domain` rules without a top-level `dns:` section (or missing the matching direction's
+  upstream) fails at parse time rather than silently leaking DNS.
 
-## What the kernel actually carries
+## Linux fast-path enforcement (`carrier: kernel` + `nftables` + `ip rule` + `cgroupv2`)
 
-On macOS the decision becomes a route, not a filter: `labctl up` installs one
-`route add -net <cidr> -interface utunN` per tunnel CIDR (see `internal/wg/routes.go`).
-The interface address from `[Interface] Address` produces a connected route for its own
-subnet automatically, so only the *other* tunnel CIDRs need an explicit route.
-Anything without a route keeps following the default route, i.e. it stays direct
-— both the decision and the enforcement agree by construction.
+Data-plane traffic never copies into userspace (`wireguard.ko` via `wgctrl` + `netlink`):
 
-## Per-app hook
+- **Policy routing (`ip rule` + `table 51820`)**:
+  - `pref 5180`: `fwmark 0x51820 lookup main` — WireGuard outer encrypted UDP packets
+    (`FirewallMark = 0x51820`) and traffic explicitly marked `direct` never loop back into the tunnel.
+  - `pref 5181`: `fwmark 0x51821 lookup 51820` — traffic explicitly marked `tunnel` exits via `woobeat`.
+  - `pref 5182` / `pref 5183`: `fwmark 0x51822` (direct DNS upstream) → `main`, `fwmark 0x51823`
+    (tunnel DNS upstream) → `table 51820`.
+  - `pref 5184` / `pref 5185` (only when `0.0.0.0/0` is in `allowed-ips`): `lookup main suppress_prefixlength 0`
+    followed by `lookup 51820`, keeping local/connected subnets direct while tunneling default traffic.
+- **nftables `table inet woobeat`** (`type route hook output priority mangle`):
+  - Renders every rule in declaration order with atomic `counter accept` rules so first-match-wins
+    is enforced directly by netfilter.
+  - **Domain rules**: each rule with `domain:` owns an IPv4 timeout set (`@domain_r<idx>_<action>`).
+    The local split-DNS forwarder (`internal/dns`) routes each DNS query strictly to `tunnel-upstream`
+    (marked `0x51823`) or `direct-upstream` (marked `0x51822`) and **synchronously** inserts resolved
+    A records (with TTL timeout) into the nftables set **before** sending the DNS reply to the client,
+    eliminating first-packet races.
+  - **App rules**: Step 1 container capability probing confirmed `cgroupv2` (`nft socket cgroupv2 level 1`)
+    is available (`ebpf` `BPF_PROG_TYPE_CGROUP_SOCK` rejected with `errno=22`). `labctl` creates
+    `/sys/fs/cgroup/woobeat-app-<app>` for each referenced process name and runs a lightweight `/proc`
+    watcher (plus direct cgroup placement via `cgroup.procs` / systemd slices).
+  - **DNS leak prevention (`dns.redirect: true`)**: a `nat output` (`dstnat`) chain redirects all
+    non-loopback UDP/TCP port 53 traffic (excluding marks `0x51822` / `0x51823`) to the local
+    split-DNS listener, catching applications that bypass `/etc/resolv.conf`.
+  - **Postrouting SNAT safety net**: only rewrites source IP when policy re-routing moves a flow
+    across interfaces (`woobeat` vs physical NIC), preserving pure L3 end-to-end TCP semantics
+    (no userspace TCP termination).
+- **Teardown**: `Close()` (and `labctl down` leftovers cleanup) atomically deletes
+  `table inet woobeat`, all `pref 5180..5185` `ip rule` entries, `table 51820`, app cgroup
+  directories, the local DNS listener, and the `woobeat` netlink interface.
 
-`AppMatcher` is an interface with a no-op implementation (`NoopAppMatcher`). Nothing
-calls it yet: the CIDR path decides every packet. That is deliberate — see below.
+## macOS staged parity & explicit platform boundaries
 
-## Platform status for desktop per-app
+- **Shared schema & engine**: macOS parses the exact same YAML schema and compiles `internal/rules.Engine`.
+- **Carrier**: macOS supports `carrier: userspace` (embedded `wireguard-go` + `coalescingTUN(batch=2, win=0)`).
+  Specifying `carrier: kernel` returns an explicit `ErrUnsupportedCarrier` error at bring-up.
+- **Per-app rules (`app:`)**: **not implemented on macOS**. Reliable per-app filtering on macOS
+  requires a signed Apple Network Extension (`NEFilterDataProvider` / `NETransparentProxyProvider`)
+  with developer entitlements; `lsof`/`pf` userland polling suffers short-connection races and leaks.
+  Running a config containing `app:` rules on darwin fails loudly with
+  `app rules are unsupported on darwin without Network Extension` rather than silently leaking direct.
+- **Domain rules**: when `dns:` is configured on darwin (without `app:` rules), `labctl` starts the
+  split-DNS forwarder and installs dynamic `/32` host routes for tunnel-matched answers, cleaned up on `Close()`.
 
-- **Windows** — the only desktop platform with reliable, shipped process-level
-  splitting: **WireSock Secure Connect** (tunneled/non-tunneled apps by process
-  name or exe path, tunneled apps win when both lists match) and **TunnlTo**
-  (process/IP whitelists, needs a kernel driver).
-- **macOS** — no reliable process-level mechanism. `pf` and routing-table hacks
-  leak and misfire; there is no supported API that asks "which process owns this
-  packet" for a `utun` device. The research note behind this repo
-  (`~/.notebook/project/gjuoun/woobeat/research/wireguard-mesh-research.md`,
-  §"第三方补 per-app") records the same conclusion: macOS/Linux have no official or
-  mature project doing it.
-- **Android** — per-app exists, but it is the platform's `VpnService` allow/disallow
-  list (system UI, DPC-controllable), not something a client implements.
-- **Cross-platform rule engines** — sing-box exposes `process_name` /
-  `process_path` / `package_name` matchers. It is the escape hatch if per-app is
-  required on macOS, at the cost of pulling GPL-3.0 code into the data path —
-  which is why it stays an external experiment binary here, not a dependency.
+## Known protocol limits & privacy policy
 
-Net effect this round: per-app is an interface plus this documentation, not a
-feature. On macOS the honest answer is "route by destination only"; anyone
-needing process-level splitting on Windows should be pointed at WireSock or
-TunnlTo rather than at a from-scratch reimplementation.
+- **DoH / DoT**: DNS-over-HTTPS (TCP/443) and DNS-over-TLS (TCP/853) bypass port-53 transparent
+  redirection (`dns.redirect: true`). Clients requiring strict domain-based splitting must disable
+  browser-internal DoH or route the DoH resolver IP explicitly.
+- **QUIC / HTTP3 & ECH**: this implementation deliberately avoids TLS ClientHello SNI sniffing on the
+  data plane because SNI inspection breaks under Encrypted Client Hello (ECH), fails on QUIC/HTTP3
+  encrypted Initial packets, and conflicts with zero-copy kernel forwarding.
+- **Privacy minimization**: `internal/dns` tracks only aggregate atomic counters (`TunnelQueries`,
+  `DirectQueries`, `CacheHits`, `Errors`) and does **not** log plaintext queried domain names in
+  default info/error logs.
 
-## Other platforms
+## Evidence
 
-macOS and Linux have a bring-up this round: `internal/wg/tun_darwin.go` creates the
-interface with wireguard-go's `tun.CreateTUN` and configures it with `ifconfig` /
-`route`; `internal/wg/tun_linux.go` does the same through `/dev/net/tun` and `ip`. On the
-remaining platforms `internal/wg/tun_other.go` returns "implemented for macOS and Linux
-only in this round", so a Windows build compiles and fails loudly instead of half-working.
-
-What a port needs:
-
-| Platform | Interface | Address | Routes | Notes |
-|---|---|---|---|---|
-| macOS (done) | `utun<N>` via `tun.CreateTUN("utun", mtu)` | `ifconfig utun<N> inet <addr> <addr> netmask <hex>` | `route -n add -net <cidr> -netmask <mask> -interface utun<N>` | `ifconfig` also creates the connected route for the interface subnet, so that CIDR is skipped |
-| Linux (done) | `/dev/net/tun` (`tun.CreateTUN("woobeat", mtu)`) | `ip address add <cidr> dev <iface>` | `ip route add <cidr> dev <iface>` | needs `CAP_NET_ADMIN`/root; `ip address add` also creates the connected route, so that CIDR is skipped; `ip rule` is the lever for policy routing |
-| Windows | Wintun (`golang.zx2c4.com/wintun`) | adapter address via `netsh`/WinAPI | `route add` / WFP | only platform with a viable per-app story, via WireSock/TunnlTo, not via `utun`-style routing |
-
-## Linux implementation status (this round)
-
-- Interface creation, address assignment and per-CIDR routes: implemented in
-  `internal/wg/tun_linux.go`, with the exact command lines asserted by
-  `internal/wg/routes_ip_test.go`.
-- Non-root Linux runs return `ErrNeedsRoot` and exit `77`, same contract as macOS; in a
-  root container the check passes and no sudo prompt is involved.
-- `labctl down`'s leftovers branch is still macOS-only (`route delete`). The supported
-  Linux teardown is SIGINT/SIGTERM to the `up` process, which deletes the routes, stops
-  the device and closes the TUN; the interface disappears with its last fd.
-- The privileged bring-up is exercised in a disposable Ubuntu 24.04 container during
-  this round; the measured result lives under `experiments/`.
-
-## macOS implementation status (this round)
-
-- Interface creation, address assignment and per-CIDR routes: implemented, with the exact
-  command lines asserted by `internal/wg/routes_test.go`.
-- Privileged bring-up end-to-end: **not yet executed** — see
-  `experiments/e2e-2026-12-11.md`. The blocker is non-passwordless `sudo` in the build
-  environment, not a design failure.
-- Split routing decision logic: implemented and covered by `internal/rules` tests
-  (longest prefix, default direct, IPv6, no-match).
-
+- Linux container E2E verification (app forward, app reverse, exact + wildcard domain split,
+  rogue port-53 DNS leak test with dual `tcpdump` + `dnsmasq`, clean teardown):
+  `experiments/rules-e2e-2026-12-12.md`.
