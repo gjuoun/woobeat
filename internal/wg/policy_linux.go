@@ -146,7 +146,7 @@ func (lp *linuxPolicy) setupAppCgroups() error {
 
 func (lp *linuxPolicy) watchProcCgroups() {
 	defer lp.wg.Done()
-	ticker := time.NewTicker(50 * time.Millisecond)
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {

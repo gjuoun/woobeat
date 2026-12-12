@@ -128,6 +128,7 @@ type CompiledPlan struct {
 	L4Rules        []CompiledRule
 	AppNames       []config.ProcessName
 	AllowedIPs     []netip.Prefix
+	PeerEndpoints  []netip.AddrPort
 	HasDomainRules bool
 	HasAppRules    bool
 	HasL4Rules     bool
@@ -157,8 +158,14 @@ func Compile(cfg *config.Config) (*Engine, error) {
 		return nil, fmt.Errorf("rules: nil config")
 	}
 	var allowed []netip.Prefix
+	var peerEndpoints []netip.AddrPort
 	for _, p := range cfg.Peers {
 		allowed = append(allowed, p.AllowedIPs.Prefixes()...)
+		if !p.Endpoint.IsZero() {
+			if addr, err := netip.ParseAddr(p.Endpoint.Host); err == nil {
+				peerEndpoints = append(peerEndpoints, netip.AddrPortFrom(addr.Unmap(), p.Endpoint.Port.Uint16()))
+			}
+		}
 	}
 	fallback, err := New(allowed)
 	if err != nil {
@@ -166,7 +173,8 @@ func Compile(cfg *config.Config) (*Engine, error) {
 	}
 
 	plan := CompiledPlan{
-		AllowedIPs: fallback.Prefixes(),
+		AllowedIPs:    fallback.Prefixes(),
+		PeerEndpoints: peerEndpoints,
 	}
 	for _, p := range plan.AllowedIPs {
 		if p.Bits() == 0 {

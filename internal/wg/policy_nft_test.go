@@ -47,19 +47,25 @@ func TestRenderNFTPolicy(t *testing.T) {
 
 	script := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), eng.Plan(), cfg.DNS)
 
-	// Verify table, dynamic timeout set, loopback/mark exemptions, rule ordering, SNAT, and DNS redirect.
+	// Verify table, dynamic timeout set, raw notrack for WG outer UDP,
+	// ct mark fast path for established/related, rule ordering with ct mark save,
+	// SNAT safety net, and DNS redirect.
 	wantSubstrings := []string{
 		"table inet woobeat {",
 		"set domain_r0_tunnel {",
 		"flags timeout",
-		"meta mark 0x51820 counter accept",
-		"meta mark 0x51822 counter accept",
-		"meta mark 0x51823 counter accept",
-		"oifname \"lo\" counter accept",
-		"ip daddr @domain_r0_tunnel meta mark set 0x51821 counter accept",
-		"socket cgroupv2 level 1 \"woobeat-app-chrome\" meta mark set 0x51820 counter accept",
-		"socket cgroupv2 level 1 \"woobeat-app-firefox\" meta mark set 0x51820 counter accept",
-		"ip daddr { 198.18.77.0/24 } tcp dport { 80, 443, 8000-8080 } meta mark set 0x51820 counter accept",
+		"chain raw_output {",
+		"type filter hook output priority raw; policy accept;",
+		"meta mark 0x51820 notrack",
+		"chain raw_prerouting {",
+		"ip saddr 192.168.99.2 udp sport 51820 notrack",
+		"meta mark { 0x51820, 0x51821, 0x51822, 0x51823 } accept",
+		"ct state established,related meta mark set ct mark accept",
+		"oifname \"lo\" accept",
+		"ip daddr @domain_r0_tunnel meta mark set 0x51821 ct mark set 0x51821 counter accept",
+		"socket cgroupv2 level 1 \"woobeat-app-chrome\" meta mark set 0x51820 ct mark set 0x51820 counter accept",
+		"socket cgroupv2 level 1 \"woobeat-app-firefox\" meta mark set 0x51820 ct mark set 0x51820 counter accept",
+		"ip daddr { 198.18.77.0/24 } tcp dport { 80, 443, 8000-8080 } meta mark set 0x51820 ct mark set 0x51820 counter accept",
 		"oifname \"woobeat\" ip saddr != 10.191.0.2 masquerade",
 		"chain dns_redirect {",
 		"meta mark { 0x51822, 0x51823 } accept",
@@ -71,12 +77,15 @@ func TestRenderNFTPolicy(t *testing.T) {
 		}
 	}
 
-	// Verify first-match-wins order: domain rule 0 appears before app rule 1 which appears before CIDR/L4 rule 2.
+	// Verify fast-path and first-match-wins ordering:
+	//   mark bypass -> ct established fast path -> domain rule 0 -> app rule 1 -> CIDR/L4 rule 2.
+	idxMarkBypass := strings.Index(script, "meta mark { 0x51820, 0x51821, 0x51822, 0x51823 } accept")
+	idxCTFast := strings.Index(script, "ct state established,related meta mark set ct mark accept")
 	idxDomain := strings.Index(script, "@domain_r0_tunnel")
 	idxApp := strings.Index(script, "woobeat-app-chrome")
 	idxL4 := strings.Index(script, "198.18.77.0/24")
-	if !(idxDomain > 0 && idxApp > idxDomain && idxL4 > idxApp) {
-		t.Errorf("rule order wrong: domain=%d app=%d l4=%d", idxDomain, idxApp, idxL4)
+	if !(idxMarkBypass > 0 && idxCTFast > idxMarkBypass && idxDomain > idxCTFast && idxApp > idxDomain && idxL4 > idxApp) {
+		t.Errorf("rule order wrong: mark=%d ct=%d domain=%d app=%d l4=%d", idxMarkBypass, idxCTFast, idxDomain, idxApp, idxL4)
 	}
 
 	// Verify ip rule specs and teardown argv.

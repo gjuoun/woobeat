@@ -83,8 +83,16 @@ func NFTDeleteTableArgs() []string {
 }
 
 // RenderNFTPolicy renders a complete atomic nftables ruleset for `table inet woobeat`.
-// Every rule in plan.Rules is emitted in exact declaration order (first-match-wins)
-// with per-rule counters for live verification and zero userspace packet copies.
+//
+// Fast-path design:
+//   - `raw_output` / `raw_prerouting`: mark WireGuard outer encrypted UDP packets
+//     (`meta mark 0x51820` on TX, peer endpoints on RX) `notrack` so they bypass
+//     nf_conntrack completely.
+//   - `output` (route/mangle): established/related connections restore their
+//     first-packet decision from `ct mark` in O(1), skipping all domain-set,
+//     cgroupv2, CIDR, and L4 lookups on steady-state packets. New connections
+//     evaluate rules in strict declaration order (first-match-wins) and persist
+//     the chosen mark into `ct mark`.
 func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dnsCfg *config.DNSConfig) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {\n", NFTTableName)
@@ -101,15 +109,37 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 		b.WriteString("    }\n")
 	}
 
-	// 2. Output route/mangle chain: marks packets in declaration order so Linux
-	//    re-routes via `ip rule` without touching userspace.
+	// 2. Raw hooks: bypass conntrack for WireGuard outer encrypted UDP traffic.
+	//    At priority raw (-300), only sockets carrying SO_MARK=0x51820 (wireguard.ko)
+	//    have that mark; app flows marked later in mangle (-150) stay tracked for SNAT.
+	b.WriteString("    chain raw_output {\n")
+	b.WriteString("        type filter hook output priority raw; policy accept;\n")
+	fmt.Fprintf(&b, "        meta mark 0x%x notrack\n", FirewallMarkDirect)
+	b.WriteString("    }\n")
+
+	var v4Peers []netip.AddrPort
+	for _, ep := range plan.PeerEndpoints {
+		if ep.IsValid() && ep.Addr().Is4() {
+			v4Peers = append(v4Peers, ep)
+		}
+	}
+	if len(v4Peers) > 0 {
+		b.WriteString("    chain raw_prerouting {\n")
+		b.WriteString("        type filter hook prerouting priority raw; policy accept;\n")
+		for _, ep := range v4Peers {
+			fmt.Fprintf(&b, "        ip saddr %s udp sport %d notrack\n", ep.Addr().String(), ep.Port())
+		}
+		b.WriteString("    }\n")
+	}
+
+	// 3. Output route/mangle chain: O(1) fast path for marked & established flows;
+	//    ordered first-match-wins evaluation on new connections only.
 	b.WriteString("    chain output {\n")
 	b.WriteString("        type route hook output priority mangle; policy accept;\n")
-	fmt.Fprintf(&b, "        meta mark 0x%x counter accept\n", FirewallMarkDirect)
-	fmt.Fprintf(&b, "        meta mark 0x%x counter accept\n", FirewallMarkTunnel)
-	fmt.Fprintf(&b, "        meta mark 0x%x counter accept\n", FirewallMarkDNSDirect)
-	fmt.Fprintf(&b, "        meta mark 0x%x counter accept\n", FirewallMarkDNSTunnel)
-	b.WriteString("        oifname \"lo\" counter accept\n")
+	fmt.Fprintf(&b, "        meta mark { 0x%x, 0x%x, 0x%x, 0x%x } accept\n",
+		FirewallMarkDirect, FirewallMarkTunnel, FirewallMarkDNSDirect, FirewallMarkDNSTunnel)
+	b.WriteString("        ct state established,related meta mark set ct mark accept\n")
+	b.WriteString("        oifname \"lo\" accept\n")
 
 	// When DNS redirect is active, let unmarked port-53 traffic pass mangle unmarked
 	// so dstnat captures it (even for apps whose normal traffic is direct).
@@ -124,14 +154,13 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 			mark = FirewallMarkTunnel
 		}
 		for _, expr := range renderRuleExpressions(r) {
-			fmt.Fprintf(&b, "        %s meta mark set 0x%x counter accept\n", expr, mark)
+			fmt.Fprintf(&b, "        %s meta mark set 0x%x ct mark set 0x%x counter accept\n", expr, mark, mark)
 		}
 	}
 	b.WriteString("    }\n")
 
-	// 3. Postrouting source-NAT safety net: only fires when policy re-routing
-	//    moves a packet onto a different interface than its initial connect()
-	//    source address. Normal same-interface packets do not match.
+	// 4. Postrouting source-NAT safety net: only invoked by Linux on new tracked
+	//    connections; fires only when policy re-routing moves a flow across interfaces.
 	b.WriteString("    chain postrouting {\n")
 	b.WriteString("        type nat hook postrouting priority srcnat; policy accept;\n")
 	if tunIP.IsValid() && tunIP.Is4() {
@@ -140,7 +169,7 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	}
 	b.WriteString("    }\n")
 
-	// 4. Optional transparent DNS redirect chain to eliminate hardcoded-DNS leaks.
+	// 5. Optional transparent DNS redirect chain to eliminate hardcoded-DNS leaks.
 	if dnsCfg != nil && dnsCfg.Redirect {
 		b.WriteString("    chain dns_redirect {\n")
 		b.WriteString("        type nat hook output priority dstnat; policy accept;\n")
