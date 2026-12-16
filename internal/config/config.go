@@ -40,6 +40,8 @@ type Config struct {
 	Mode Mode
 	// Server holds egress-node settings; nil unless Mode is ModeServer.
 	Server *ServerConfig
+	// Coordinator holds client-side coordinator settings; nil when disabled.
+	Coordinator *CoordinatorConfig
 	// DNS is the optional split-DNS forwarder configuration.
 	DNS   *DNSConfig
 	Peers []Peer

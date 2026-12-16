@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -197,6 +198,7 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
 	var haveInterface, havePeers, haveRules bool
+	var dnsLine int
 	err = walkMapping(root, "", func(key string, keyNode, val *yaml.Node) error {
 		switch key {
 		case "mode":
@@ -211,6 +213,8 @@ func ParseYAML(r io.Reader) (*Config, error) {
 			cfg.Mode = mode
 		case "server":
 			return parseYAMLServer(cfg, val)
+		case "coordinator":
+			return parseYAMLCoordinator(cfg, val)
 		case "interface":
 			haveInterface = true
 			if val.Kind != yaml.MappingNode {
@@ -221,13 +225,14 @@ func ParseYAML(r io.Reader) (*Config, error) {
 			havePeers = true
 			return parseYAMLPeers(ctx, cfg, val)
 		case "dns":
+			dnsLine = val.Line
 			return parseYAMLTopDNS(cfg, val)
 		case "rules":
 			haveRules = true
 			return parseYAMLRules(cfg, val)
 		default:
 			// Keep the client unknown-key wording unchanged.
-			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules"))
+			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules, coordinator"))
 		}
 		return nil
 	})
@@ -237,19 +242,30 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	if !haveInterface {
 		return nil, errors.New("interface: missing required section")
 	}
-	if !havePeers {
+	coordAllowsNoPeers := cfg.Coordinator != nil || (cfg.Server != nil && cfg.Server.Coord != nil)
+	if !havePeers && !coordAllowsNoPeers {
 		return nil, errors.New("peers: missing required section")
+	}
+	if havePeers && len(cfg.Peers) == 0 && !coordAllowsNoPeers {
+		return nil, errors.New("peers: at least one peer is required")
 	}
 	if cfg.PrivateKey.IsZero() {
 		return nil, fmt.Errorf("interface.private-key: %w: required", ErrInvalidKey)
 	}
-	addrs, err := NewAddressList(cfg.Addresses.Prefixes())
-	if err != nil {
-		return nil, fmt.Errorf("interface.addresses: %w", err)
+	if len(cfg.Addresses) > 0 || cfg.Coordinator == nil {
+		addrs, err := NewAddressList(cfg.Addresses.Prefixes())
+		if err != nil {
+			return nil, fmt.Errorf("interface.addresses: %w", err)
+		}
+		cfg.Addresses = addrs
 	}
-	cfg.Addresses = addrs
 	if err := validateYAMLMode(cfg, haveRules); err != nil {
 		return nil, err
+	}
+	// A coordinator client may omit both upstreams: applySnapshotToConfig fills
+	// tunnel-upstream from the snapshot. Static configs still need one.
+	if cfg.DNS != nil && cfg.Coordinator == nil && len(cfg.DNS.TunnelUpstream) == 0 && len(cfg.DNS.DirectUpstream) == 0 {
+		return nil, fieldErr("dns", dnsLine, fmt.Errorf("%w: at least one of tunnel-upstream or direct-upstream is required", ErrInvalidDNS))
 	}
 	for i, r := range cfg.Rules {
 		if len(r.Match.Domains) == 0 {
@@ -272,7 +288,15 @@ func ParseYAML(r io.Reader) (*Config, error) {
 // has been walked. Client mode keeps the original client validation; server
 // mode requires the egress-node shape and passive, single-host peers.
 func validateYAMLMode(cfg *Config, haveRules bool) error {
+	if cfg.Coordinator != nil && cfg.Mode == ModeServer {
+		return fmt.Errorf("coordinator: %w: coordinator is client-only", ErrInvalidCoordinator)
+	}
 	if cfg.Mode != ModeServer {
+		if cfg.Coordinator != nil {
+			if err := validateCoordinator(cfg.Coordinator); err != nil {
+				return err
+			}
+		}
 		if cfg.Server != nil {
 			return fmt.Errorf("server: %w: section requires mode: server", ErrInvalidServer)
 		}
@@ -295,6 +319,9 @@ func validateYAMLMode(cfg *Config, haveRules bool) error {
 	}
 	if cfg.DNS != nil {
 		return fmt.Errorf("dns: %w: not allowed in server mode; use server.upstream-dns", ErrInvalidDNS)
+	}
+	if err := validateServerCoord(cfg.Server); err != nil {
+		return err
 	}
 	seen := make(map[string]int, len(cfg.Peers))
 	for i, p := range cfg.Peers {
@@ -321,6 +348,222 @@ func isHostPrefix(p netip.Prefix) bool {
 		return false
 	}
 	return p.Bits() == p.Addr().Unmap().BitLen()
+}
+
+func parseYAMLCoordinator(cfg *Config, m *yaml.Node) error {
+	if err := rejectCommand(m, "coordinator"); err != nil {
+		return err
+	}
+	if m.Kind != yaml.MappingNode {
+		return fieldErr("coordinator", m.Line, errors.New("want a mapping"))
+	}
+	c := &CoordinatorConfig{}
+	err := walkMapping(m, "coordinator", func(key string, keyNode, val *yaml.Node) error {
+		path := "coordinator." + key
+		switch key {
+		case "url":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c.URL = strings.TrimSpace(s)
+		case "name":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c.Name = s
+		case "bootstrap-token-file":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c.BootstrapTokenFile = strings.TrimSpace(s)
+		case "node-token-file":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c.NodeTokenFile = strings.TrimSpace(s)
+		case "cache-file":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c.CacheFile = strings.TrimSpace(s)
+		case "tls-fingerprint":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			c.TLSFingerprint = strings.TrimSpace(s)
+		default:
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "url, name, bootstrap-token-file, node-token-file, cache-file, tls-fingerprint"))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	cfg.Coordinator = c
+	return nil
+}
+
+func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
+	if err := rejectCommand(m, "server.coord"); err != nil {
+		return err
+	}
+	if m.Kind != yaml.MappingNode {
+		return fieldErr("server.coord", m.Line, errors.New("want a mapping"))
+	}
+	cc := &CoordConfig{}
+	err := walkMapping(m, "server.coord", func(key string, keyNode, val *yaml.Node) error {
+		path := "server.coord." + key
+		switch key {
+		case "listen":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			cc.Listen = strings.TrimSpace(s)
+		case "bootstrap-tokens-file":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			cc.BootstrapTokensFile = strings.TrimSpace(s)
+		case "state-file":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			cc.StateFile = strings.TrimSpace(s)
+		default:
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file"))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	srv.Coord = cc
+	return nil
+}
+
+func validateCoordinator(c *CoordinatorConfig) error {
+	if strings.TrimSpace(c.URL) == "" {
+		return fmt.Errorf("coordinator.url: %w: required", ErrInvalidCoordinator)
+	}
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return fmt.Errorf("coordinator.url: %w: %q is not a valid URL: %w", ErrInvalidCoordinator, c.URL, err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		if u.Host == "" {
+			return fmt.Errorf("coordinator.url: %w: %q has no host", ErrInvalidCoordinator, c.URL)
+		}
+		fp := strings.TrimSpace(c.TLSFingerprint)
+		if fp == "" {
+			return fmt.Errorf("coordinator.tls-fingerprint: %w: required for https", ErrInvalidCoordinator)
+		}
+		if !isHex64(fp) {
+			return fmt.Errorf("coordinator.tls-fingerprint: %w: want 64 hex characters, got %q", ErrInvalidCoordinator, fp)
+		}
+		c.TLSFingerprint = fp
+	case "http":
+		if u.Host == "" {
+			return fmt.Errorf("coordinator.url: %w: %q has no host", ErrInvalidCoordinator, c.URL)
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+			return fmt.Errorf("coordinator.url: %w: http is only allowed on loopback hosts (got %q)", ErrInvalidCoordinator, host)
+		}
+	default:
+		return fmt.Errorf("coordinator.url: %w: unsupported scheme %q (want https or http)", ErrInvalidCoordinator, u.Scheme)
+	}
+	name, err := normalizePeerName(c.Name)
+	if err != nil {
+		return fmt.Errorf("coordinator.name: %w", err)
+	}
+	c.Name = name
+	bt := strings.TrimSpace(c.BootstrapTokenFile)
+	if bt == "" {
+		return fmt.Errorf("coordinator.bootstrap-token-file: %w: required", ErrInvalidCoordinator)
+	}
+	c.BootstrapTokenFile = bt
+	c.NodeTokenFile = strings.TrimSpace(c.NodeTokenFile)
+	c.CacheFile = strings.TrimSpace(c.CacheFile)
+	return nil
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9') && !(r >= 'a' && r <= 'f') && !(r >= 'A' && r <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func validateServerCoord(srv *ServerConfig) error {
+	cc := srv.Coord
+	if cc == nil {
+		return nil
+	}
+	listen := strings.TrimSpace(cc.Listen)
+	if listen == "" {
+		return fmt.Errorf("server.coord.listen: %w: required", ErrInvalidCoord)
+	}
+	host, portStr, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("server.coord.listen: %w: %q is not host:port", ErrInvalidCoord, listen)
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("server.coord.listen: %w: %q must be an IP literal (host names are not allowed)", ErrInvalidCoord, host)
+	}
+	if addr.IsUnspecified() {
+		return fmt.Errorf("server.coord.listen: %w: coord listen must bind an intranet interface address, not %s", ErrInvalidCoord, host)
+	}
+	if _, err := ParsePort(portStr, false); err != nil {
+		return fmt.Errorf("server.coord.listen: %w", err)
+	}
+	cc.Listen = listen
+	if strings.TrimSpace(cc.BootstrapTokensFile) == "" {
+		return fmt.Errorf("server.coord.bootstrap-tokens-file: %w: required", ErrInvalidCoord)
+	}
+	cc.BootstrapTokensFile = strings.TrimSpace(cc.BootstrapTokensFile)
+	if strings.TrimSpace(cc.StateFile) == "" {
+		return fmt.Errorf("server.coord.state-file: %w: required", ErrInvalidCoord)
+	}
+	cc.StateFile = strings.TrimSpace(cc.StateFile)
+	pe := strings.TrimSpace(srv.PublicEndpoint)
+	if pe == "" {
+		return fmt.Errorf("server.public-endpoint: %w: required when server.coord is set", ErrInvalidEndpoint)
+	}
+	if _, err := ParseEndpoint(pe); err != nil {
+		return fmt.Errorf("server.public-endpoint: %w", err)
+	}
+	srv.PublicEndpoint = pe
+	pool := strings.TrimSpace(srv.Pool)
+	if pool != "" {
+		p, err := netip.ParsePrefix(pool)
+		if err != nil {
+			return fmt.Errorf("server.pool: %w: %q is not a CIDR", ErrInvalidPrefix, pool)
+		}
+		if !p.Addr().Is4() {
+			return fmt.Errorf("server.pool: %w: %q must be IPv4", ErrInvalidPrefix, pool)
+		}
+		if p != p.Masked() {
+			return fmt.Errorf("server.pool: %w: %q must be masked", ErrInvalidPrefix, pool)
+		}
+		srv.Pool = pool
+	}
+	return nil
 }
 
 func parseYAMLServer(cfg *Config, m *yaml.Node) error {
@@ -356,8 +599,24 @@ func parseYAMLServer(cfg *Config, m *yaml.Node) error {
 				return fieldErr(path, val.Line, err)
 			}
 			srv.DNSSuffix = suffix
+		case "public-endpoint":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			srv.PublicEndpoint = strings.TrimSpace(s)
+		case "pool":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			srv.Pool = strings.TrimSpace(s)
+		case "coord":
+			if err := parseYAMLServerCoord(srv, val); err != nil {
+				return err
+			}
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "egress, upstream-dns, dns-suffix"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "egress, upstream-dns, dns-suffix, public-endpoint, pool, coord"))
 		}
 		return nil
 	})
@@ -437,9 +696,6 @@ func parseYAMLInterface(cfg *Config, m *yaml.Node) error {
 func parseYAMLPeers(ctx context.Context, cfg *Config, seq *yaml.Node) error {
 	if seq.Kind != yaml.SequenceNode {
 		return fieldErr("peers", seq.Line, errors.New("want a list of peers"))
-	}
-	if len(seq.Content) == 0 {
-		return errors.New("peers: at least one peer is required")
 	}
 	for i, el := range seq.Content {
 		path := "peers[" + strconv.Itoa(i) + "]"
@@ -595,9 +851,6 @@ func parseYAMLTopDNS(cfg *Config, m *yaml.Node) error {
 	}
 	if d.Listen.IsZero() {
 		return fieldErr("dns.listen", m.Line, fmt.Errorf("%w: required", ErrInvalidDNS))
-	}
-	if len(d.TunnelUpstream) == 0 && len(d.DirectUpstream) == 0 {
-		return fieldErr("dns", m.Line, fmt.Errorf("%w: at least one of tunnel-upstream or direct-upstream is required", ErrInvalidDNS))
 	}
 	cfg.DNS = d
 	return nil

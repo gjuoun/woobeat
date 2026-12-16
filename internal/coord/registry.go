@@ -1,0 +1,618 @@
+package coord
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+)
+
+type nodeRecord struct {
+	Name      string `json:"name"`
+	PublicKey string `json:"public_key"`
+	AllowedIP string `json:"allowed_ip"`
+}
+
+type credRecord struct {
+	Name string `json:"name"`
+	Hash []byte `json:"hash"`
+}
+
+type registryState struct {
+	Version         int64        `json:"version"`
+	NextIP          string       `json:"next_ip"`
+	Nodes           []nodeRecord `json:"nodes"`
+	BootstrapHashes [][]byte     `json:"bootstrap_hashes"`
+	CredHashes      []credRecord `json:"cred_hashes"`
+}
+
+// Registry is the concurrency-safe coordination registry: node names,
+// public keys, tunnel IP allocation, credentials and versioned snapshots.
+type Registry struct {
+	mu              sync.Mutex
+	cfg             RegistryConfig
+	version         int64
+	nextIP          netip.Addr
+	nodes           []nodeRecord
+	bootstrapHashes [][]byte
+	creds           map[string][]byte // normalized node name -> sha256(credential)
+}
+
+// NewRegistry validates cfg and loads persisted state if StatePath exists.
+func NewRegistry(cfg RegistryConfig) (*Registry, error) {
+	if !cfg.Pool.IsValid() || !cfg.Pool.Addr().Is4() {
+		return nil, fmt.Errorf("coord: pool %q must be a valid IPv4 prefix", cfg.Pool)
+	}
+	if cfg.Pool != cfg.Pool.Masked() {
+		return nil, fmt.Errorf("coord: pool %q must be masked", cfg.Pool)
+	}
+	if !cfg.ServerAddr.IsValid() || !cfg.ServerAddr.Is4() {
+		return nil, fmt.Errorf("coord: server address %q must be IPv4", cfg.ServerAddr)
+	}
+	network := cfg.Pool.Addr()
+	broadcast := broadcastAddr(cfg.Pool)
+	if !cfg.Pool.Contains(cfg.ServerAddr) {
+		return nil, fmt.Errorf("coord: server address %s is outside pool %s", cfg.ServerAddr, cfg.Pool)
+	}
+	if cfg.ServerAddr == network || cfg.ServerAddr == broadcast {
+		return nil, fmt.Errorf("coord: server address %s is a reserved pool address", cfg.ServerAddr)
+	}
+	if cfg.StatePath == "" {
+		return nil, errors.New("coord: state path is required")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
+		return nil, fmt.Errorf("coord: create state dir: %w", err)
+	}
+
+	r := &Registry{
+		cfg:     cfg,
+		version: 0,
+		nextIP:  cfg.Pool.Addr().Next(),
+		nodes:   []nodeRecord{},
+		creds:   map[string][]byte{},
+	}
+
+	data, err := os.ReadFile(cfg.StatePath)
+	switch {
+	case err == nil:
+		if err := r.loadState(data); err != nil {
+			return nil, err
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// Fresh registry: empty table, version 0.
+	default:
+		return nil, fmt.Errorf("coord: read state %s: %w", cfg.StatePath, err)
+	}
+	return r, nil
+}
+
+func (r *Registry) loadState(data []byte) error {
+	corrupt := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s: %s", ErrCorruptState, r.cfg.StatePath, fmt.Sprintf(format, args...))
+	}
+
+	var st registryState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return corrupt("invalid JSON: %v", err)
+	}
+	if st.Version < 0 {
+		return corrupt("negative version %d", st.Version)
+	}
+	if st.NextIP == "" {
+		return corrupt("missing next_ip")
+	}
+	nextIP, err := netip.ParseAddr(st.NextIP)
+	if err != nil || !nextIP.Is4() || !r.cfg.Pool.Contains(nextIP) {
+		return corrupt("invalid next_ip %q", st.NextIP)
+	}
+
+	network := r.cfg.Pool.Addr()
+	broadcast := broadcastAddr(r.cfg.Pool)
+	names := make(map[string]bool, len(st.Nodes))
+	pubkeys := make(map[string]bool, len(st.Nodes))
+	ips := make(map[netip.Addr]bool, len(st.Nodes))
+	nodes := make([]nodeRecord, 0, len(st.Nodes))
+	for _, n := range st.Nodes {
+		norm, err := NormalizeName(n.Name)
+		if err != nil || norm != n.Name {
+			return corrupt("invalid node name %q", n.Name)
+		}
+		if n.PublicKey == "" {
+			return corrupt("node %q has empty public key", n.Name)
+		}
+		if names[n.Name] {
+			return corrupt("duplicate node name %q", n.Name)
+		}
+		if pubkeys[n.PublicKey] {
+			return corrupt("duplicate public key for node %q", n.Name)
+		}
+		addr, err := netip.ParseAddr(n.AllowedIP)
+		if err != nil || !addr.Is4() || !r.cfg.Pool.Contains(addr) {
+			return corrupt("node %q has invalid allowed_ip %q", n.Name, n.AllowedIP)
+		}
+		if addr == network || addr == broadcast || addr == r.cfg.ServerAddr {
+			return corrupt("node %q has reserved allowed_ip %q", n.Name, n.AllowedIP)
+		}
+		if ips[addr] {
+			return corrupt("duplicate allowed_ip %q", n.AllowedIP)
+		}
+		if !addr.Less(nextIP) {
+			return corrupt("next_ip %s is not past node %q address %s", nextIP, n.Name, addr)
+		}
+		names[n.Name] = true
+		pubkeys[n.PublicKey] = true
+		ips[addr] = true
+		nodes = append(nodes, n)
+	}
+
+	for _, h := range st.BootstrapHashes {
+		if len(h) == 0 {
+			return corrupt("empty bootstrap hash")
+		}
+	}
+	creds := make(map[string][]byte, len(st.CredHashes))
+	for _, c := range st.CredHashes {
+		if !names[c.Name] {
+			return corrupt("credential for unknown node %q", c.Name)
+		}
+		if len(c.Hash) == 0 {
+			return corrupt("empty credential hash for node %q", c.Name)
+		}
+		if _, dup := creds[c.Name]; dup {
+			return corrupt("duplicate credential for node %q", c.Name)
+		}
+		creds[c.Name] = append([]byte(nil), c.Hash...)
+	}
+
+	r.version = st.Version
+	r.nextIP = nextIP
+	r.nodes = nodes
+	r.bootstrapHashes = cloneHashes(st.BootstrapHashes)
+	r.creds = creds
+	return nil
+}
+
+func (r *Registry) stateLocked(version int64, nextIP netip.Addr, nodes []nodeRecord, bootstrap [][]byte, creds map[string][]byte) registryState {
+	credRecords := make([]credRecord, 0, len(creds))
+	names := make([]string, 0, len(creds))
+	for name := range creds {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		credRecords = append(credRecords, credRecord{Name: name, Hash: creds[name]})
+	}
+	if nodes == nil {
+		nodes = []nodeRecord{}
+	}
+	if bootstrap == nil {
+		bootstrap = [][]byte{}
+	}
+	return registryState{
+		Version:         version,
+		NextIP:          nextIP.String(),
+		Nodes:           nodes,
+		BootstrapHashes: bootstrap,
+		CredHashes:      credRecords,
+	}
+}
+
+func (r *Registry) persistState(st registryState) error {
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("coord: marshal state: %w", err)
+	}
+	data = append(data, 10)
+
+	dir := filepath.Dir(r.cfg.StatePath)
+	f, err := os.CreateTemp(dir, ".coord-state-*.tmp")
+	if err != nil {
+		return fmt.Errorf("coord: create temp state: %w", err)
+	}
+	tmpPath := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("coord: chmod temp state: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("coord: write temp state: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("coord: sync temp state: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("coord: close temp state: %w", err)
+	}
+	if err := os.Rename(tmpPath, r.cfg.StatePath); err != nil {
+		return fmt.Errorf("coord: rename state: %w", err)
+	}
+	cleanup = false
+
+	dirFile, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("coord: open state dir: %w", err)
+	}
+	syncErr := dirFile.Sync()
+	closeErr := dirFile.Close()
+	if syncErr != nil && !errors.Is(syncErr, syscall.EINVAL) && !errors.Is(syncErr, syscall.ENOTSUP) {
+		return fmt.Errorf("coord: sync state dir: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("coord: close state dir: %w", closeErr)
+	}
+	return nil
+}
+
+// AddBootstrapHashes appends bootstrap token hashes (skipping duplicates)
+// and persists state without bumping the version.
+func (r *Registry) AddBootstrapHashes(hashes [][]byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	next := cloneHashes(r.bootstrapHashes)
+	changed := false
+	for _, h := range hashes {
+		if len(h) == 0 {
+			continue
+		}
+		dup := false
+		for _, existing := range next {
+			if subtle.ConstantTimeCompare(existing, h) == 1 {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		next = append(next, append([]byte(nil), h...))
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	st := r.stateLocked(r.version, r.nextIP, r.nodes, next, r.creds)
+	if err := r.persistState(st); err != nil {
+		return err
+	}
+	r.bootstrapHashes = next
+	return nil
+}
+
+// ImportNode seeds a static node, enforcing uniqueness of name, public key
+// and address. It bumps the version and advances nextIP past addr.
+func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	norm, err := NormalizeName(name)
+	if err != nil {
+		return err
+	}
+	if pubkey == "" {
+		return errors.New("coord: empty public key")
+	}
+	if !addr.IsValid() || !addr.Is4() || !r.cfg.Pool.Contains(addr) {
+		return fmt.Errorf("coord: address %s is outside pool %s", addr, r.cfg.Pool)
+	}
+	network := r.cfg.Pool.Addr()
+	broadcast := broadcastAddr(r.cfg.Pool)
+	if addr == network || addr == broadcast || addr == r.cfg.ServerAddr {
+		return fmt.Errorf("coord: address %s is reserved", addr)
+	}
+	for _, n := range r.nodes {
+		if n.Name == norm {
+			return fmt.Errorf("coord: node name %q already exists", norm)
+		}
+		if n.PublicKey == pubkey {
+			return fmt.Errorf("coord: public key already registered")
+		}
+		existing, perr := netip.ParseAddr(n.AllowedIP)
+		if perr == nil && existing == addr {
+			return fmt.Errorf("coord: address %s already allocated", addr)
+		}
+	}
+
+	nextIP := r.nextIP
+	if !addr.Less(nextIP) {
+		nextIP = addr.Next()
+	}
+	nodes := append(cloneNodes(r.nodes), nodeRecord{Name: norm, PublicKey: pubkey, AllowedIP: addr.String()})
+	st := r.stateLocked(r.version+1, nextIP, nodes, r.bootstrapHashes, r.creds)
+	if err := r.persistState(st); err != nil {
+		return err
+	}
+	r.version++
+	r.nextIP = nextIP
+	r.nodes = nodes
+	return nil
+}
+
+// Register registers a node public key using a one-time bootstrap hash.
+// Re-registering an existing public key is idempotent and returns the
+// existing node without consuming a bootstrap hash.
+func (r *Registry) Register(proposedName, pubkey string, bootstrapHash []byte) (RegisterResponse, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if pubkey == "" {
+		return RegisterResponse{}, errors.New("coord: empty public key")
+	}
+	for _, n := range r.nodes {
+		if n.PublicKey == pubkey {
+			return RegisterResponse{
+				Name:      n.Name,
+				AllowedIP: n.AllowedIP,
+				NodeToken: "",
+				Created:   false,
+				Snapshot:  r.snapshotLocked(),
+			}, nil
+		}
+	}
+	if len(bootstrapHash) == 0 {
+		return RegisterResponse{}, ErrUnauthorized
+	}
+
+	match := -1
+	for i, h := range r.bootstrapHashes {
+		if subtle.ConstantTimeCompare(h, bootstrapHash) == 1 {
+			match = i
+		}
+	}
+	if match < 0 {
+		return RegisterResponse{}, ErrUnauthorized
+	}
+
+	norm, err := NormalizeName(proposedName)
+	if err != nil {
+		return RegisterResponse{}, err
+	}
+	name, err := r.availableNameLocked(norm)
+	if err != nil {
+		return RegisterResponse{}, err
+	}
+	ip, nextIP, err := r.allocateIPLocked()
+	if err != nil {
+		return RegisterResponse{}, err
+	}
+
+	rawToken := make([]byte, 32)
+	if _, err := rand.Read(rawToken); err != nil {
+		return RegisterResponse{}, fmt.Errorf("coord: generate node token: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(rawToken)
+	credHash := sha256.Sum256([]byte(token))
+
+	nextBootstrap := cloneHashes(r.bootstrapHashes)
+	nextBootstrap = append(nextBootstrap[:match], nextBootstrap[match+1:]...)
+	nextNodes := append(cloneNodes(r.nodes), nodeRecord{Name: name, PublicKey: pubkey, AllowedIP: ip.String()})
+	nextCreds := cloneCreds(r.creds)
+	nextCreds[name] = append([]byte(nil), credHash[:]...)
+
+	st := r.stateLocked(r.version+1, nextIP, nextNodes, nextBootstrap, nextCreds)
+	if err := r.persistState(st); err != nil {
+		return RegisterResponse{}, err
+	}
+
+	r.version++
+	r.nextIP = nextIP
+	r.nodes = nextNodes
+	r.bootstrapHashes = nextBootstrap
+	r.creds = nextCreds
+
+	return RegisterResponse{
+		Name:      name,
+		AllowedIP: ip.String(),
+		NodeToken: token,
+		Created:   true,
+		Snapshot:  r.snapshotLocked(),
+	}, nil
+}
+
+func (r *Registry) availableNameLocked(base string) (string, error) {
+	used := make(map[string]bool, len(r.nodes))
+	for _, n := range r.nodes {
+		used[n.Name] = true
+	}
+	if !used[base] {
+		return base, nil
+	}
+	for i := 1; i <= 99; i++ {
+		suffix := "-" + strconv.Itoa(i)
+		candidate := base
+		if len(candidate)+len(suffix) > 63 {
+			candidate = strings.TrimRight(candidate[:63-len(suffix)], "-")
+		}
+		candidate += suffix
+		if !used[candidate] {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("coord: no available name for %q", base)
+}
+
+func (r *Registry) allocateIPLocked() (netip.Addr, netip.Addr, error) {
+	network := r.cfg.Pool.Addr()
+	broadcast := broadcastAddr(r.cfg.Pool)
+	used := make(map[netip.Addr]bool, len(r.nodes))
+	for _, n := range r.nodes {
+		if a, err := netip.ParseAddr(n.AllowedIP); err == nil {
+			used[a] = true
+		}
+	}
+	candidate := r.nextIP
+	for candidate.IsValid() && r.cfg.Pool.Contains(candidate) {
+		if candidate != network && candidate != broadcast && candidate != r.cfg.ServerAddr && !used[candidate] {
+			return candidate, candidate.Next(), nil
+		}
+		candidate = candidate.Next()
+	}
+	return netip.Addr{}, netip.Addr{}, ErrPoolExhausted
+}
+
+// Authenticate returns the node owning credHash, comparing in constant time.
+func (r *Registry) Authenticate(credHash []byte) (Node, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if len(credHash) == 0 {
+		return Node{}, false
+	}
+	matched := ""
+	for name, h := range r.creds {
+		if subtle.ConstantTimeCompare(h, credHash) == 1 {
+			matched = name
+		}
+	}
+	if matched == "" {
+		return Node{}, false
+	}
+	for _, n := range r.nodes {
+		if n.Name == matched {
+			return Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}, true
+		}
+	}
+	return Node{}, false
+}
+
+// Snapshot returns the current full snapshot; DNS is derived from nodes and
+// peers are sorted by AllowedIP.
+func (r *Registry) Snapshot() Snapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapshotLocked()
+}
+
+func (r *Registry) snapshotLocked() Snapshot {
+	peers := make([]Node, len(r.nodes))
+	for i, n := range r.nodes {
+		peers[i] = Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
+	}
+	sort.Slice(peers, func(i, j int) bool {
+		a, aerr := netip.ParseAddr(peers[i].AllowedIP)
+		b, berr := netip.ParseAddr(peers[j].AllowedIP)
+		if aerr == nil && berr == nil {
+			return a.Less(b)
+		}
+		return peers[i].AllowedIP < peers[j].AllowedIP
+	})
+	dns := make(map[string]string, len(peers))
+	for _, n := range peers {
+		dns[n.Name] = n.AllowedIP
+	}
+	return Snapshot{
+		Version: r.version,
+		Server: ServerInfo{
+			PublicKey:  r.cfg.ServerPublicKey,
+			Endpoint:   r.cfg.ServerEndpoint,
+			TunnelAddr: r.cfg.ServerAddr.String(),
+			Pool:       r.cfg.Pool.String(),
+			DNSSuffix:  r.cfg.DNSSuffix,
+		},
+		Peers: peers,
+		DNS:   dns,
+	}
+}
+
+// Version returns the current monotonically increasing snapshot version.
+func (r *Registry) Version() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.version
+}
+
+// Remove deletes a node and its credential, bumping the version. Removing a
+// missing node returns an error. The IP allocation cursor never moves back.
+func (r *Registry) Remove(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	norm, err := NormalizeName(name)
+	if err != nil {
+		return err
+	}
+	idx := -1
+	for i, n := range r.nodes {
+		if n.Name == norm {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return fmt.Errorf("coord: node %q not found", norm)
+	}
+	nextNodes := make([]nodeRecord, 0, len(r.nodes)-1)
+	nextNodes = append(nextNodes, cloneNodes(r.nodes[:idx])...)
+	nextNodes = append(nextNodes, cloneNodes(r.nodes[idx+1:])...)
+	nextCreds := cloneCreds(r.creds)
+	delete(nextCreds, norm)
+
+	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, nextCreds)
+	if err := r.persistState(st); err != nil {
+		return err
+	}
+	r.version++
+	r.nodes = nextNodes
+	r.creds = nextCreds
+	return nil
+}
+
+func cloneNodes(nodes []nodeRecord) []nodeRecord {
+	out := make([]nodeRecord, len(nodes))
+	copy(out, nodes)
+	return out
+}
+
+func cloneHashes(hashes [][]byte) [][]byte {
+	out := make([][]byte, len(hashes))
+	for i, h := range hashes {
+		out[i] = append([]byte(nil), h...)
+	}
+	return out
+}
+
+func cloneCreds(creds map[string][]byte) map[string][]byte {
+	out := make(map[string][]byte, len(creds))
+	for k, v := range creds {
+		out[k] = append([]byte(nil), v...)
+	}
+	return out
+}
+
+func broadcastAddr(pool netip.Prefix) netip.Addr {
+	addr := pool.Addr().As4()
+	bits := pool.Bits()
+	ip := binary.BigEndian.Uint32(addr[:])
+	var mask uint32
+	if bits == 0 {
+		mask = 0
+	} else {
+		mask = ^uint32(0) << (32 - bits)
+	}
+	bcast := ip | ^mask
+	var out [4]byte
+	binary.BigEndian.PutUint32(out[:], bcast)
+	return netip.AddrFrom4(out)
+}

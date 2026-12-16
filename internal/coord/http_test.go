@@ -1,0 +1,376 @@
+package coord
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func w3bRegistryConfig(t *testing.T, pool, server string) RegistryConfig {
+	t.Helper()
+	return RegistryConfig{
+		Pool:            netip.MustParsePrefix(pool),
+		ServerAddr:      netip.MustParseAddr(server),
+		ServerPublicKey: "server-public-key",
+		ServerEndpoint:  "203.0.113.10:51820",
+		DNSSuffix:       "woobeat.test",
+		StatePath:       filepath.Join(t.TempDir(), "coord-state.json"),
+	}
+}
+
+func w3bNewRegistry(t *testing.T, cfg RegistryConfig) *Registry {
+	t.Helper()
+	reg, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	return reg
+}
+
+func w3bHash(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return append([]byte(nil), sum[:]...)
+}
+
+func w3bAddBootstrap(t *testing.T, reg *Registry, tokens ...string) {
+	t.Helper()
+	hashes := make([][]byte, 0, len(tokens))
+	for _, tok := range tokens {
+		hashes = append(hashes, w3bHash(tok))
+	}
+	if err := reg.AddBootstrapHashes(hashes); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
+}
+
+func w3bRequest(t *testing.T, h http.Handler, method, path, token string, body []byte, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	var rdr io.Reader
+	if body != nil {
+		rdr = bytes.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func w3bDecodeJSON(t *testing.T, body []byte, v any) {
+	t.Helper()
+	if err := json.Unmarshal(body, v); err != nil {
+		t.Fatalf("decode JSON %q: %v", string(body), err)
+	}
+}
+
+func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
+	reg := w3bNewRegistry(t, w3bRegistryConfig(t, "10.42.0.0/24", "10.42.0.1"))
+	w3bAddBootstrap(t, reg, "boot-token-1", "boot-token-2")
+
+	changes := make(chan Snapshot, 4)
+	h := NewHandler(reg, HandlerOptions{OnChange: func(s Snapshot) { changes <- s }})
+
+	// Health endpoint.
+	rec := w3bRequest(t, h, http.MethodGet, "/healthz", "", nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Fatalf("healthz: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Register creates node with 201 and returns token + snapshot.
+	body := []byte(`{"name":"node-a","public_key":"pubkey-a"}`)
+	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-1", body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("register status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var rr RegisterResponse
+	w3bDecodeJSON(t, rec.Body.Bytes(), &rr)
+	if !rr.Created || rr.NodeToken == "" {
+		t.Fatalf("register response: %+v", rr)
+	}
+	if rr.Snapshot.Version != reg.Version() {
+		t.Fatalf("snapshot version=%d registry=%d", rr.Snapshot.Version, reg.Version())
+	}
+	if !w3bSnapshotHasNode(rr.Snapshot, "node-a", "pubkey-a") {
+		t.Fatalf("register snapshot missing node-a: %+v", rr.Snapshot)
+	}
+
+	// OnChange callback fired with snapshot containing the node.
+	select {
+	case snap := <-changes:
+		if !w3bSnapshotHasNode(snap, "node-a", "pubkey-a") {
+			t.Fatalf("OnChange snapshot missing node-a: %+v", snap)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnChange callback not called")
+	}
+
+	// Snapshot with node token succeeds and includes node.
+	rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", rr.NodeToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("snapshot status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	etag := rec.Header().Get("ETag")
+	if etag != fmt.Sprintf(`"v%d"`, rr.Snapshot.Version) {
+		t.Fatalf("ETag=%q want quoted version", etag)
+	}
+	var snap Snapshot
+	w3bDecodeJSON(t, rec.Body.Bytes(), &snap)
+	if !w3bSnapshotHasNode(snap, "node-a", "pubkey-a") {
+		t.Fatalf("snapshot missing node-a: %+v", snap)
+	}
+
+	// If-None-Match returns 304 with no body.
+	rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", rr.NodeToken, nil, map[string]string{"If-None-Match": etag})
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("conditional snapshot status=%d", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("304 response has body %q", rec.Body.String())
+	}
+
+	// Wrong and missing tokens are 401 with the exact JSON error and no token echo.
+	for name, token := range map[string]string{"wrong": "super-secret-wrong-token", "missing": ""} {
+		rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", token, nil, nil)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s token status=%d", name, rec.Code)
+		}
+		var e map[string]string
+		w3bDecodeJSON(t, rec.Body.Bytes(), &e)
+		if e["error"] != "unauthorized" {
+			t.Fatalf("%s token error body=%s", name, rec.Body.String())
+		}
+		if token != "" && strings.Contains(rec.Body.String(), token) {
+			t.Fatalf("401 body leaked token: %s", rec.Body.String())
+		}
+	}
+
+	// Duplicate registration returns 200 without issuing a new token or callback.
+	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-2", body, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("duplicate register status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var dup RegisterResponse
+	w3bDecodeJSON(t, rec.Body.Bytes(), &dup)
+	if dup.Created || dup.NodeToken != "" {
+		t.Fatalf("duplicate register response=%+v", dup)
+	}
+	select {
+	case unexpected := <-changes:
+		t.Fatalf("duplicate register fired OnChange: %+v", unexpected)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Invalid authorization on register is 401 and does not echo token.
+	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "not-a-bootstrap-token", []byte(`{"name":"node-b","public_key":"pubkey-b"}`), nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad bootstrap status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "not-a-bootstrap-token") {
+		t.Fatalf("register error leaked token: %s", rec.Body.String())
+	}
+
+	// Malformed body and registry validation errors are 400.
+	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-2", []byte(`{"name":`), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON status=%d", rec.Code)
+	}
+	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-2", []byte(`{"name":"bad name","public_key":"pubkey-b"}`), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid name status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Unknown paths and wrong methods return JSON status codes.
+	rec = w3bRequest(t, h, http.MethodGet, "/v1/nope", "", nil, nil)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("unknown path status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/register"},
+		{http.MethodPost, "/v1/snapshot"},
+		{http.MethodPost, "/healthz"},
+	} {
+		rec = w3bRequest(t, h, tc.method, tc.path, "", nil, nil)
+		if rec.Code != http.StatusMethodNotAllowed || !strings.Contains(rec.Body.String(), `"error"`) {
+			t.Fatalf("%s %s status=%d body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestHandlerPoolExhausted(t *testing.T) {
+	// /30 leaves only one client address after network, server and broadcast.
+	reg := w3bNewRegistry(t, w3bRegistryConfig(t, "10.43.0.0/30", "10.43.0.1"))
+	w3bAddBootstrap(t, reg, "boot-1", "boot-2")
+	h := NewHandler(reg, HandlerOptions{})
+
+	rec := w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-1", []byte(`{"name":"one","public_key":"pub-one"}`), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first register status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-2", []byte(`{"name":"two","public_key":"pub-two"}`), nil)
+	if rec.Code != http.StatusInsufficientStorage {
+		t.Fatalf("exhausted register status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "boot-2") {
+		t.Fatalf("507 body leaked token: %s", rec.Body.String())
+	}
+}
+
+func w3bSnapshotHasNode(snap Snapshot, name, pubkey string) bool {
+	for _, peer := range snap.Peers {
+		if peer.Name == name && peer.PublicKey == pubkey {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEnsureTLSFilesGenerateReuseAndFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "coord-state.json")
+	ip := netip.MustParseAddr("10.0.0.5")
+
+	certFile, keyFile, fp, err := EnsureTLSFiles(statePath, ip)
+	if err != nil {
+		t.Fatalf("EnsureTLSFiles: %v", err)
+	}
+	if certFile != statePath+".tls.crt" || keyFile != statePath+".tls.key" {
+		t.Fatalf("paths cert=%q key=%q", certFile, keyFile)
+	}
+	if len(fp) != 64 || fp != strings.ToLower(fp) {
+		t.Fatalf("fingerprint=%q", fp)
+	}
+	if _, err := hex.DecodeString(fp); err != nil {
+		t.Fatalf("fingerprint not hex: %v", err)
+	}
+	if got, err := FingerprintForCertFile(certFile); err != nil || got != fp {
+		t.Fatalf("FingerprintForCertFile=%q err=%v want %q", got, err, fp)
+	}
+	certInfo, err := os.Stat(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyInfo, err := os.Stat(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if certInfo.Mode().Perm() != 0o644 {
+		t.Fatalf("cert mode=%o want 644", certInfo.Mode().Perm())
+	}
+	if keyInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode=%o want 600", keyInfo.Mode().Perm())
+	}
+
+	certPEM, err := os.ReadFile(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatal("cert not PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cert.IsCA {
+		t.Fatal("certificate IsCA is false")
+	}
+	if cert.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment) != x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment {
+		t.Fatalf("KeyUsage=%v", cert.KeyUsage)
+	}
+	if len(cert.ExtKeyUsage) != 1 || cert.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
+		t.Fatalf("ExtKeyUsage=%v", cert.ExtKeyUsage)
+	}
+	if !strings.EqualFold(cert.Subject.CommonName, "woobeat-coord") && cert.Subject.CommonName == "" {
+		t.Fatal("missing subject")
+	}
+	if len(cert.IPAddresses) != 1 || !cert.IPAddresses[0].Equal(ip.AsSlice()) {
+		t.Fatalf("SAN IPs=%v want %s", cert.IPAddresses, ip)
+	}
+	if len(cert.DNSNames) != 1 || cert.DNSNames[0] != "localhost" {
+		t.Fatalf("SAN DNS=%v want localhost", cert.DNSNames)
+	}
+	if d := cert.NotAfter.Sub(cert.NotBefore); d < 9*365*24*time.Hour {
+		t.Fatalf("cert validity too short: %v", d)
+	}
+	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		t.Fatalf("cert public key type=%T", cert.PublicKey)
+	}
+	if fp != spkiFingerprint(cert) {
+		t.Fatalf("fingerprint mismatch with parsed cert")
+	}
+
+	// Reuse existing files and keep fingerprint stable.
+	certFile2, keyFile2, fp2, err := EnsureTLSFiles(statePath, ip)
+	if err != nil {
+		t.Fatalf("EnsureTLSFiles reuse: %v", err)
+	}
+	if certFile2 != certFile || keyFile2 != keyFile || fp2 != fp {
+		t.Fatalf("reuse mismatch cert=%q key=%q fp=%q", certFile2, keyFile2, fp2)
+	}
+	certPEM2, err := os.ReadFile(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(certPEM, certPEM2) {
+		t.Fatal("cert file changed on reuse")
+	}
+}
+
+func TestEnsureTLSFilesPartialStateErrors(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "partial.json")
+	if err := os.WriteFile(statePath+".tls.crt", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := EnsureTLSFiles(statePath, netip.MustParseAddr("10.0.0.5")); err == nil {
+		t.Fatal("expected error when only cert exists")
+	}
+
+	statePath2 := filepath.Join(dir, "partial2.json")
+	if err := os.WriteFile(statePath2+".tls.key", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := EnsureTLSFiles(statePath2, netip.MustParseAddr("10.0.0.5")); err == nil {
+		t.Fatal("expected error when only key exists")
+	}
+}
+
+func TestNewCoordServerTLSConfig(t *testing.T) {
+	h := http.NotFoundHandler()
+	srv := NewCoordServer("10.0.0.5:9128", h)
+	if srv.Addr != "10.0.0.5:9128" {
+		t.Fatalf("Addr=%q", srv.Addr)
+	}
+	if srv.Handler == nil {
+		t.Fatal("Handler is nil")
+	}
+	if srv.TLSConfig == nil || srv.TLSConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("TLSConfig=%+v", srv.TLSConfig)
+	}
+}
