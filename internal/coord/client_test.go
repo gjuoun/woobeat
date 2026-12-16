@@ -2,8 +2,10 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -307,6 +309,120 @@ func TestClientPollCallbackAndCancel(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Poll did not return after context cancel")
+	}
+}
+
+func TestClientReportEndpointsShapeAndAuth(t *testing.T) {
+	var gotMethod, gotPath, gotAuth, gotContentType, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotContentType = r.Header.Get("Content-Type")
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		gotBody = string(body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	opts := ClientOptions{
+		BaseURL:       srv.URL,
+		NodeTokenFile: filepath.Join(t.TempDir(), "node.token"),
+	}
+	w3bWriteToken(t, opts.NodeTokenFile, "node-secret-1")
+	cli, err := NewClient(opts)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	eps := []string{"192.168.1.10:51820", "10.0.0.5:51820"}
+	if err := cli.ReportEndpoints(context.Background(), eps); err != nil {
+		t.Fatalf("ReportEndpoints: %v", err)
+	}
+	if gotMethod != http.MethodPut {
+		t.Errorf("method = %q, want PUT", gotMethod)
+	}
+	if gotPath != "/v1/endpoints" {
+		t.Errorf("path = %q, want /v1/endpoints", gotPath)
+	}
+	if gotAuth != "Bearer node-secret-1" {
+		t.Errorf("Authorization = %q, want Bearer node token", gotAuth)
+	}
+	if gotContentType != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", gotContentType)
+	}
+	var decoded struct {
+		Endpoints []string `json:"endpoints"`
+	}
+	if err := json.Unmarshal([]byte(gotBody), &decoded); err != nil {
+		t.Fatalf("decode request body %q: %v", gotBody, err)
+	}
+	if !reflect.DeepEqual(decoded.Endpoints, eps) {
+		t.Errorf("body endpoints = %v, want %v", decoded.Endpoints, eps)
+	}
+
+	// nil candidates encode as an empty JSON array, not null.
+	if err := cli.ReportEndpoints(context.Background(), nil); err != nil {
+		t.Fatalf("ReportEndpoints nil: %v", err)
+	}
+	if strings.TrimSpace(gotBody) != `{"endpoints":[]}` {
+		t.Errorf("nil body = %q, want {\"endpoints\":[]}", gotBody)
+	}
+
+	// An in-memory token (set after Register) takes precedence over the file.
+	cli.setStateToken("memory-node-token-2")
+	if err := cli.ReportEndpoints(context.Background(), []string{"10.0.0.5:51820"}); err != nil {
+		t.Fatalf("ReportEndpoints memory token: %v", err)
+	}
+	if gotAuth != "Bearer memory-node-token-2" {
+		t.Errorf("Authorization = %q, want in-memory node token", gotAuth)
+	}
+}
+
+func TestClientReportEndpointsErrors(t *testing.T) {
+	var statusCode int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(statusCode)
+	}))
+	defer srv.Close()
+
+	opts := ClientOptions{
+		BaseURL:       srv.URL,
+		NodeTokenFile: filepath.Join(t.TempDir(), "node.token"),
+	}
+	secret := "bad-node-token-secret"
+	w3bWriteToken(t, opts.NodeTokenFile, secret)
+	cli, err := NewClient(opts)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	statusCode = http.StatusUnauthorized
+	err = cli.ReportEndpoints(context.Background(), []string{"10.0.0.5:51820"})
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("ReportEndpoints 401 error = %v, want ErrUnauthorized", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("error leaked node token: %v", err)
+	}
+
+	statusCode = http.StatusInternalServerError
+	err = cli.ReportEndpoints(context.Background(), []string{"10.0.0.5:51820"})
+	if err == nil || errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("ReportEndpoints 500 error = %v, want wrapped status 500", err)
+	}
+
+	missing, err := NewClient(ClientOptions{
+		BaseURL:       srv.URL,
+		NodeTokenFile: filepath.Join(t.TempDir(), "missing.token"),
+	})
+	if err != nil {
+		t.Fatalf("NewClient missing token: %v", err)
+	}
+	if err := missing.ReportEndpoints(context.Background(), nil); err == nil {
+		t.Fatal("expected error when node token is unavailable")
 	}
 }
 

@@ -397,3 +397,52 @@ func TestParseYAMLStaticDNSWithoutUpstreamRejected(t *testing.T) {
 		t.Errorf("err = %v, want ErrInvalidDNS about missing upstream", err)
 	}
 }
+
+func TestParseYAMLEndpointOptInSwitches(t *testing.T) {
+	cfg := mustParseYAML(t, clientCoordYAML(""))
+	if cfg.Coordinator == nil {
+		t.Fatal("Coordinator = nil")
+	}
+	if cfg.Coordinator.AdvertiseEndpoints {
+		t.Error("AdvertiseEndpoints default = true, want false")
+	}
+	cfg = mustParseYAML(t, clientCoordYAML("  advertise-endpoints: true\n"))
+	if !cfg.Coordinator.AdvertiseEndpoints {
+		t.Error("AdvertiseEndpoints = false, want true")
+	}
+	cfg = mustParseYAML(t, clientCoordYAML("  advertise-endpoints: false\n"))
+	if cfg.Coordinator.AdvertiseEndpoints {
+		t.Error("AdvertiseEndpoints explicit false = true")
+	}
+
+	srv := mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", ""))
+	if srv.Server == nil || srv.Server.Coord == nil {
+		t.Fatal("Server.Coord = nil")
+	}
+	if srv.Server.Coord.ExposeEndpoints {
+		t.Error("ExposeEndpoints default = true, want false")
+	}
+	srv = mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", "    expose-endpoints: true\n"))
+	if !srv.Server.Coord.ExposeEndpoints {
+		t.Error("ExposeEndpoints = false, want true")
+	}
+	srv = mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", "    expose-endpoints: false\n"))
+	if srv.Server.Coord.ExposeEndpoints {
+		t.Error("ExposeEndpoints explicit false = true")
+	}
+}
+
+func TestParseYAMLEndpointOptInRejectsNonBool(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"advertise", clientCoordYAML("  advertise-endpoints: yes\n")},
+		{"expose", serverCoordYAML("192.168.1.10:8443", "    expose-endpoints: 1\n")},
+	}
+	for _, tt := range cases {
+		if _, err := ParseYAML(strings.NewReader(tt.src)); err == nil {
+			t.Errorf("%s: ParseYAML accepted non-boolean switch", tt.name)
+		}
+	}
+}

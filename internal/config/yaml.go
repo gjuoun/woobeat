@@ -397,8 +397,16 @@ func parseYAMLCoordinator(cfg *Config, m *yaml.Node) error {
 				return err
 			}
 			c.TLSFingerprint = strings.TrimSpace(s)
+		case "advertise-endpoints":
+			if err := rejectCommand(val, path); err != nil {
+				return err
+			}
+			if val.Kind != yaml.ScalarNode || val.Tag != "!!bool" {
+				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoordinator))
+			}
+			c.AdvertiseEndpoints = strings.EqualFold(val.Value, "true")
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "url, name, bootstrap-token-file, node-token-file, cache-file, tls-fingerprint"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "url, name, bootstrap-token-file, node-token-file, cache-file, tls-fingerprint, advertise-endpoints"))
 		}
 		return nil
 	})
@@ -438,8 +446,16 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 				return err
 			}
 			cc.StateFile = strings.TrimSpace(s)
+		case "expose-endpoints":
+			if err := rejectCommand(val, path); err != nil {
+				return err
+			}
+			if val.Kind != yaml.ScalarNode || val.Tag != "!!bool" {
+				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoord))
+			}
+			cc.ExposeEndpoints = strings.EqualFold(val.Value, "true")
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, expose-endpoints"))
 		}
 		return nil
 	})

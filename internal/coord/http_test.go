@@ -374,3 +374,144 @@ func TestNewCoordServerTLSConfig(t *testing.T) {
 		t.Fatalf("TLSConfig=%+v", srv.TLSConfig)
 	}
 }
+
+func TestHandlerEndpoints(t *testing.T) {
+	cfg := w3bRegistryConfig(t, "10.42.0.0/24", "10.42.0.1")
+	cfg.ExposeEndpoints = true
+	reg := w3bNewRegistry(t, cfg)
+	w3bAddBootstrap(t, reg, "boot-1", "boot-2")
+	onChanges := 0
+	h := NewHandler(reg, HandlerOptions{OnChange: func(Snapshot) { onChanges++ }})
+
+	register := func(name, pub, boot string) RegisterResponse {
+		body := []byte(`{"name":"` + name + `","public_key":"` + pub + `"}`)
+		rec := w3bRequest(t, h, http.MethodPost, "/v1/register", boot, body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("register %s = %d %s", name, rec.Code, rec.Body.String())
+		}
+		var resp RegisterResponse
+		w3bDecodeJSON(t, rec.Body.Bytes(), &resp)
+		return resp
+	}
+	alice := register("alice", "pub-a", "boot-1")
+	bob := register("bob", "pub-b", "boot-2")
+	onChanges = 0
+
+	put := func(token string, body string) *httptest.ResponseRecorder {
+		return w3bRequest(t, h, http.MethodPut, "/v1/endpoints", token, []byte(body), nil)
+	}
+	type putResp struct {
+		Updated bool  `json:"updated"`
+		Version int64 `json:"version"`
+	}
+	peerEndpoints := func(name string) []string {
+		for _, p := range reg.Snapshot().Peers {
+			if p.Name == name {
+				return p.Endpoints
+			}
+		}
+		t.Fatalf("peer %q not found", name)
+		return nil
+	}
+
+	// Positive path: authenticated node updates only itself; dedupe + sort.
+	rec := put(alice.NodeToken, `{"endpoints":["192.168.1.20:51820","10.1.2.3:51820","10.1.2.3:51820"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT endpoints = %d %s", rec.Code, rec.Body.String())
+	}
+	var pr putResp
+	w3bDecodeJSON(t, rec.Body.Bytes(), &pr)
+	if !pr.Updated || pr.Version != reg.Version() {
+		t.Fatalf("PUT response = %+v, registry version %d", pr, reg.Version())
+	}
+	if got := peerEndpoints("alice"); len(got) != 2 || got[0] != "10.1.2.3:51820" || got[1] != "192.168.1.20:51820" {
+		t.Fatalf("alice endpoints = %v", got)
+	}
+	if got := peerEndpoints("bob"); len(got) != 0 {
+		t.Fatalf("bob endpoints = %v, want none", got)
+	}
+	if onChanges != 0 {
+		t.Fatalf("OnChange called %d times on PUT, want 0", onChanges)
+	}
+
+	// Identical report: updated=false, version unchanged.
+	ver := reg.Version()
+	rec = put(alice.NodeToken, `{"endpoints":["10.1.2.3:51820","192.168.1.20:51820"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("repeat PUT = %d %s", rec.Code, rec.Body.String())
+	}
+	pr = putResp{}
+	w3bDecodeJSON(t, rec.Body.Bytes(), &pr)
+	if pr.Updated || pr.Version != ver || reg.Version() != ver {
+		t.Fatalf("repeat PUT response = %+v, version = %d", pr, reg.Version())
+	}
+
+	// Bob's token updates Bob only; Alice is untouched.
+	rec = put(bob.NodeToken, `{"endpoints":["192.168.1.21:51820"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bob PUT = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := peerEndpoints("bob"); len(got) != 1 || got[0] != "192.168.1.21:51820" {
+		t.Fatalf("bob endpoints = %v", got)
+	}
+	if got := peerEndpoints("alice"); len(got) != 2 || got[1] != "192.168.1.20:51820" {
+		t.Fatalf("alice endpoints changed by bob: %v", got)
+	}
+
+	// Auth failures: missing, bogus, and bootstrap token all 401.
+	for _, token := range []string{"", "bogus-node-token", "boot-1"} {
+		rec = put(token, `{"endpoints":["192.168.1.30:51820"]}`)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("PUT token %q = %d %s, want 401", token, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Cross-node targeting via body is structurally impossible: name is an
+	// unknown field and Bob's endpoints stay unchanged.
+	rec = put(alice.NodeToken, `{"name":"bob","endpoints":["192.168.1.99:51820"]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT with name = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if got := peerEndpoints("bob"); len(got) != 1 || got[0] != "192.168.1.21:51820" {
+		t.Fatalf("bob endpoints changed via alice body: %v", got)
+	}
+
+	// Validation and strict JSON errors are 400.
+	tooMany := "["
+	for i := 0; i < 17; i++ {
+		if i > 0 {
+			tooMany += ","
+		}
+		tooMany += fmt.Sprintf("%q", fmt.Sprintf("10.2.0.%d:51820", i+1))
+	}
+	tooMany += "]"
+	oversize := `{"endpoints":["` + strings.Repeat("a", 9000) + `"]}`
+	badBodies := []struct {
+		name string
+		body string
+	}{
+		{"malformed", `{"endpoints":`},
+		{"unknown field", `{"endpoints":[],"extra":1}`},
+		{"trailing json", `{"endpoints":[]} {"endpoints":[]}`},
+		{"loopback", `{"endpoints":["127.0.0.1:51820"]}`},
+		{"no port", `{"endpoints":["192.168.1.20"]}`},
+		{"port zero", `{"endpoints":["192.168.1.20:0"]}`},
+		{"too many", `{"endpoints":` + tooMany + `}`},
+		{"oversize", oversize},
+	}
+	for _, tt := range badBodies {
+		rec = put(alice.NodeToken, tt.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: PUT = %d %s, want 400", tt.name, rec.Code, rec.Body.String())
+		}
+	}
+	if got := peerEndpoints("alice"); len(got) != 2 {
+		t.Fatalf("alice endpoints after bad requests = %v", got)
+	}
+
+	// Wrong method.
+	rec = w3bRequest(t, h, http.MethodGet, "/v1/endpoints", alice.NodeToken, nil, nil)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET endpoints = %d, want 405", rec.Code)
+	}
+}

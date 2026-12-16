@@ -20,9 +20,10 @@ import (
 )
 
 type nodeRecord struct {
-	Name      string `json:"name"`
-	PublicKey string `json:"public_key"`
-	AllowedIP string `json:"allowed_ip"`
+	Name      string   `json:"name"`
+	PublicKey string   `json:"public_key"`
+	AllowedIP string   `json:"allowed_ip"`
+	Endpoints []string `json:"endpoints,omitempty"`
 }
 
 type credRecord struct {
@@ -152,6 +153,12 @@ func (r *Registry) loadState(data []byte) error {
 		if !addr.Less(nextIP) {
 			return corrupt("next_ip %s is not past node %q address %s", nextIP, n.Name, addr)
 		}
+		eps, err := normalizeEndpoints(n.Endpoints)
+		if err != nil {
+			return corrupt("node %q has invalid endpoints: %v", n.Name, err)
+		}
+		// Old state files omit endpoints; normalizeEndpoints maps nil to nil.
+		n.Endpoints = eps
 		names[n.Name] = true
 		pubkeys[n.PublicKey] = true
 		ips[addr] = true
@@ -472,6 +479,105 @@ func (r *Registry) allocateIPLocked() (netip.Addr, netip.Addr, error) {
 	return netip.Addr{}, netip.Addr{}, ErrPoolExhausted
 }
 
+const maxNodeEndpoints = 16
+
+// normalizeEndpoints validates, deduplicates and sorts endpoint candidates.
+// Each entry must be a canonicalizable IP:port with a non-zero port. Loopback,
+// unspecified and multicast addresses are rejected. Link-local unicast is
+// intentionally allowed: it is valid on a directly attached link and clients
+// may choose whether to advertise it. An empty list clears the endpoints.
+func normalizeEndpoints(eps []string) ([]string, error) {
+	if len(eps) == 0 {
+		return nil, nil
+	}
+	if len(eps) > maxNodeEndpoints {
+		return nil, fmt.Errorf("coord: too many endpoints (%d, max %d)", len(eps), maxNodeEndpoints)
+	}
+	seen := make(map[string]bool, len(eps))
+	out := make([]string, 0, len(eps))
+	for _, raw := range eps {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return nil, errors.New("coord: empty endpoint")
+		}
+		ap, err := netip.ParseAddrPort(s)
+		if err != nil {
+			return nil, fmt.Errorf("coord: invalid endpoint %q: %v", raw, err)
+		}
+		addr := ap.Addr()
+		if ap.Port() == 0 {
+			return nil, fmt.Errorf("coord: endpoint %q has port 0", raw)
+		}
+		if addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() {
+			return nil, fmt.Errorf("coord: endpoint %q is not a unicast routable address", raw)
+		}
+		if addr.Is4() && addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return nil, fmt.Errorf("coord: endpoint %q is a broadcast address", raw)
+		}
+		canon := ap.String()
+		if seen[canon] {
+			continue
+		}
+		seen[canon] = true
+		out = append(out, canon)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func endpointsEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// SetNodeEndpoints replaces the stored endpoint candidates for name. It
+// validates and normalizes eps, and returns changed=false without bumping the
+// version or persisting when the normalized set is unchanged.
+func (r *Registry) SetNodeEndpoints(name string, eps []string) (bool, error) {
+	norm, err := NormalizeName(name)
+	if err != nil {
+		return false, err
+	}
+	normalized, err := normalizeEndpoints(eps)
+	if err != nil {
+		return false, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	idx := -1
+	for i, n := range r.nodes {
+		if n.Name == norm {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false, fmt.Errorf("coord: node %q not found", norm)
+	}
+	if endpointsEqual(r.nodes[idx].Endpoints, normalized) {
+		return false, nil
+	}
+
+	nextNodes := cloneNodes(r.nodes)
+	nextNodes[idx].Endpoints = normalized
+	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, r.creds)
+	if err := r.persistState(st); err != nil {
+		return false, err
+	}
+	r.version++
+	r.nodes = nextNodes
+	return true, nil
+}
+
 // Authenticate returns the node owning credHash, comparing in constant time.
 func (r *Registry) Authenticate(credHash []byte) (Node, bool) {
 	r.mu.Lock()
@@ -509,6 +615,11 @@ func (r *Registry) snapshotLocked() Snapshot {
 	peers := make([]Node, len(r.nodes))
 	for i, n := range r.nodes {
 		peers[i] = Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
+		// Endpoints stay stored regardless; they are only exposed when the
+		// server opts in, to avoid leaking node addresses to every peer.
+		if r.cfg.ExposeEndpoints && len(n.Endpoints) > 0 {
+			peers[i].Endpoints = append([]string(nil), n.Endpoints...)
+		}
 	}
 	sort.Slice(peers, func(i, j int) bool {
 		a, aerr := netip.ParseAddr(peers[i].AllowedIP)
@@ -582,6 +693,11 @@ func (r *Registry) Remove(name string) error {
 func cloneNodes(nodes []nodeRecord) []nodeRecord {
 	out := make([]nodeRecord, len(nodes))
 	copy(out, nodes)
+	for i := range out {
+		if len(out[i].Endpoints) > 0 {
+			out[i].Endpoints = append([]string(nil), out[i].Endpoints...)
+		}
+	}
 	return out
 }
 

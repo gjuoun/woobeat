@@ -179,17 +179,9 @@ func (c *Client) Register(ctx context.Context) (Snapshot, error) {
 // Fetch pulls the current snapshot. It returns notModified=true on HTTP 304
 // and returns the previously cached snapshot.
 func (c *Client) Fetch(ctx context.Context) (Snapshot, bool, error) {
-	token := c.currentToken()
-	if token == "" {
-		tok, err := readTokenFile(c.opts.NodeTokenFile)
-		if err != nil {
-			return Snapshot{}, false, fmt.Errorf("coord: read node token: %w", err)
-		}
-		if tok == "" {
-			return Snapshot{}, false, errors.New("coord: node token is empty")
-		}
-		token = tok
-		c.setStateToken(tok)
+	token, err := c.nodeToken()
+	if err != nil {
+		return Snapshot{}, false, err
 	}
 
 	etag, lastSnap, hasSnap := c.snapshotState()
@@ -241,6 +233,39 @@ func (c *Client) Fetch(ctx context.Context) (Snapshot, bool, error) {
 		}
 	}
 	return snap, false, nil
+}
+
+// ReportEndpoints publishes this node's candidate endpoints to the coordinator.
+// It authenticates with the node token loaded the same way Fetch loads it.
+func (c *Client) ReportEndpoints(ctx context.Context, eps []string) error {
+	token, err := c.nodeToken()
+	if err != nil {
+		return err
+	}
+	if eps == nil {
+		eps = []string{}
+	}
+	payload := struct {
+		Endpoints []string `json:"endpoints"`
+	}{Endpoints: eps}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+"/v1/endpoints", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := c.httpc.Do(req)
+	if err != nil {
+		return fmt.Errorf("coord: report endpoints request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	return statusError(resp.StatusCode, "report endpoints")
 }
 
 // Poll fetches immediately and then every PollInterval until ctx is canceled.
@@ -309,6 +334,21 @@ func statusError(code int, op string) error {
 	default:
 		return fmt.Errorf("coord: %s failed: status %d", op, code)
 	}
+}
+
+func (c *Client) nodeToken() (string, error) {
+	if token := c.currentToken(); token != "" {
+		return token, nil
+	}
+	tok, err := readTokenFile(c.opts.NodeTokenFile)
+	if err != nil {
+		return "", fmt.Errorf("coord: read node token: %w", err)
+	}
+	if tok == "" {
+		return "", errors.New("coord: node token is empty")
+	}
+	c.setStateToken(tok)
+	return tok, nil
 }
 
 func readTokenFile(path string) (string, error) {
