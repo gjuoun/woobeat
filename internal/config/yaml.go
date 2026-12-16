@@ -573,8 +573,20 @@ func parseYAMLTopDNS(cfg *Config, m *yaml.Node) error {
 				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidDNS))
 			}
 			d.Redirect = strings.EqualFold(val.Value, "true")
+		case "local-suffix":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			d.LocalSuffix = strings.TrimSpace(s)
+		case "local-records":
+			records, err := yamlLocalRecords(val, path)
+			if err != nil {
+				return err
+			}
+			d.LocalRecords = records
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, tunnel-upstream, direct-upstream, redirect"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, tunnel-upstream, direct-upstream, redirect, local-suffix, local-records"))
 		}
 		return nil
 	})
@@ -589,6 +601,36 @@ func parseYAMLTopDNS(cfg *Config, m *yaml.Node) error {
 	}
 	cfg.DNS = d
 	return nil
+}
+
+func yamlLocalRecords(val *yaml.Node, path string) (map[string]netip.Addr, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return nil, err
+	}
+	if val.Kind != yaml.MappingNode {
+		return nil, fieldErr(path, val.Line, fmt.Errorf("%w: want a mapping of name to IP address", ErrInvalidDNS))
+	}
+	out := make(map[string]netip.Addr, len(val.Content)/2)
+	err := walkMapping(val, path, func(key string, keyNode, keyVal *yaml.Node) error {
+		field := joinPath(path, key)
+		if key == "" || key != strings.ToLower(key) || key != strings.TrimSpace(key) {
+			return fieldErr(field, keyNode.Line, fmt.Errorf("%w: local record name %q must be non-empty lowercase", ErrInvalidDNS, key))
+		}
+		s, err := yamlStr(keyVal, field)
+		if err != nil {
+			return err
+		}
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return fieldErr(field, keyVal.Line, fmt.Errorf("%w: %q is not an IP address", ErrInvalidDNS, s))
+		}
+		out[key] = addr.Unmap()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func yamlEndpoints(val *yaml.Node, path string) ([]Endpoint, error) {

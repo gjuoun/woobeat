@@ -42,9 +42,11 @@ func startDarwinPolicy(iface string, conf *config.Config, runner *Runner, audit 
 	}
 	if conf.DNS != nil {
 		srv, err := dns.NewServer(dns.Options{
-			Config:   conf.DNS,
-			Engine:   eng,
-			Observer: dns.IPObserverFunc(dp.onDNSResolve),
+			Config:       conf.DNS,
+			Engine:       eng,
+			Observer:     dns.IPObserverFunc(dp.onDNSResolve),
+			LocalSuffix:  conf.DNS.LocalSuffix,
+			LocalRecords: conf.DNS.LocalRecords,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("start split dns: %w", err)

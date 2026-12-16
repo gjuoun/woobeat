@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -68,6 +67,10 @@ type Server struct {
 	localSuffix  string
 	localRecords map[string]netip.Addr
 
+	cache   map[cacheKey]cacheEntry
+	cacheMu sync.Mutex
+	nowFn   func() time.Time
+
 	udpConn net.PacketConn
 	tcpLn   net.Listener
 
@@ -121,6 +124,8 @@ func NewServer(opts Options) (*Server, error) {
 		timeout:      timeout,
 		localSuffix:  localSuffix,
 		localRecords: localRecords,
+		cache:        make(map[cacheKey]cacheEntry),
+		nowFn:        time.Now,
 		udpConn:      udpConn,
 		tcpLn:        tcpLn,
 	}
@@ -235,7 +240,7 @@ func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, i
 }
 
 func (s *Server) handleQuery(req []byte, network string) []byte {
-	qname, _, _, err := ParseQuery(req)
+	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
 		sf, _ := BuildServFail(req)
@@ -246,6 +251,14 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 			s.tunnelQueries.Add(1)
 			return s.localZoneReply(req, qname)
 		}
+	}
+	// Cache lookup: local authoritative replies above bypass the cache
+	// entirely (never looked up, never stored). A hit does not re-invoke
+	// the observer: the first (miss) query already did so before its reply
+	// was returned, so firewall sets/routes are already installed.
+	if reply, ok := s.cacheLookup(qname, qtype, qid); ok {
+		s.cacheHits.Add(1)
+		return reply
 	}
 	dec, upstreams, mark := s.decideRoute(qname)
 	if dec == rules.Route {
@@ -264,10 +277,10 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 		lastErr error
 	)
 	for _, up := range upstreams {
-		reply, lastErr = s.forward(req, network, up.Addr(), mark)
+		reply, lastErr = s.forward(req, network, up, mark)
 		if lastErr == nil {
-			if network == "udp" && isTruncated(reply) {
-				if tcpReply, err := s.forward(req, "tcp", up.Addr(), mark); err == nil {
+			if network == "udp" && up.Scheme != config.SchemeTLS && isTruncated(reply) {
+				if tcpReply, err := s.forward(req, "tcp", up, mark); err == nil {
 					reply = tcpReply
 				}
 			}
@@ -288,6 +301,10 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 			s.observer.OnResolve(qname, dec, ips, ttl)
 		}
 	}
+	// Store successful replies carrying answers (min answer TTL, unclamped;
+	// SERVFAIL and no-answer replies are skipped inside maybeCacheReply).
+	// Stored after the observer so its pre-reply guarantee is unchanged.
+	s.maybeCacheReply(qname, qtype, reply)
 	return reply
 }
 
@@ -328,52 +345,4 @@ func clampTTL(sec uint32) time.Duration {
 		return 86400 * time.Second
 	}
 	return time.Duration(sec) * time.Second
-}
-
-func (s *Server) forward(req []byte, network, upstream string, mark int) ([]byte, error) {
-	dialer := net.Dialer{
-		Timeout: s.timeout,
-		Control: dialerControl(mark),
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
-	defer cancel()
-	conn, err := dialer.DialContext(ctx, network, upstream)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(s.timeout))
-
-	if network == "tcp" {
-		var lenBuf [2]byte
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req)))
-		if _, err := conn.Write(lenBuf[:]); err != nil {
-			return nil, err
-		}
-		if _, err := conn.Write(req); err != nil {
-			return nil, err
-		}
-		if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
-			return nil, err
-		}
-		n := int(binary.BigEndian.Uint16(lenBuf[:]))
-		if n <= 0 || n > 65535 {
-			return nil, fmt.Errorf("invalid tcp dns reply length %d", n)
-		}
-		resp := make([]byte, n)
-		if _, err := io.ReadFull(conn, resp); err != nil {
-			return nil, err
-		}
-		return resp, nil
-	}
-
-	if _, err := conn.Write(req); err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 4096)
-	n, err := conn.Read(buf)
-	if err != nil {
-		return nil, err
-	}
-	return buf[:n], nil
 }

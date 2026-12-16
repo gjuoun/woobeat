@@ -47,6 +47,42 @@ func DomainSetName(ruleIndex int, action config.RuleAction) string {
 	return fmt.Sprintf("domain_r%d_%s", ruleIndex, action)
 }
 
+// DomainSetName6 returns the IPv6 counterpart of DomainSetName: the same
+// per-rule domain set with a "6" suffix (e.g. domain_r0_tunnel6), holding
+// ipv6_addr elements in the same inet table.
+func DomainSetName6(ruleIndex int, action config.RuleAction) string {
+	return DomainSetName(ruleIndex, action) + "6"
+}
+
+// nftAddElementArgs returns the argv after "nft" for one atomic
+// `add element` against a woobeat dynamic set.
+func nftAddElementArgs(setName string, elems []string) []string {
+	return []string{"add", "element", "inet", NFTTableName, setName, "{ " + strings.Join(elems, ", ") + " }"}
+}
+
+// domainSetElems formats observer answers as nft timeout elements grouped
+// by destination family. Classification follows dns.ExtractAnswerIPs:
+// every address is Unmap()ed first, so a 4in6 address (Is6 and Is4In6)
+// lands in the IPv4 set as a plain IPv4 literal, while a pure IPv6 address
+// lands in the IPv6 set. Zone (never present in DNS answers) is stripped so
+// no "%zone" reaches nft syntax.
+func domainSetElems(ips []netip.Addr, secs int) (v4Elems, v6Elems []string) {
+	for _, ip := range ips {
+		if !ip.IsValid() {
+			continue
+		}
+		u := ip.Unmap().WithZone("")
+		elem := fmt.Sprintf("%s timeout %ds", u.String(), secs)
+		switch {
+		case u.Is4():
+			v4Elems = append(v4Elems, elem)
+		case u.Is6():
+			v6Elems = append(v6Elems, elem)
+		}
+	}
+	return v4Elems, v6Elems
+}
+
 // IPRuleSpec describes one `ip rule` entry installed by Linux policy routing.
 type IPRuleSpec struct {
 	Pref int
@@ -97,14 +133,18 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {\n", NFTTableName)
 
-	// 1. Dynamic IPv4 timeout sets for domain rules.
+	// 1. Dynamic timeout sets for domain rules: an IPv4 set and its IPv6
+	//    counterpart per rule, both populated by the DNS observer.
 	for _, r := range plan.Rules {
 		if len(r.Domains) == 0 {
 			continue
 		}
-		setName := DomainSetName(r.Index, r.Action)
-		fmt.Fprintf(&b, "    set %s {\n", setName)
+		fmt.Fprintf(&b, "    set %s {\n", DomainSetName(r.Index, r.Action))
 		b.WriteString("        type ipv4_addr\n")
+		b.WriteString("        flags timeout\n")
+		b.WriteString("    }\n")
+		fmt.Fprintf(&b, "    set %s {\n", DomainSetName6(r.Index, r.Action))
+		b.WriteString("        type ipv6_addr\n")
 		b.WriteString("        flags timeout\n")
 		b.WriteString("    }\n")
 	}
@@ -117,17 +157,25 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	fmt.Fprintf(&b, "        meta mark 0x%x notrack\n", FirewallMarkDirect)
 	b.WriteString("    }\n")
 
-	var v4Peers []netip.AddrPort
+	var v4Peers, v6Peers []netip.AddrPort
 	for _, ep := range plan.PeerEndpoints {
-		if ep.IsValid() && ep.Addr().Is4() {
+		if !ep.IsValid() {
+			continue
+		}
+		if ep.Addr().Unmap().Is4() {
 			v4Peers = append(v4Peers, ep)
+		} else if ep.Addr().Is6() {
+			v6Peers = append(v6Peers, ep)
 		}
 	}
-	if len(v4Peers) > 0 {
+	if len(v4Peers)+len(v6Peers) > 0 {
 		b.WriteString("    chain raw_prerouting {\n")
 		b.WriteString("        type filter hook prerouting priority raw; policy accept;\n")
 		for _, ep := range v4Peers {
-			fmt.Fprintf(&b, "        ip saddr %s udp sport %d notrack\n", ep.Addr().String(), ep.Port())
+			fmt.Fprintf(&b, "        ip saddr %s udp sport %d notrack\n", ep.Addr().Unmap().String(), ep.Port())
+		}
+		for _, ep := range v6Peers {
+			fmt.Fprintf(&b, "        ip6 saddr %s udp sport %d notrack\n", ep.Addr().String(), ep.Port())
 		}
 		b.WriteString("    }\n")
 	}
@@ -189,22 +237,52 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	return b.String()
 }
 
+// splitCIDRPrefixes renders inline CIDR operands per family. A 4in6
+// prefix with Bits() >= 96 unmaps to its IPv4 prefix (bits-96), matching
+// ExtractAnswerIPs' Unmap()口径; narrower 4in6 prefixes stay IPv6 operands.
+func splitCIDRPrefixes(cidrs []netip.Prefix) (v4, v6 []string) {
+	for _, pfx := range cidrs {
+		if !pfx.IsValid() {
+			continue
+		}
+		if pfx.Addr().Is4In6() && pfx.Bits() >= 96 {
+			v4 = append(v4, netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()-96).Masked().String())
+			continue
+		}
+		m := pfx.Masked()
+		switch {
+		case m.Addr().Is4():
+			v4 = append(v4, m.String())
+		case m.Addr().Is6():
+			v6 = append(v6, m.String())
+		}
+	}
+	return v4, v6
+}
+
+// renderRuleExpressions renders one rule as per-family nft expressions:
+// the IPv4 expression (`ip daddr ...`) and, when the rule carries a
+// mirrorable destination condition, its IPv6 twin (`ip6 daddr ...`).
+//
+// Mirroring audit (sets): the only dynamic sets are the per-rule domain
+// sets, so both actions (tunnel/direct) mirror directly -- domain set6
+// plus `ip6 daddr @set6`. Inline CIDRs mirror the same way when a prefix
+// of that family exists. There are no app sets: app rules are cgroupv2
+// socket matches, family-agnostic by themselves, so an app+domain rule
+// mirrors via its domain set6 expression per app, an app-only rule needs
+// no twin, and no synthetic app v6 set is invented. The DNS observer
+// fills domain sets by MatchDomainRule only, consistent with this.
+//
+// The port/protocol suffix is family-agnostic (th dport / meta l4proto in
+// an inet table) but is attached only to a family expression that carries
+// a daddr condition for that family; a v4-only CIDR+port rule must not
+// leak into a bare v6 `tcp dport ...` rule. Known gap: a combined
+// domain+CIDR rule whose CIDRs cover only one family still emits the
+// other family's domain-set6 expression without a CIDR operand (the
+// v6 CIDR constraint has no counterpart to conjoin), so for such mixed
+// rules the v6 side relies on the domain set alone.
 func renderRuleExpressions(r rules.CompiledRule) []string {
-	var common []string
-	if len(r.Domains) > 0 {
-		common = append(common, "ip daddr @"+DomainSetName(r.Index, r.Action))
-	}
-	if len(r.CIDRs) > 0 {
-		var v4 []string
-		for _, p := range r.CIDRs {
-			if p.Addr().Is4() {
-				v4 = append(v4, p.Masked().String())
-			}
-		}
-		if len(v4) > 0 {
-			common = append(common, "ip daddr { "+strings.Join(v4, ", ")+" }")
-		}
-	}
+	var suffix string
 	if len(r.Ports) > 0 {
 		ports := make([]string, 0, len(r.Ports))
 		for _, pr := range r.Ports {
@@ -214,25 +292,60 @@ func renderRuleExpressions(r rules.CompiledRule) []string {
 		if r.Protocol != "" {
 			protoPrefix = string(r.Protocol)
 		}
-		common = append(common, fmt.Sprintf("%s dport { %s }", protoPrefix, strings.Join(ports, ", ")))
+		suffix = fmt.Sprintf("%s dport { %s }", protoPrefix, strings.Join(ports, ", "))
 	} else if r.Protocol != "" {
-		common = append(common, "meta l4proto "+string(r.Protocol))
+		suffix = "meta l4proto " + string(r.Protocol)
+	}
+
+	var v4Common, v6Common []string
+	if len(r.Domains) > 0 {
+		v4Common = append(v4Common, "ip daddr @"+DomainSetName(r.Index, r.Action))
+		v6Common = append(v6Common, "ip6 daddr @"+DomainSetName6(r.Index, r.Action))
+	}
+	if len(r.CIDRs) > 0 {
+		v4, v6 := splitCIDRPrefixes(r.CIDRs)
+		if len(v4) > 0 {
+			v4Common = append(v4Common, "ip daddr { "+strings.Join(v4, ", ")+" }")
+		}
+		if len(v6) > 0 {
+			v6Common = append(v6Common, "ip6 daddr { "+strings.Join(v6, ", ")+" }")
+		}
+	}
+
+	if len(r.Domains) > 0 || len(r.CIDRs) > 0 {
+		if suffix != "" {
+			if len(v4Common) > 0 {
+				v4Common = append(v4Common, suffix)
+			}
+			if len(v6Common) > 0 {
+				v6Common = append(v6Common, suffix)
+			}
+		}
+	} else if suffix != "" {
+		// No daddr dimension: one family-agnostic expression (no twin).
+		v4Common = append(v4Common, suffix)
+	}
+
+	var famExprs []string
+	if len(v4Common) > 0 {
+		famExprs = append(famExprs, strings.Join(v4Common, " "))
+	}
+	if len(v6Common) > 0 {
+		famExprs = append(famExprs, strings.Join(v6Common, " "))
 	}
 
 	if len(r.Apps) == 0 {
-		if len(common) == 0 {
-			return nil
-		}
-		return []string{strings.Join(common, " ")}
+		return famExprs
 	}
-
-	out := make([]string, 0, len(r.Apps))
+	out := make([]string, 0, len(r.Apps)*max(len(famExprs), 1))
 	for _, app := range r.Apps {
 		cg := fmt.Sprintf("socket cgroupv2 level 1 %q", AppCgroupName(app))
-		if len(common) == 0 {
+		if len(famExprs) == 0 {
 			out = append(out, cg)
 		} else {
-			out = append(out, cg+" "+strings.Join(common, " "))
+			for _, e := range famExprs {
+				out = append(out, cg+" "+e)
+			}
 		}
 	}
 	return out
