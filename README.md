@@ -125,7 +125,29 @@ sudo ./labctl srv -c configs/server.yaml    # foreground; Ctrl-C tears everythin
 
 - Ctrl-C / SIGTERM reverses bring-up in full: delete the `woobeat_srv` nft table (NAT, forward, and peer-drop rules), restore the original `net.ipv4.ip_forward` value recorded at bring-up, delete the tunnel interface, and delete the state file `/tmp/woobeat-server-state.json`.
 - Server mode is Linux-only: on darwin it fails with an explanation instead of silently degrading to a userspace tunnel that cannot forward. A non-root run prints the sudo guidance and exits `77`, same as client mode — never a silent downgrade.
-- Not in this wave: dynamic peer registration / short-poll snapshots, IPv6 egress, hot-adding peers without a restart, and PSK rotation. Peers are static in the config file.
+- Static peers stay the default; coordinator-backed registration and 10s snapshot polling are documented in [docs/coord.md](docs/coord.md) (intranet only). Not in this wave: IPv6 egress, hot-adding peers without a restart, and PSK rotation.
+
+## Coordination (intranet only)
+
+`labctl srv` can host an optional TLS coordinator that replaces hand-written peer
+lists with one-time registration and a 10s snapshot poll. It binds only to a literal
+intranet NIC address — wildcard, public and NAT-forwarded listeners are rejected.
+See [docs/coord.md](docs/coord.md) for the protocol, pinning, config fields and
+migration steps.
+
+```sh
+printf '%s\n' "$(openssl rand -hex 32)" | sudo tee /etc/woobeat/bootstrap.tokens >/dev/null && sudo chmod 0600 /etc/woobeat/bootstrap.tokens
+sudo ./labctl srv -c configs/server.yaml           # coord.listen on the intranet; prints cert-sha256
+sudo ./labctl up -c configs/coordinator.yaml       # after putting cert-sha256 in coordinator.tls-fingerprint
+```
+
+Configuration points: the server `coord:` block takes `listen`,
+`bootstrap-tokens-file` (one single-use token per line, `0600`), `state-file`
+(token hashes only), `public-endpoint` and `pool`. The client `coordinator:` block
+takes `url`, `name`, `tls-fingerprint`, `bootstrap-token-file`,
+`node-token-file` and `cache-file`; cold starts use the cached snapshot, polling is
+every 10s with ETag/`304`, and static YAML fallback applies only when the
+`coordinator` section is absent. `configs/coordinator.yaml.example` is the template.
 
 ## Config format
 

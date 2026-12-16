@@ -39,3 +39,17 @@ peers:
 # There is intentionally no top-level dns: or rules: section here: those
 # are client-mode settings (split-DNS forwarder / routing rules). Server
 # DNS is the server: section above, and server-mode configs reject them.
+# Coordinator example (optional; intranet only — see docs/coord.md).
+# Uncomment this block to let clients register and poll snapshots instead
+# of relying only on hand-written peers. coord.listen must be a literal
+# intranet NIC IP:port; 0.0.0.0, ::, public IPs and hostnames are rejected.
+# Loopback is only for local debugging. labctl srv prints cert-sha256 at
+# startup; clients pin that 64-hex value in coordinator.tls-fingerprint.
+#
+# coord:
+#   listen: 192.168.1.10:8443 # intranet NIC IP literal + port (TLS coordinator endpoint)
+#   bootstrap-tokens-file: /etc/woobeat/bootstrap.tokens # one single-use bootstrap token per line, mode 0600
+#   state-file: /var/lib/woobeat/coord-state.json # consumed/issued token hashes + name -> /32 allocations only, mode 0600
+#   public-endpoint: 203.0.113.10:51820 # WireGuard UDP host:port announced to registering clients
+#   pool: 10.191.0.0/24 # IPv4 tunnel-address pool; one /32 per node, excludes the server's own tunnel address
+
