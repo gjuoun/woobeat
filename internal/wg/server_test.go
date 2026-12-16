@@ -97,6 +97,34 @@ func TestServerNftScript(t *testing.T) {
 	}
 }
 
+func TestServerNftScriptForPeersDropCounts(t *testing.T) {
+	confTwo := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32")
+	confThree := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32", "10.191.0.4/32")
+
+	countDrops := func(script string) int {
+		n := 0
+		for _, line := range strings.Split(script, "\n") {
+			if strings.HasSuffix(strings.TrimSpace(line), " drop") {
+				n++
+			}
+		}
+		return n
+	}
+
+	twoScript := serverNftScriptForPeers(confThree, confTwo.Peers)
+	if got := countDrops(twoScript); got != 2 {
+		t.Errorf("2-peer drop lines = %d, want 2\n%s", got, twoScript)
+	}
+	threeScript := serverNftScriptForPeers(confThree, confThree.Peers)
+	if got := countDrops(threeScript); got != 6 {
+		t.Errorf("3-peer drop lines = %d, want 6\n%s", got, threeScript)
+	}
+	emptyScript := serverNftScriptForPeers(confThree, nil)
+	if got := countDrops(emptyScript); got != 0 {
+		t.Errorf("0-peer drop lines = %d, want 0\n%s", got, emptyScript)
+	}
+}
+
 func TestServerNftScriptIPv6Isolation(t *testing.T) {
 	conf := serverTestConfig(t, "eth0", "fd00::2/128", "fd00::3/128")
 	script := serverNftScript(conf)

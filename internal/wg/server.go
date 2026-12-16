@@ -7,9 +7,11 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"woobeat/internal/config"
+	"woobeat/internal/dns"
 )
 
 // ErrUnsupportedServer marks a server bring-up this build cannot do.
@@ -24,13 +26,15 @@ const serverInterfaceName = "woobeat-srv"
 
 // ServerTunnel is a live egress-node tunnel.
 type ServerTunnel struct {
+	mu            sync.Mutex
 	iface         string
 	conf          *config.Config
 	carrier       Carrier
-	peers         int
+	peersList     []config.Peer
 	egress        string
 	origIPForward *int
 	listenPort    int
+	dnsServer     *dns.AuthoritativeServer
 	dnsCloser     io.Closer
 	closeFn       func() error
 }
@@ -39,10 +43,16 @@ type ServerTunnel struct {
 func (t *ServerTunnel) Interface() string { return t.iface }
 
 // PeerCount returns how many passive peers are configured.
-func (t *ServerTunnel) PeerCount() int { return t.peers }
+func (t *ServerTunnel) PeerCount() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.peersList)
+}
 
 // State builds the on-disk record for this server tunnel.
 func (t *ServerTunnel) State(confPath string) State {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	addr := ""
 	if t.conf != nil && len(t.conf.Addresses.Prefixes()) > 0 {
 		addr = t.conf.Addresses.Prefixes()[0].String()
@@ -96,16 +106,24 @@ func decideIPForward(current int) (write *int, record *int) {
 	return nil, nil
 }
 
-// serverNftScript renders the deterministic server-side nftables ruleset:
-// tunnel DNS ingress, peer isolation drops, egress forwarding, and masquerade.
+// serverNftScript renders the deterministic server-side nftables ruleset for
+// conf.Peers. It is a wrapper around serverNftScriptForPeers kept for existing
+// callers and tests.
 func serverNftScript(conf *config.Config) string {
-	egress := ""
 	var peers []config.Peer
 	if conf != nil {
-		if conf.Server != nil {
-			egress = conf.Server.Egress
-		}
 		peers = conf.Peers
+	}
+	return serverNftScriptForPeers(conf, peers)
+}
+
+// serverNftScriptForPeers renders the deterministic server-side nftables
+// ruleset for an explicit peer list: tunnel DNS ingress, peer isolation drops,
+// egress forwarding, and masquerade.
+func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
+	egress := ""
+	if conf != nil && conf.Server != nil {
+		egress = conf.Server.Egress
 	}
 
 	type peerAddrs struct {

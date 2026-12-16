@@ -17,3 +17,9 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	}
 	return nil, fmt.Errorf("%w: server bring-up is only implemented on Linux", ErrUnsupportedServer)
 }
+
+// UpdatePeers is unsupported on non-Linux builds (server bring-up itself is
+// Linux-only, so a ServerTunnel never exists here).
+func (t *ServerTunnel) UpdatePeers(peers []config.Peer) error {
+	return fmt.Errorf("%w: server peer hot-update is only implemented on Linux", ErrUnsupportedServer)
+}

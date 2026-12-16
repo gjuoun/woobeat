@@ -143,6 +143,39 @@ func (t *Tunnel) Routes() []netip.Prefix {
 // RouteCount is how many routes were installed (printed in the contract line).
 func (t *Tunnel) RouteCount() int { return len(t.routes) }
 
+// UpdatePeers hot-updates the peer list when the requested allowed-ips set
+// matches the routes already installed. Any route-set change is rejected because
+// it requires a full restart; on success t.conf.Peers is updated in place.
+func (t *Tunnel) UpdatePeers(peers []config.Peer) error {
+	current := canonicalPrefixes(t.routes)
+	desired := peerAllowedIPs(peers)
+	if t.conf != nil && len(t.conf.Addresses) > 0 {
+		desired = excludeLocalPrefix(desired, t.conf.Addresses[0].Masked())
+	}
+	if !samePrefixSet(current, desired) {
+		return fmt.Errorf("peer allowed-ips changed (%v -> %v); restart required", current, desired)
+	}
+	if t.carrier == nil {
+		return fmt.Errorf("tunnel: carrier is not open")
+	}
+	if err := t.carrier.UpdatePeers(peers); err != nil {
+		return err
+	}
+	if t.conf != nil {
+		t.conf.Peers = peers
+	}
+	return nil
+}
+
+// UpdateLocalRecords replaces the local authoritative records served by this
+// tunnel's split-DNS server. With no DNS server configured it is a no-op.
+func (t *Tunnel) UpdateLocalRecords(records map[string]netip.Addr, suffix string) error {
+	if t.policy == nil || t.policy.dnsSrv == nil {
+		return nil
+	}
+	return t.policy.dnsSrv.UpdateLocalRecords(records, suffix)
+}
+
 // State renders what a later `labctl down` needs.
 func (t *Tunnel) State(configPath string) State {
 	routes := make([]string, 0, len(t.routes))

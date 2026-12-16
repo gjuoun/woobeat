@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sort"
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -58,6 +59,10 @@ type Carrier interface {
 	Name() string
 	Kind() config.Carrier
 	Status() (CarrierStatus, error)
+	// UpdatePeers replaces the peer set without tearing down the interface or
+	// resetting existing sessions. Existing desired keys are updated in place;
+	// keys absent from peers are removed.
+	UpdatePeers(peers []config.Peer) error
 	Close() error
 }
 
@@ -124,6 +129,130 @@ func wgctrlConfigFromConfig(conf *config.Config, fwmark int) (wgtypes.Config, er
 		cfg.Peers = append(cfg.Peers, pc)
 	}
 	return cfg, nil
+}
+
+// kernelPeerConfigs computes the wgtypes peer operations needed to move from
+// existing public keys to the desired peer set. Existing desired keys use
+// UpdateOnly so unrelated peers are never created by accident; missing desired
+// keys are created without UpdateOnly; keys absent from peers are removed.
+func kernelPeerConfigs(existing []wgtypes.Key, peers []config.Peer) []wgtypes.PeerConfig {
+	existingSet := make(map[wgtypes.Key]struct{}, len(existing))
+	for _, k := range existing {
+		existingSet[k] = struct{}{}
+	}
+	desiredSet := make(map[wgtypes.Key]struct{}, len(peers))
+	for _, p := range peers {
+		pub, err := wgtypes.NewKey(p.PublicKey.Bytes())
+		if err != nil {
+			continue
+		}
+		desiredSet[pub] = struct{}{}
+	}
+
+	var out []wgtypes.PeerConfig
+	removed := make(map[wgtypes.Key]struct{}, len(existing))
+	for _, k := range existing {
+		if _, wanted := desiredSet[k]; wanted {
+			continue
+		}
+		if _, dup := removed[k]; dup {
+			continue
+		}
+		removed[k] = struct{}{}
+		out = append(out, wgtypes.PeerConfig{
+			PublicKey: k,
+			Remove:    true,
+		})
+	}
+
+	seen := make(map[wgtypes.Key]struct{}, len(peers))
+	for _, p := range peers {
+		pub, err := wgtypes.NewKey(p.PublicKey.Bytes())
+		if err != nil {
+			continue
+		}
+		if _, dup := seen[pub]; dup {
+			continue
+		}
+		seen[pub] = struct{}{}
+		_, exists := existingSet[pub]
+		pc := wgtypes.PeerConfig{
+			PublicKey:         pub,
+			UpdateOnly:        exists,
+			ReplaceAllowedIPs: true,
+			AllowedIPs:        prefixesToIPNets(p.AllowedIPs.Prefixes()),
+		}
+		if p.PresharedKey != nil {
+			psk, err := wgtypes.NewKey(p.PresharedKey.Bytes())
+			if err == nil {
+				pc.PresharedKey = &psk
+			}
+		}
+		if !p.Endpoint.IsZero() {
+			if ep, err := net.ResolveUDPAddr("udp", p.Endpoint.Addr()); err == nil {
+				pc.Endpoint = ep
+			}
+		}
+		if p.PersistentKeepalive > 0 {
+			ka := time.Duration(p.PersistentKeepalive.Seconds()) * time.Second
+			pc.PersistentKeepaliveInterval = &ka
+		}
+		out = append(out, pc)
+	}
+	return out
+}
+
+// canonicalPrefixes masks, de-duplicates, and sorts a prefix set so route and
+// allowed-ips collections compare and render deterministically.
+func canonicalPrefixes(in []netip.Prefix) []netip.Prefix {
+	set := make(map[netip.Prefix]struct{}, len(in))
+	for _, p := range in {
+		if !p.IsValid() {
+			continue
+		}
+		set[p.Masked()] = struct{}{}
+	}
+	out := make([]netip.Prefix, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
+}
+
+// excludeLocalPrefix drops the interface's own subnet from a canonical set.
+// Bring-up never adds that route to Tunnel.routes: the kernel installs it when
+// the address is assigned. UpdatePeers must compare against the same set.
+func excludeLocalPrefix(in []netip.Prefix, local netip.Prefix) []netip.Prefix {
+	local = local.Masked()
+	out := make([]netip.Prefix, 0, len(in))
+	for _, p := range in {
+		if p.Masked() == local {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func peerAllowedIPs(peers []config.Peer) []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range peers {
+		out = append(out, p.AllowedIPs.Prefixes()...)
+	}
+	return canonicalPrefixes(out)
+}
+
+func samePrefixSet(a, b []netip.Prefix) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func prefixesToIPNets(prefixes []netip.Prefix) []net.IPNet {

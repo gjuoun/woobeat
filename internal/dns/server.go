@@ -58,12 +58,14 @@ type Stats struct {
 
 // Server is a local UDP+TCP split-DNS forwarder.
 type Server struct {
-	cfg          *config.DNSConfig
-	engine       *rules.Engine
-	observer     IPObserver
-	directMark   int
-	tunnelMark   int
-	timeout      time.Duration
+	cfg        *config.DNSConfig
+	engine     *rules.Engine
+	observer   IPObserver
+	directMark int
+	tunnelMark int
+	timeout    time.Duration
+
+	localMu      sync.RWMutex
 	localSuffix  string
 	localRecords map[string]netip.Addr
 
@@ -138,6 +140,24 @@ func NewServer(opts Options) (*Server, error) {
 // ListenAddr returns the bound UDP/TCP listen address (host:port).
 func (s *Server) ListenAddr() string {
 	return s.udpConn.LocalAddr().String()
+}
+
+// UpdateLocalRecords replaces the local authoritative zone atomically. An
+// empty suffix disables local authoritative answers, matching NewServer.
+func (s *Server) UpdateLocalRecords(records map[string]netip.Addr, suffix string) error {
+	newSuffix := ""
+	if strings.Trim(strings.TrimSpace(suffix), ".") != "" {
+		newSuffix = normalizeSuffix(suffix)
+	}
+	var newRecords map[string]netip.Addr
+	if newSuffix != "" {
+		newRecords = normalizeRecords(newSuffix, records)
+	}
+	s.localMu.Lock()
+	s.localSuffix = newSuffix
+	s.localRecords = newRecords
+	s.localMu.Unlock()
+	return nil
 }
 
 // Stats returns a snapshot of the server's atomic counters.
@@ -246,10 +266,14 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 		sf, _ := BuildServFail(req)
 		return sf
 	}
-	if s.localSuffix != "" {
-		if _, ok := zoneShortName(qname, s.localSuffix); ok {
+	s.localMu.RLock()
+	localSuffix := s.localSuffix
+	localRecords := s.localRecords
+	s.localMu.RUnlock()
+	if localSuffix != "" {
+		if _, ok := zoneShortName(qname, localSuffix); ok {
 			s.tunnelQueries.Add(1)
-			return s.localZoneReply(req, qname)
+			return s.localZoneReply(req, qname, localSuffix, localRecords)
 		}
 	}
 	// Cache lookup: local authoritative replies above bypass the cache
@@ -308,11 +332,11 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 	return reply
 }
 
-func (s *Server) localZoneReply(req []byte, qname string) []byte {
-	short, _ := zoneShortName(qname, s.localSuffix)
-	addr, found := s.localRecords[qname]
+func (s *Server) localZoneReply(req []byte, qname, suffix string, records map[string]netip.Addr) []byte {
+	short, _ := zoneShortName(qname, suffix)
+	addr, found := records[qname]
 	if !found && short != "" {
-		addr, found = s.localRecords[short]
+		addr, found = records[short]
 	}
 	if !found {
 		reply, err := BuildNXDomain(req)

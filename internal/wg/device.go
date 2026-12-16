@@ -48,6 +48,9 @@ func (d *Device) Close() { d.dev.Close() }
 // transfer totals, allowed IPs).
 func (d *Device) IpcGet() (string, error) { return d.dev.IpcGet() }
 
+// IpcSet applies one UAPI "set" operation to the running device.
+func (d *Device) IpcSet(uapi string) error { return d.dev.IpcSet(uapi) }
+
 // Key returns the device private key.
 func (d *Device) Key() config.Key { return d.conf.PrivateKey }
 
@@ -80,6 +83,51 @@ func UAPIFromConfig(conf *config.Config) string {
 			line("persistent_keepalive_interval", strconv.Itoa(p.PersistentKeepalive.Seconds()))
 		}
 		b.WriteString("replace_allowed_ips=true\n")
+		for _, prefix := range p.AllowedIPs.Prefixes() {
+			line("allowed_ip", prefix.String())
+		}
+	}
+	return b.String()
+}
+
+// uapiPeerUpdates renders the incremental wireguard-go UAPI text for changing
+// the peer set from existingHex to peers. It mirrors UAPIFromConfig's hex key
+// encoding, but omits device-level lines (private_key/listen_port) and peer
+// endpoint/keepalive state. Existing keys absent from peers are removed first;
+// every desired peer gets its allowed-ips replaced atomically.
+//
+// Precondition: the device must already have been configured and brought Up
+// (so private_key/listen_port live in the device). wireguard-go's IpcSet
+// accepts peer-only updates in that state; adding a brand-new peer still works
+// because creation only needs the public_key line plus its peer attributes.
+func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
+	var b strings.Builder
+	line := func(k, v string) {
+		b.WriteString(k)
+		b.WriteString("=")
+		b.WriteString(v)
+		b.WriteString("\n")
+	}
+	desired := make(map[string]struct{}, len(peers))
+	for _, p := range peers {
+		desired[strings.ToLower(hex.EncodeToString(p.PublicKey.Bytes()))] = struct{}{}
+	}
+	removed := make(map[string]struct{}, len(existingHex))
+	for _, old := range existingHex {
+		key := strings.ToLower(old)
+		if _, wanted := desired[key]; wanted {
+			continue
+		}
+		if _, dup := removed[key]; dup {
+			continue
+		}
+		removed[key] = struct{}{}
+		line("public_key", old)
+		line("remove", "true")
+	}
+	for _, p := range peers {
+		line("public_key", hex.EncodeToString(p.PublicKey.Bytes()))
+		line("replace_allowed_ips", "true")
 		for _, prefix := range p.AllowedIPs.Prefixes() {
 			line("allowed_ip", prefix.String())
 		}
