@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,16 +117,33 @@ func ParsePort(s string, allowZero bool) (Port, error) {
 // Uint16 returns p as a plain uint16.
 func (p Port) Uint16() uint16 { return uint16(p) }
 
-// Endpoint is a remote peer address: host (IP literal or DNS name) plus port.
+// Endpoint is a remote peer or DNS upstream address: host (IP literal or DNS
+// name) plus port. Scheme is empty for plain UDP/TCP, "tls" for DNS-over-TLS,
+// and "https" for DNS-over-HTTPS. URLPath carries the DoH request path.
 // Storing the parts, not the "host:port" string, means a mistyped endpoint
 // cannot be constructed at all.
 type Endpoint struct {
-	Host string
-	Port Port
+	Host    string
+	Port    Port
+	Scheme  string
+	URLPath string
 }
 
-// ParseEndpoint parses "host:port" (IPv6 literals bracketed, per net.JoinHostPort).
+// Supported upstream transport schemes. The empty scheme is plain UDP/TCP.
+const (
+	SchemeTLS   = "tls"
+	SchemeHTTPS = "https"
+)
+
+// DefaultDoHPath is the request path used when a DoH endpoint omits one.
+const DefaultDoHPath = "/dns-query"
+
+// ParseEndpoint parses "host:port" (IPv6 literals bracketed, per net.JoinHostPort),
+// "tls://host:port" or "https://host[:port][/path]".
 func ParseEndpoint(s string) (Endpoint, error) {
+	if strings.Contains(s, "://") {
+		return parseSchemeEndpoint(s)
+	}
 	host, portStr, err := net.SplitHostPort(s)
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("%w: %q is not host:port: %w", ErrInvalidEndpoint, s, err)
@@ -138,6 +156,48 @@ func ParseEndpoint(s string) (Endpoint, error) {
 		return Endpoint{}, fmt.Errorf("%w: %w", ErrInvalidEndpoint, err)
 	}
 	return Endpoint{Host: host, Port: p}, nil
+}
+
+func parseSchemeEndpoint(s string) (Endpoint, error) {
+	u, err := url.Parse(s)
+	if err != nil {
+		return Endpoint{}, fmt.Errorf("%w: %q: %w", ErrInvalidEndpoint, s, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != SchemeTLS && scheme != SchemeHTTPS {
+		return Endpoint{}, fmt.Errorf("%w: %q has unsupported scheme %q (want tls or https)", ErrInvalidEndpoint, s, u.Scheme)
+	}
+	if u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return Endpoint{}, fmt.Errorf("%w: %q has unsupported URL components", ErrInvalidEndpoint, s)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return Endpoint{}, fmt.Errorf("%w: %q has no host", ErrInvalidEndpoint, s)
+	}
+	portStr := u.Port()
+	var path string
+	switch scheme {
+	case SchemeTLS:
+		if u.Path != "" && u.Path != "/" {
+			return Endpoint{}, fmt.Errorf("%w: %q tls endpoint must not carry a path", ErrInvalidEndpoint, s)
+		}
+		if portStr == "" {
+			return Endpoint{}, fmt.Errorf("%w: %q tls endpoint needs an explicit port", ErrInvalidEndpoint, s)
+		}
+	case SchemeHTTPS:
+		if portStr == "" {
+			portStr = "443"
+		}
+		path = u.Path
+		if path == "" {
+			path = DefaultDoHPath
+		}
+	}
+	p, err := ParsePort(portStr, false)
+	if err != nil {
+		return Endpoint{}, fmt.Errorf("%w: %w", ErrInvalidEndpoint, err)
+	}
+	return Endpoint{Host: host, Port: p, Scheme: scheme, URLPath: path}, nil
 }
 
 // Addr returns the "host:port" wire form wireguard-go's UAPI expects.
@@ -448,6 +508,11 @@ type DNSConfig struct {
 	// Redirect installs an nftables NAT rule that captures port-53 traffic
 	// that would otherwise bypass the forwarder.
 	Redirect bool
+	// LocalSuffix enables local authoritative answers under this suffix.
+	LocalSuffix string
+	// LocalRecords maps short names (or FQDNs) under LocalSuffix to addresses
+	// answered locally without forwarding.
+	LocalRecords map[string]netip.Addr
 }
 
 // RuleMatch is the "match" mapping of one rule. Every dimension is a list
