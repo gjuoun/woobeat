@@ -49,7 +49,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 		iface:      kc.Name(),
 		conf:       conf,
 		carrier:    kc,
-		peers:      len(conf.Peers),
+		peersList:  append([]config.Peer(nil), conf.Peers...),
 		egress:     conf.Server.Egress,
 		listenPort: int(conf.ListenPort),
 	}
@@ -84,9 +84,9 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	authSrv, err := dns.NewAuthoritativeServer(dns.AuthoritativeOptions{
 		Listen:         listen,
 		Suffix:         conf.Server.DNSSuffix,
-		Records:        dns.AuthoritativeRecords(conf),
+		Records:        dns.AuthoritativeRecordsFromPeers(conf.Peers),
 		Upstreams:      conf.Server.UpstreamDNS,
-		AllowedSources: serverAllowedSources(conf),
+		AllowedSources: dns.SourcesFromPeers(conf.Peers),
 	})
 	if err != nil {
 		return nil, errors.Join(
@@ -96,22 +96,73 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 			restoreIPForward(record),
 		)
 	}
+	t.dnsServer = authSrv
 	t.dnsCloser = authSrv
 	t.closeFn = t.closeLinux
 	return t, nil
 }
 
+// serverPeerUpdater is the peer-refresh capability the server runtime expects
+// from a carrier. It is checked dynamically so carriers can add UpdatePeers
+// without this file depending on the concrete implementation.
+type serverPeerUpdater interface {
+	UpdatePeers(peers []config.Peer) error
+}
+
+// Package-level hooks make the nft and DNS stages of UpdatePeers observable in
+// tests without invoking nft or opening listeners.
+var (
+	applyServerNFTForPeersFn = applyServerNFTForPeers
+	updateServerDNSPeersFn   = updateServerDNSPeers
+)
+
+func carrierUpdatePeers(c Carrier, peers []config.Peer) error {
+	if c == nil {
+		return errors.New("carrier not initialized")
+	}
+	u, ok := c.(serverPeerUpdater)
+	if !ok {
+		return fmt.Errorf("carrier %s does not support peer updates", c.Kind())
+	}
+	return u.UpdatePeers(peers)
+}
+
+func updateServerDNSPeers(s *dns.AuthoritativeServer, peers []config.Peer) {
+	if s == nil {
+		return
+	}
+	s.Update(dns.AuthoritativeRecordsFromPeers(peers), dns.SourcesFromPeers(peers))
+}
+
+// UpdatePeers atomically refreshes the running server's peer set across the
+// carrier, the nftables ruleset, and the authoritative DNS server, in that
+// fixed order. It is serialized by t.mu.
+//
+// The new peer list is only committed to peersList after all three stages
+// succeed. If any stage fails the error is wrapped and peersList keeps its
+// previous value; the caller's next poll retries the complete desired peer
+// state from scratch, so a partial update is always converged.
+func (t *ServerTunnel) UpdatePeers(peers []config.Peer) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	next := append([]config.Peer(nil), peers...)
+	if err := carrierUpdatePeers(t.carrier, next); err != nil {
+		return fmt.Errorf("update server peers: carrier: %w", err)
+	}
+	if err := applyServerNFTForPeersFn(t.conf, next, nil); err != nil {
+		return fmt.Errorf("update server peers: nft: %w", err)
+	}
+	updateServerDNSPeersFn(t.dnsServer, next)
+	t.peersList = next
+	return nil
+}
+
 func serverAllowedSources(conf *config.Config) []netip.Prefix {
-	var out []netip.Prefix
 	if conf == nil {
-		return out
+		return nil
 	}
-	for _, p := range conf.Peers {
-		for _, prefix := range p.AllowedIPs.Prefixes() {
-			out = append(out, normalizeServerPrefix(prefix).Masked())
-		}
-	}
-	return out
+	return dns.SourcesFromPeers(conf.Peers)
 }
 
 func readIPForward() (int, error) {
@@ -135,9 +186,17 @@ func restoreIPForward(record *int) error {
 }
 
 func applyServerNFT(conf *config.Config, audit io.Writer) error {
+	var peers []config.Peer
+	if conf != nil {
+		peers = conf.Peers
+	}
+	return applyServerNFTForPeers(conf, peers, audit)
+}
+
+func applyServerNFTForPeers(conf *config.Config, peers []config.Peer, audit io.Writer) error {
 	// Delete any stale table first so server bring-up is idempotent.
 	_ = exec.Command("nft", "delete", "table", "inet", ServerNFTTableName).Run()
-	script := serverNftScript(conf)
+	script := serverNftScriptForPeers(conf, peers)
 	cmd := exec.Command("nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(script)
 	var stderr bytes.Buffer

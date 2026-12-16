@@ -67,3 +67,12 @@ with a skeleton.
 | everything else in the endpoint table | draft only — no handlers exist, and `labctl serve` exposes nothing but `/healthz` |
 | bearer token | draft only — no token file is written yet, so the API is unauthenticated and loopback-only |
 
+## Relationship to the coordination plane
+
+This local control API (`labctl serve` on loopback `127.0.0.1:9127`) is separate from
+the coordination plane documented in `docs/coord.md`. The coordinator is a TLS,
+intranet-bound server surface hosted by `labctl srv` with its own bootstrap/node
+token checks; it does not reuse this API's port, transport assumptions, or draft
+bearer-token scheme, and this API does not proxy coordinator endpoints. Everything
+above in this document remains a draft unchanged by the coordinator work.
+

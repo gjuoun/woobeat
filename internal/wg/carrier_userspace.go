@@ -1,6 +1,7 @@
 package wg
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +68,33 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 		}
 	}
 	return st, nil
+}
+
+func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {
+	if u.dev == nil {
+		return fmt.Errorf("userspace carrier: device is closed")
+	}
+	raw, err := u.dev.IpcGet()
+	if err != nil {
+		return fmt.Errorf("userspace carrier ipc get: %w", err)
+	}
+	var existing []string
+	for _, ln := range strings.Split(raw, "\n") {
+		k, v, ok := strings.Cut(ln, "=")
+		if ok && k == "public_key" {
+			existing = append(existing, v)
+		}
+	}
+	uapi := uapiPeerUpdates(existing, peers)
+	if uapi == "" {
+		return nil
+	}
+	// The device is already Up with private_key/listen_port installed by New
+	// (UAPIFromConfig), so wireguard-go accepts this peer-only update.
+	if err := u.dev.IpcSet(uapi); err != nil {
+		return fmt.Errorf("userspace carrier update peers: %w", err)
+	}
+	return nil
 }
 
 func (u *userspaceCarrier) Close() error {

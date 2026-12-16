@@ -1,0 +1,46 @@
+# Sample labctl client configuration for the intranet coordinator
+# (see docs/coord.md). Copy to configs/lab.yaml (gitignored) and fill in
+# real paths/fingerprint. The key below is the same disposable placeholder
+# used by configs/server.yaml.example: a valid 32-byte base64 key, never a
+# real identity.
+
+interface:
+  # addresses are assigned by the coordinator snapshot from the server pool:
+  # do not hand-copy a peer address here in coordinator mode.
+  private-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= # placeholder 32-byte base64 key — replace with a real secret (file stays 0600)
+  listen-port: 0 # 0 lets the kernel pick the client's UDP port; clients dial the server
+  carrier: auto # auto | kernel | userspace (darwin uses userspace)
+  mtu: 1420 # tunnel MTU (default 1420; range 1280-9000)
+
+coordinator:
+  # TLS endpoint of the coordinator: literal intranet IP + port matching
+  # the server's coord.listen. Never 0.0.0.0/::, public IPs, or a hostname.
+  url: https://192.168.1.10:8443
+  # stable node name: server peer name and <name>.<dns-suffix> DNS label.
+  name: laptop
+  # 64 lowercase hex digits of the certificate DER SHA-256 printed by
+  # `labctl srv` as cert-sha256. The zeros below are a placeholder — replace
+  # with that printed value, and update every client when the cert rotates.
+  tls-fingerprint: "0000000000000000000000000000000000000000000000000000000000000000"
+  # one-time bootstrap token provisioned by the admin (one token per line,
+  # 0600); read only for the first POST /v1/register.
+  bootstrap-token-file: /etc/woobeat/bootstrap.token
+  # server-issued node token persisted after registration (0600, atomic
+  # write); reused on later starts and never logged.
+  node-token-file: /etc/woobeat/node.token
+  # last successful snapshot + ETag (0600), applied on cold start while the
+  # coordinator is unreachable, then refreshed by the 10s poll.
+  cache-file: /etc/woobeat/snapshot.json
+
+# Optional split-DNS forwarder. The listen address is the local resolver
+# endpoint; tunnel-upstream is the server's tunnel DNS address and
+# direct-upstream is your LAN resolver.
+dns:
+  listen: "127.0.0.53:53" # local split-DNS listener (loopback)
+  tunnel-upstream: ["10.191.0.1:53"] # server DNS on the tunnel
+  direct-upstream: ["192.168.1.1:53"] # replace with your LAN resolver
+  redirect: false # Linux nft :53 redirect to listen (optional)
+
+# No peers: block here. The coordinator snapshot supplies the peer public
+# key, public-endpoint and the node's allocated /32. Static peers are only
+# for legacy configs without a coordinator: section.

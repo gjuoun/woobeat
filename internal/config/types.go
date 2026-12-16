@@ -15,23 +15,25 @@ import (
 // Sentinel errors. Callers classify with errors.Is; messages stay
 // field-specific so a bad key is never mistaken for a bad endpoint.
 var (
-	ErrInvalidKey       = errors.New("invalid key")
-	ErrInvalidMTU       = errors.New("invalid MTU")
-	ErrInvalidPort      = errors.New("invalid port")
-	ErrInvalidKeepalive = errors.New("invalid persistent keepalive")
-	ErrInvalidEndpoint  = errors.New("invalid endpoint")
-	ErrInvalidPrefix    = errors.New("invalid prefix")
-	ErrUnresolvedHost   = errors.New("unresolved host alias")
-	ErrInvalidCarrier   = errors.New("invalid carrier")
-	ErrInvalidRule      = errors.New("invalid rule")
-	ErrInvalidAction    = errors.New("invalid action")
-	ErrInvalidDomain    = errors.New("invalid domain")
-	ErrInvalidProtocol  = errors.New("invalid protocol")
-	ErrInvalidApp       = errors.New("invalid app")
-	ErrInvalidDNS       = errors.New("invalid dns")
-	ErrInvalidMode      = errors.New("invalid mode")
-	ErrInvalidServer    = errors.New("invalid server config")
-	ErrInvalidName      = errors.New("invalid peer name")
+	ErrInvalidKey         = errors.New("invalid key")
+	ErrInvalidMTU         = errors.New("invalid MTU")
+	ErrInvalidPort        = errors.New("invalid port")
+	ErrInvalidKeepalive   = errors.New("invalid persistent keepalive")
+	ErrInvalidEndpoint    = errors.New("invalid endpoint")
+	ErrInvalidPrefix      = errors.New("invalid prefix")
+	ErrUnresolvedHost     = errors.New("unresolved host alias")
+	ErrInvalidCarrier     = errors.New("invalid carrier")
+	ErrInvalidRule        = errors.New("invalid rule")
+	ErrInvalidAction      = errors.New("invalid action")
+	ErrInvalidDomain      = errors.New("invalid domain")
+	ErrInvalidProtocol    = errors.New("invalid protocol")
+	ErrInvalidApp         = errors.New("invalid app")
+	ErrInvalidDNS         = errors.New("invalid dns")
+	ErrInvalidMode        = errors.New("invalid mode")
+	ErrInvalidServer      = errors.New("invalid server config")
+	ErrInvalidName        = errors.New("invalid peer name")
+	ErrInvalidCoordinator = errors.New("invalid coordinator config")
+	ErrInvalidCoord       = errors.New("invalid coord config")
 )
 
 // Key is a 32-byte WireGuard key held in its wire form but rendered as the
@@ -361,6 +363,29 @@ type ServerConfig struct {
 	UpstreamDNS []Endpoint
 	// DNSSuffix is the authoritative zone suffix (e.g. "woobeat").
 	DNSSuffix string
+	// PublicEndpoint is the WireGuard endpoint clients dial.
+	PublicEndpoint string
+	// Pool is the optional IPv4 address pool for coordinator-assigned nodes.
+	Pool string
+	// Coord holds the optional coordinator listener settings.
+	Coord *CoordConfig
+}
+
+// CoordinatorConfig carries the fields a client coordinator config uses.
+type CoordinatorConfig struct {
+	URL                string
+	Name               string
+	BootstrapTokenFile string
+	NodeTokenFile      string
+	CacheFile          string
+	TLSFingerprint     string
+}
+
+// CoordConfig carries the fields a server coordinator listener uses.
+type CoordConfig struct {
+	Listen              string
+	BootstrapTokensFile string
+	StateFile           string
 }
 
 // RuleAction is what a matched rule does with the traffic.

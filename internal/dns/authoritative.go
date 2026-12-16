@@ -46,8 +46,11 @@ type AuthoritativeStats struct {
 type AuthoritativeServer struct {
 	opts    AuthoritativeOptions
 	suffix  string
-	records map[string]netip.Addr
 	timeout time.Duration
+
+	mu             sync.RWMutex
+	records        map[string]netip.Addr
+	allowedSources []netip.Prefix
 
 	udpConn net.PacketConn
 	tcpLn   net.Listener
@@ -132,18 +135,38 @@ func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, er
 		_ = udpConn.Close()
 		return nil, fmt.Errorf("dns authoritative listen tcp %s: %w", tcpAddr, err)
 	}
+	var allowed []netip.Prefix
+	if len(opts.AllowedSources) > 0 {
+		allowed = append([]netip.Prefix(nil), opts.AllowedSources...)
+	}
 	s := &AuthoritativeServer{
-		opts:    opts,
-		suffix:  suffix,
-		records: normalizeRecords(suffix, opts.Records),
-		timeout: timeout,
-		udpConn: udpConn,
-		tcpLn:   tcpLn,
+		opts:           opts,
+		suffix:         suffix,
+		records:        normalizeRecords(suffix, opts.Records),
+		allowedSources: allowed,
+		timeout:        timeout,
+		udpConn:        udpConn,
+		tcpLn:          tcpLn,
 	}
 	s.wg.Add(2)
 	go s.serveUDP()
 	go s.serveTCP()
 	return s, nil
+}
+
+// Update replaces the entire authoritative record table and allowed-source
+// set atomically. Both inputs are copied so callers may reuse or mutate them
+// after Update returns.
+func (s *AuthoritativeServer) Update(records map[string]netip.Addr, allowed []netip.Prefix) {
+	norm := normalizeRecords(s.suffix, records)
+	var sources []netip.Prefix
+	if len(allowed) > 0 {
+		sources = append([]netip.Prefix(nil), allowed...)
+	}
+	s.mu.Lock()
+	s.records = norm
+	s.allowedSources = sources
+	s.mu.Unlock()
 }
 
 // ListenAddr returns the bound UDP/TCP listen address (host:port).
@@ -271,7 +294,11 @@ func (s *AuthoritativeServer) servFail(req []byte) []byte {
 }
 
 func (s *AuthoritativeServer) handleQuery(req []byte, src netip.Addr) []byte {
-	if len(s.opts.AllowedSources) > 0 && !sourceAllowed(src, s.opts.AllowedSources) {
+	s.mu.RLock()
+	allowed := s.allowedSources
+	records := s.records
+	s.mu.RUnlock()
+	if len(allowed) > 0 && !sourceAllowed(src, allowed) {
 		s.rejected.Add(1)
 		return nil
 	}
@@ -281,9 +308,9 @@ func (s *AuthoritativeServer) handleQuery(req []byte, src netip.Addr) []byte {
 		return s.servFail(req)
 	}
 	if short, ok := zoneShortName(qname, s.suffix); ok {
-		addr, found := s.records[qname]
+		addr, found := records[qname]
 		if !found && short != "" {
-			addr, found = s.records[short]
+			addr, found = records[short]
 		}
 		if !found {
 			s.nxdomain.Add(1)
@@ -371,16 +398,45 @@ func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream stri
 // AuthoritativeRecords derives short-name records from server peers:
 // peer name -> first allowed-IP address.
 func AuthoritativeRecords(conf *config.Config) map[string]netip.Addr {
-	out := map[string]netip.Addr{}
 	if conf == nil {
-		return out
+		return map[string]netip.Addr{}
 	}
-	for _, p := range conf.Peers {
+	return AuthoritativeRecordsFromPeers(conf.Peers)
+}
+
+// AuthoritativeRecordsFromPeers derives short-name records from peers:
+// peer name -> first allowed-IP address.
+func AuthoritativeRecordsFromPeers(peers []config.Peer) map[string]netip.Addr {
+	out := map[string]netip.Addr{}
+	for _, p := range peers {
 		name := strings.ToLower(strings.TrimSpace(p.Name))
-		if name == "" || len(p.AllowedIPs.Prefixes()) == 0 {
+		prefixes := p.AllowedIPs.Prefixes()
+		if name == "" || len(prefixes) == 0 {
 			continue
 		}
-		out[name] = p.AllowedIPs.Prefixes()[0].Addr().Unmap()
+		out[name] = prefixes[0].Addr().Unmap()
+	}
+	return out
+}
+
+// normalizePeerPrefix converts IPv4-in-IPv6 prefixes to plain IPv4 prefixes,
+// mirroring the server-side normalization used for nftables and DNS sources.
+func normalizePeerPrefix(p netip.Prefix) netip.Prefix {
+	addr := p.Addr()
+	if addr.Is4In6() && p.Bits() >= 96 {
+		return netip.PrefixFrom(addr.Unmap(), p.Bits()-96)
+	}
+	return p
+}
+
+// SourcesFromPeers returns the masked allowed-source prefixes for all peers,
+// suitable for AuthoritativeOptions.AllowedSources and Update.
+func SourcesFromPeers(peers []config.Peer) []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range peers {
+		for _, prefix := range p.AllowedIPs.Prefixes() {
+			out = append(out, normalizePeerPrefix(prefix).Masked())
+		}
 	}
 	return out
 }

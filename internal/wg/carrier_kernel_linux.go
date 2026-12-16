@@ -10,6 +10,7 @@ import (
 
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"woobeat/internal/config"
 )
@@ -118,6 +119,31 @@ func (k *kernelCarrier) Status() (CarrierStatus, error) {
 		})
 	}
 	return st, nil
+}
+
+func (k *kernelCarrier) UpdatePeers(peers []config.Peer) error {
+	if k.client == nil {
+		return errors.New("kernel carrier: wgctrl client is closed")
+	}
+	dev, err := k.client.Device(k.name)
+	if err != nil {
+		return fmt.Errorf("wgctrl device %q: %w", k.name, err)
+	}
+	existing := make([]wgtypes.Key, 0, len(dev.Peers))
+	for _, p := range dev.Peers {
+		existing = append(existing, p.PublicKey)
+	}
+	peerCfg := kernelPeerConfigs(existing, peers)
+	if len(peerCfg) == 0 {
+		return nil
+	}
+	// ReplacePeers stays false: peers are applied one at a time so existing
+	// sessions and handshake state survive the update.
+	cfg := wgtypes.Config{Peers: peerCfg}
+	if err := k.client.ConfigureDevice(k.name, cfg); err != nil {
+		return fmt.Errorf("wgctrl update peers %q: %w", k.name, err)
+	}
+	return nil
 }
 
 func (k *kernelCarrier) Close() error {

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"woobeat/internal/config"
+	"woobeat/internal/coord"
 	"woobeat/internal/wg"
 )
 
@@ -40,7 +43,66 @@ func cmdUp(args []string) int {
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(signals)
 
-	tunnel, err := wg.BringUp(conf, os.Stdout)
+	activeConf := conf
+	var client *coord.Client
+	var pollCtx context.Context
+	var pollCancel context.CancelFunc
+	if conf.Coordinator != nil {
+		cc := conf.Coordinator
+		ownPub, err := wg.DerivePublicKey(conf.PrivateKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: up: coordinator: derive public key: %v\n", err)
+			return 1
+		}
+		c, err := coord.NewClient(coord.ClientOptions{
+			BaseURL:            cc.URL,
+			Name:               cc.Name,
+			PublicKey:          ownPub.String(),
+			BootstrapTokenFile: cc.BootstrapTokenFile,
+			NodeTokenFile:      cc.NodeTokenFile,
+			CacheFile:          cc.CacheFile,
+			TLSFingerprint:     cc.TLSFingerprint,
+			PollInterval:       10 * time.Second,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: up: coordinator: %v\n", err)
+			return 1
+		}
+
+		var snap coord.Snapshot
+		haveSnapshot := false
+		regSnap, regErr := c.Register(context.Background())
+		if regErr == nil {
+			snap = regSnap
+			haveSnapshot = true
+		} else {
+			cached, cacheErr := coord.LoadCachedSnapshot(cc.CacheFile)
+			switch {
+			case cacheErr == nil:
+				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator register failed (%v); using cached snapshot %s\n", regErr, cc.CacheFile)
+				snap = cached
+				haveSnapshot = true
+			case len(conf.Addresses) > 0 && len(conf.Peers) > 0:
+				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator unavailable (%v); cached snapshot %s failed (%v); falling back to static config\n", regErr, cc.CacheFile, cacheErr)
+			default:
+				fmt.Fprintf(os.Stderr, "labctl: up: coordinator: %v (no cached snapshot at %s: %v; config has no static addresses/peers)\n", regErr, cc.CacheFile, cacheErr)
+				return 1
+			}
+		}
+		if haveSnapshot {
+			confCopy := *conf
+			if err := applySnapshotToConfig(&confCopy, snap, ownPub.String(), cc.Name); err != nil {
+				fmt.Fprintf(os.Stderr, "labctl: up: coordinator: %v\n", err)
+				return 1
+			}
+			activeConf = &confCopy
+			client = c
+		}
+		pollCtx, pollCancel = context.WithCancel(context.Background())
+		defer pollCancel()
+	}
+
+	tunnel, err := wg.BringUp(activeConf, os.Stdout)
 	if err != nil {
 		if errors.Is(err, wg.ErrNeedsRoot) {
 			fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s up -c %s\n", os.Args[0], *confPath)
@@ -50,11 +112,37 @@ func cmdUp(args []string) int {
 		return 1
 	}
 
+	if client != nil {
+		c := client
+		confForPoll := activeConf
+		go func() {
+			err := c.Poll(pollCtx, func(s coord.Snapshot) {
+				peer, err := serverPeerFromSnapshotWithRoutes(s, tunnelDestinationCIDRs(confForPoll))
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+					return
+				}
+				if err := tunnel.UpdatePeers([]config.Peer{peer}); err != nil {
+					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+					return
+				}
+				if confForPoll.DNS != nil {
+					if err := tunnel.UpdateLocalRecords(localRecordsFromSnapshot(s), s.Server.DNSSuffix); err != nil {
+						fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+					}
+				}
+			})
+			if err != nil && !errors.Is(err, context.Canceled) {
+				fmt.Fprintf(os.Stderr, "labctl: coordinator poll: %v\n", err)
+			}
+		}()
+	}
+
 	// Contract line: scripts parse this to learn the interface name.
 	fmt.Printf("labctl: interface %s up (addr %s, %d routes)\n",
-		tunnel.Interface(), conf.Addresses[0], tunnel.RouteCount())
+		tunnel.Interface(), activeConf.Addresses[0], tunnel.RouteCount())
 	fmt.Printf("labctl: carrier %s (rules=%d, dns=%v)\n",
-		tunnel.Carrier(), len(conf.Rules), conf.DNS != nil)
+		tunnel.Carrier(), len(activeConf.Rules), activeConf.DNS != nil)
 
 	state := tunnel.State(*confPath)
 	if err := wg.SaveState(state); err != nil {
@@ -63,6 +151,9 @@ func cmdUp(args []string) int {
 	fmt.Printf("labctl: state %s (pid %d)\n", wg.StatePath, state.PID)
 
 	<-signals
+	if pollCancel != nil {
+		pollCancel()
+	}
 	fmt.Println("labctl: teardown requested")
 	if err := tunnel.Close(); err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: teardown: %v\n", err)
