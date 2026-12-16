@@ -80,6 +80,7 @@ func cmdSrv(args []string) int {
 			ServerPublicKey: publicKey.String(),
 			ServerEndpoint:  conf.Server.PublicEndpoint,
 			DNSSuffix:       conf.Server.DNSSuffix,
+			ExposeEndpoints: coordCfg.ExposeEndpoints,
 			StatePath:       coordCfg.StateFile,
 		})
 		if err != nil {

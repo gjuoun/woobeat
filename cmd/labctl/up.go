@@ -47,8 +47,10 @@ func cmdUp(args []string) int {
 	var client *coord.Client
 	var pollCtx context.Context
 	var pollCancel context.CancelFunc
+	advertiseEndpoints := false
 	if conf.Coordinator != nil {
 		cc := conf.Coordinator
+		advertiseEndpoints = cc.AdvertiseEndpoints
 		ownPub, err := wg.DerivePublicKey(conf.PrivateKey)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "labctl: up: coordinator: derive public key: %v\n", err)
@@ -115,8 +117,31 @@ func cmdUp(args []string) int {
 	if client != nil {
 		c := client
 		confForPoll := activeConf
+		var lastReported []string
+		haveReported := false
+		reportEndpoints := func(ctx context.Context) {
+			var current []string
+			if advertiseEndpoints {
+				current = endpointCandidateStrings(tunnel.EndpointCandidates())
+			} else {
+				// Opting out withdraws candidates advertised by an earlier
+				// run; otherwise stale endpoints stay in every snapshot.
+				current = []string{}
+			}
+			if haveReported && !endpointsChanged(lastReported, current) {
+				return
+			}
+			if err := c.ReportEndpoints(ctx, current); err != nil {
+				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator report endpoints: %v\n", err)
+				return
+			}
+			lastReported = current
+			haveReported = true
+		}
+		reportEndpoints(context.Background())
 		go func() {
 			err := c.Poll(pollCtx, func(s coord.Snapshot) {
+				defer reportEndpoints(pollCtx)
 				peer, err := serverPeerFromSnapshotWithRoutes(s, tunnelDestinationCIDRs(confForPoll))
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
