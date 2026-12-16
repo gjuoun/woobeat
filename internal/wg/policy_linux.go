@@ -94,11 +94,13 @@ func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engin
 	// 6. Start local split-DNS forwarder if configured.
 	if conf.DNS != nil {
 		srv, err := dns.NewServer(dns.Options{
-			Config:     conf.DNS,
-			Engine:     engine,
-			Observer:   dns.IPObserverFunc(lp.onDNSResolve),
-			DirectMark: FirewallMarkDNSDirect,
-			TunnelMark: FirewallMarkDNSTunnel,
+			Config:       conf.DNS,
+			Engine:       engine,
+			Observer:     dns.IPObserverFunc(lp.onDNSResolve),
+			DirectMark:   FirewallMarkDNSDirect,
+			TunnelMark:   FirewallMarkDNSTunnel,
+			LocalSuffix:  conf.DNS.LocalSuffix,
+			LocalRecords: conf.DNS.LocalRecords,
 		})
 		if err != nil {
 			_ = lp.Close()
@@ -198,6 +200,25 @@ func (lp *linuxPolicy) applyNFT(script string) error {
 	return nil
 }
 
+// nftAddElement adds elems to one dynamic domain set via the Runner (a
+// fake Commander in tests records the command). Fallback keeps the old
+// direct-exec behaviour when the policy was built without a Runner.
+func (lp *linuxPolicy) nftAddElement(setName string, elems []string) {
+	if len(elems) == 0 {
+		return
+	}
+	args := nftAddElementArgs(setName, elems)
+	if lp.runner != nil {
+		_ = lp.runner.exec("nft", args...)
+		return
+	}
+	_ = exec.Command("nft", args...).Run()
+}
+
+// onDNSResolve is the DNS observer (registered in startLinuxPolicy, not in
+// tun_linux.go): v4 answers fill the rule's IPv4 domain set, v6 answers
+// fill its "6" counterpart. Classification is Unmap()-first per
+// domainSetElems, so a 4in6 answer lands in the IPv4 set unmapped.
 func (lp *linuxPolicy) onDNSResolve(domain string, _ rules.Decision, ips []netip.Addr, ttl time.Duration) {
 	ruleIdx, dec, ok := lp.engine.MatchDomainRule(domain)
 	if !ok {
@@ -207,22 +228,13 @@ func (lp *linuxPolicy) onDNSResolve(domain string, _ rules.Decision, ips []netip
 	if dec == rules.Route {
 		action = config.ActionTunnel
 	}
-	setName := DomainSetName(ruleIdx, action)
 	secs := int(ttl.Seconds())
 	if secs < 5 {
 		secs = 5
 	}
-	var elems []string
-	for _, ip := range ips {
-		if ip.Is4() {
-			elems = append(elems, fmt.Sprintf("%s timeout %ds", ip.String(), secs))
-		}
-	}
-	if len(elems) == 0 {
-		return
-	}
-	stmt := fmt.Sprintf("add element inet %s %s { %s }", NFTTableName, setName, strings.Join(elems, ", "))
-	_ = exec.Command("nft", stmt).Run()
+	v4Elems, v6Elems := domainSetElems(ips, secs)
+	lp.nftAddElement(DomainSetName(ruleIdx, action), v4Elems)
+	lp.nftAddElement(DomainSetName6(ruleIdx, action), v6Elems)
 }
 
 func (lp *linuxPolicy) Close() error {
