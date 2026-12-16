@@ -94,6 +94,39 @@ The control API needs no privileges:
 curl -s http://127.0.0.1:9127/healthz   # {"status":"ok"}
 ```
 
+## Server mode (egress node, Linux only)
+
+`labctl srv` turns a Linux host into a tunnel egress node: clients dial in
+passively, reach the internet through the host's outbound interface, and
+resolve tunnel names from the server itself. Copy
+`configs/server.yaml.example` to `configs/server.yaml` (0600, real keys),
+then run it in the foreground:
+
+```sh
+sudo ./labctl srv -c configs/server.yaml    # foreground; Ctrl-C tears everything down
+```
+
+### How a server config differs from a client config
+
+- Top-level `mode: server` selects egress-node behaviour; omitting it keeps the client semantics of `configs/sample.yaml.example`.
+- The `server:` section replaces client routing/DNS settings: `egress` names the outbound interface to masquerade out of (change the sample's `eth0` to yours), `upstream-dns` lists `host:port` forwarders, and `dns-suffix` sets the authoritative zone (sample: `woobeat`).
+- `interface.listen-port` is required and fixed (sample: `51820`): peers are passive and dial in, so a kernel-chosen port `0` would be unreachable.
+- `interface.carrier: kernel` is the only supported server carrier.
+- Each peer has no `endpoint` (the server never dials out) and must set `name` plus exactly one `allowed-ips` entry, a single `/32` — that prefix is the peer's tunnel IP.
+- Top-level `rules:` and `dns:` sections are client-mode only and are rejected in server mode; server DNS comes from `server.upstream-dns` / `server.dns-suffix` above.
+
+### DNS names and peer isolation
+
+- `<peer>.woobeat` (e.g. `alice.woobeat` from `name: alice`) is answered authoritatively by the server at its tunnel IP port 53 (`10.191.0.1:53` in the sample), pointing at the peer's single `/32`. A name inside the suffix with no matching peer gets `NXDOMAIN`; names outside the suffix are forwarded to `server.upstream-dns`.
+- Peers are isolated by an explicit drop rule (in the `woobeat_srv` nft table) between peer tunnel addresses: client-to-egress traffic and client-to-server tunnel-address traffic (including DNS) are unaffected.
+- Resolvable does not mean reachable: `bob` can resolve `alice.woobeat`, but packets to it are dropped.
+
+### Teardown and platform limits
+
+- Ctrl-C / SIGTERM reverses bring-up in full: delete the `woobeat_srv` nft table (NAT, forward, and peer-drop rules), restore the original `net.ipv4.ip_forward` value recorded at bring-up, delete the tunnel interface, and delete the state file `/tmp/woobeat-server-state.json`.
+- Server mode is Linux-only: on darwin it fails with an explanation instead of silently degrading to a userspace tunnel that cannot forward. A non-root run prints the sudo guidance and exits `77`, same as client mode — never a silent downgrade.
+- Not in this wave: dynamic peer registration / short-poll snapshots, IPv6 egress, hot-adding peers without a restart, and PSK rotation. Peers are static in the config file.
+
 ## Config format
 
 YAML is the only config format: `labctl up -c` accepts `.yaml`/`.yml` and nothing

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,11 @@ type Options struct {
 	DirectMark      int
 	TunnelMark      int
 	UpstreamTimeout time.Duration
+	// LocalRecords maps short names (or FQDNs) under LocalSuffix to addresses
+	// answered locally without forwarding or invoking the observer.
+	LocalRecords map[string]netip.Addr
+	// LocalSuffix enables local authoritative answers when non-empty.
+	LocalSuffix string
 }
 
 // Stats holds privacy-minimal atomic counters (no domain names are logged).
@@ -53,12 +59,14 @@ type Stats struct {
 
 // Server is a local UDP+TCP split-DNS forwarder.
 type Server struct {
-	cfg        *config.DNSConfig
-	engine     *rules.Engine
-	observer   IPObserver
-	directMark int
-	tunnelMark int
-	timeout    time.Duration
+	cfg          *config.DNSConfig
+	engine       *rules.Engine
+	observer     IPObserver
+	directMark   int
+	tunnelMark   int
+	timeout      time.Duration
+	localSuffix  string
+	localRecords map[string]netip.Addr
 
 	udpConn net.PacketConn
 	tcpLn   net.Listener
@@ -96,15 +104,25 @@ func NewServer(opts Options) (*Server, error) {
 		_ = udpConn.Close()
 		return nil, fmt.Errorf("dns listen tcp %s: %w", tcpAddr, err)
 	}
+	localSuffix := ""
+	if strings.Trim(strings.TrimSpace(opts.LocalSuffix), ".") != "" {
+		localSuffix = normalizeSuffix(opts.LocalSuffix)
+	}
+	var localRecords map[string]netip.Addr
+	if localSuffix != "" {
+		localRecords = normalizeRecords(localSuffix, opts.LocalRecords)
+	}
 	s := &Server{
-		cfg:        opts.Config,
-		engine:     opts.Engine,
-		observer:   opts.Observer,
-		directMark: opts.DirectMark,
-		tunnelMark: opts.TunnelMark,
-		timeout:    timeout,
-		udpConn:    udpConn,
-		tcpLn:      tcpLn,
+		cfg:          opts.Config,
+		engine:       opts.Engine,
+		observer:     opts.Observer,
+		directMark:   opts.DirectMark,
+		tunnelMark:   opts.TunnelMark,
+		timeout:      timeout,
+		localSuffix:  localSuffix,
+		localRecords: localRecords,
+		udpConn:      udpConn,
+		tcpLn:        tcpLn,
 	}
 	s.wg.Add(2)
 	go s.serveUDP()
@@ -223,6 +241,12 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 		sf, _ := BuildServFail(req)
 		return sf
 	}
+	if s.localSuffix != "" {
+		if _, ok := zoneShortName(qname, s.localSuffix); ok {
+			s.tunnelQueries.Add(1)
+			return s.localZoneReply(req, qname)
+		}
+	}
 	dec, upstreams, mark := s.decideRoute(qname)
 	if dec == rules.Route {
 		s.tunnelQueries.Add(1)
@@ -242,6 +266,11 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 	for _, up := range upstreams {
 		reply, lastErr = s.forward(req, network, up.Addr(), mark)
 		if lastErr == nil {
+			if network == "udp" && isTruncated(reply) {
+				if tcpReply, err := s.forward(req, "tcp", up.Addr(), mark); err == nil {
+					reply = tcpReply
+				}
+			}
 			break
 		}
 	}
@@ -258,6 +287,32 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 			ttl := clampTTL(minTTL)
 			s.observer.OnResolve(qname, dec, ips, ttl)
 		}
+	}
+	return reply
+}
+
+func (s *Server) localZoneReply(req []byte, qname string) []byte {
+	short, _ := zoneShortName(qname, s.localSuffix)
+	addr, found := s.localRecords[qname]
+	if !found && short != "" {
+		addr, found = s.localRecords[short]
+	}
+	if !found {
+		reply, err := BuildNXDomain(req)
+		if err != nil {
+			s.errCount.Add(1)
+			sf, _ := BuildServFail(req)
+			return sf
+		}
+		return reply
+	}
+	// BuildAnswer returns an empty NOERROR when the record family does not
+	// match the query QTYPE (NODATA).
+	reply, err := BuildAnswer(req, addr, 60)
+	if err != nil {
+		s.errCount.Add(1)
+		sf, _ := BuildServFail(req)
+		return sf
 	}
 	return reply
 }

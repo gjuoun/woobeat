@@ -28,6 +28,9 @@ var (
 	ErrInvalidProtocol  = errors.New("invalid protocol")
 	ErrInvalidApp       = errors.New("invalid app")
 	ErrInvalidDNS       = errors.New("invalid dns")
+	ErrInvalidMode      = errors.New("invalid mode")
+	ErrInvalidServer    = errors.New("invalid server config")
+	ErrInvalidName      = errors.New("invalid peer name")
 )
 
 // Key is a 32-byte WireGuard key held in its wire form but rendered as the
@@ -220,6 +223,85 @@ func ParseCarrier(s string) (Carrier, error) {
 
 // String returns the carrier keyword.
 func (c Carrier) String() string { return string(c) }
+
+// Mode selects client or server behaviour for a config. The zero value is
+// ModeClient so configs built before modes existed keep client semantics.
+type Mode string
+
+// The two config modes.
+const (
+	ModeClient Mode = "client"
+	ModeServer Mode = "server"
+)
+
+// ParseMode validates a mode keyword (case-insensitive).
+func ParseMode(s string) (Mode, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "client":
+		return ModeClient, nil
+	case "server":
+		return ModeServer, nil
+	}
+	return "", fmt.Errorf("%w: %q (want client or server)", ErrInvalidMode, s)
+}
+
+// normalizePeerName trims and lower-cases a peer short name, then validates
+// it as a single DNS label: letters, digits and hyphens, 1-63 characters,
+// no leading or trailing hyphen.
+func normalizePeerName(s string) (string, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return "", fmt.Errorf("%w: empty peer name", ErrInvalidName)
+	}
+	if len(s) > 63 {
+		return "", fmt.Errorf("%w: %q longer than 63", ErrInvalidName, s)
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' {
+			return "", fmt.Errorf("%w: %q has an invalid character %q", ErrInvalidName, s, r)
+		}
+	}
+	if strings.HasPrefix(s, "-") || strings.HasSuffix(s, "-") {
+		return "", fmt.Errorf("%w: %q starts or ends with a hyphen", ErrInvalidName, s)
+	}
+	return s, nil
+}
+
+// normalizeDNSSuffix trims whitespace and a trailing dot, lower-cases the
+// value, and validates it as dot-separated DNS labels: letters, digits and
+// hyphens, no empty labels, each label 1-63 characters.
+func normalizeDNSSuffix(s string) (string, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSuffix(s, ".")
+	if s == "" {
+		return "", fmt.Errorf("%w: empty dns suffix", ErrInvalidDomain)
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" {
+			return "", fmt.Errorf("%w: %q has an empty label", ErrInvalidDomain, s)
+		}
+		if len(label) > 63 {
+			return "", fmt.Errorf("%w: %q label longer than 63", ErrInvalidDomain, s)
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' {
+				return "", fmt.Errorf("%w: %q has an invalid character %q", ErrInvalidDomain, s, r)
+			}
+		}
+	}
+	return s, nil
+}
+
+// ServerConfig carries the fields only a server (egress node) config uses.
+// It is nil in client mode.
+type ServerConfig struct {
+	// Egress is the outbound interface name masquerade applies to.
+	Egress string
+	// UpstreamDNS is where non-authoritative queries are forwarded.
+	UpstreamDNS []Endpoint
+	// DNSSuffix is the authoritative zone suffix (e.g. "woobeat").
+	DNSSuffix string
+}
 
 // RuleAction is what a matched rule does with the traffic.
 type RuleAction string
