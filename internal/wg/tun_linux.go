@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"strconv"
 	"time"
 
+	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/tun"
 
 	"woobeat/internal/config"
@@ -255,6 +257,9 @@ func (t *Tunnel) Close() error {
 // behind by an abnormally terminated `labctl up`.
 func CleanupLeftovers(state State, audit io.Writer) error {
 	runner := NewRunner(audit)
+	if state.Kind == "server" {
+		return cleanupServerLeftovers(runner, state, writeIPForward, deleteServerLink)
+	}
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
@@ -274,4 +279,21 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 		_ = runner.DeleteLink(state.Interface)
 	}
 	return firstErr
+}
+
+// writeIPForward restores net.ipv4.ip_forward to the value recorded before
+// server bring-up. It is a package var so tests can substitute a fake,
+// following the commandTimeout seam in internal/config.
+var writeIPForward = func(value int) error {
+	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(strconv.Itoa(value)+"\n"), 0o644)
+}
+
+// deleteServerLink deletes an interface via netlink. A link that cannot be
+// found is already gone, so it is not an error, mirroring kernelCarrier.Close.
+func deleteServerLink(name string) error {
+	l, err := netlink.LinkByName(name)
+	if err != nil {
+		return nil
+	}
+	return netlink.LinkDel(l)
 }

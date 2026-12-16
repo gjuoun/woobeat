@@ -14,6 +14,8 @@ package config
 
 // Peer is one entry of the peers list.
 type Peer struct {
+	// Name is the peer's short DNS name (server mode: required).
+	Name                string
 	PublicKey           Key
 	PresharedKey        *Key
 	Endpoint            Endpoint
@@ -34,6 +36,10 @@ type Config struct {
 	ListenPort Port
 	// Carrier selects the WireGuard data-plane implementation (auto/kernel/userspace).
 	Carrier Carrier
+	// Mode is client (default) or server (egress node).
+	Mode Mode
+	// Server holds egress-node settings; nil unless Mode is ModeServer.
+	Server *ServerConfig
 	// DNS is the optional split-DNS forwarder configuration.
 	DNS   *DNSConfig
 	Peers []Peer
@@ -43,3 +49,6 @@ type Config struct {
 	// entries).
 	Warnings []string
 }
+
+// IsServer reports whether this is an egress-node (server) config.
+func (c *Config) IsServer() bool { return c != nil && c.Mode == ModeServer }

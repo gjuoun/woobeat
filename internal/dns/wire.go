@@ -89,12 +89,20 @@ func ExtractAnswerIPs(pkt []byte) ([]netip.Addr, uint32, error) {
 	return ips, minTTL, nil
 }
 
-// BuildServFail builds a minimal SERVFAIL response matching query's ID and question.
-func BuildServFail(query []byte) ([]byte, error) {
+// isTruncated reports whether a DNS response carries the TC truncation bit.
+func isTruncated(pkt []byte) bool {
+	var p dnsmessage.Parser
+	hdr, err := p.Start(pkt)
+	return err == nil && hdr.Truncated
+}
+
+// newResponse parses query and returns a response skeleton echoing its ID,
+// recursion flags and first question (when present).
+func newResponse(query []byte, rcode dnsmessage.RCode) (dnsmessage.Message, error) {
 	var p dnsmessage.Parser
 	hdr, err := p.Start(query)
 	if err != nil {
-		return nil, err
+		return dnsmessage.Message{}, err
 	}
 	resp := dnsmessage.Message{
 		Header: dnsmessage.Header{
@@ -102,11 +110,75 @@ func BuildServFail(query []byte) ([]byte, error) {
 			Response:           true,
 			RecursionDesired:   hdr.RecursionDesired,
 			RecursionAvailable: true,
-			RCode:              dnsmessage.RCodeServerFailure,
+			RCode:              rcode,
 		},
 	}
 	if q, err := p.Question(); err == nil {
 		resp.Questions = []dnsmessage.Question{q}
+	}
+	return resp, nil
+}
+
+// BuildServFail builds a minimal SERVFAIL response matching query's ID and question.
+func BuildServFail(query []byte) ([]byte, error) {
+	resp, err := newResponse(query, dnsmessage.RCodeServerFailure)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Pack()
+}
+
+// BuildAnswer builds an authoritative answer for query carrying addr with the
+// given TTL. A/AAAA records are emitted according to the query QTYPE; a
+// mismatched address family or unsupported QTYPE yields an empty NOERROR reply.
+func BuildAnswer(query []byte, addr netip.Addr, ttl uint32) ([]byte, error) {
+	resp, err := newResponse(query, dnsmessage.RCodeSuccess)
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.Questions) == 1 {
+		q := resp.Questions[0]
+		addr = addr.Unmap()
+		switch {
+		case q.Type == dnsmessage.TypeA && addr.Is4():
+			resp.Answers = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{
+					Name:  q.Name,
+					Type:  dnsmessage.TypeA,
+					Class: dnsmessage.ClassINET,
+					TTL:   ttl,
+				},
+				Body: &dnsmessage.AResource{A: addr.As4()},
+			}}
+		case q.Type == dnsmessage.TypeAAAA && addr.Is6():
+			resp.Answers = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{
+					Name:  q.Name,
+					Type:  dnsmessage.TypeAAAA,
+					Class: dnsmessage.ClassINET,
+					TTL:   ttl,
+				},
+				Body: &dnsmessage.AAAAResource{AAAA: addr.As16()},
+			}}
+		}
+	}
+	return resp.Pack()
+}
+
+// BuildNXDomain builds an NXDOMAIN response matching query's ID and question.
+func BuildNXDomain(query []byte) ([]byte, error) {
+	resp, err := newResponse(query, dnsmessage.RCodeNameError)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Pack()
+}
+
+// BuildNoData builds an empty NOERROR response matching query's ID and question.
+func BuildNoData(query []byte) ([]byte, error) {
+	resp, err := newResponse(query, dnsmessage.RCodeSuccess)
+	if err != nil {
+		return nil, err
 	}
 	return resp.Pack()
 }

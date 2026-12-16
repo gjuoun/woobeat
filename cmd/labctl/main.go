@@ -6,10 +6,11 @@ import (
 	"os"
 )
 
-const usage = `labctl: experimental WireGuard client backend (up|down|serve)
+const usage = `labctl: experimental WireGuard backend (up|down|srv|serve)
 
   labctl up    -c <file.yaml> bring the tunnel up (needs sudo) and stay in the foreground
   labctl down                 tear down the tunnel recorded in the state file
+  labctl srv   -c <file.yaml> bring up the server egress tunnel (Linux kernel carrier only, needs sudo)
   labctl serve [-addr ADDR]   run the local control API (default 127.0.0.1:9127)
 
 configs are YAML only (.yaml/.yml): interface.private-key and peers[].preshared-key
@@ -34,6 +35,8 @@ func run(args []string) int {
 		return cmdUp(args[1:])
 	case "down":
 		return cmdDown(args[1:])
+	case "srv":
+		return cmdSrv(args[1:])
 	case "serve":
 		return cmdServe(args[1:])
 	case "-h", "--help", "help":

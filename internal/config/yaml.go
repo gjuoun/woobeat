@@ -192,13 +192,25 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		return nil, fmt.Errorf("line %d: want a mapping at the document root", root.Line)
 	}
 
-	cfg := &Config{MTU: DefaultMTU, Carrier: CarrierAuto}
+	cfg := &Config{MTU: DefaultMTU, Carrier: CarrierAuto, Mode: ModeClient}
 	// One shared deadline for every host-alias lookup this parse performs.
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
-	var haveInterface, havePeers bool
+	var haveInterface, havePeers, haveRules bool
 	err = walkMapping(root, "", func(key string, keyNode, val *yaml.Node) error {
 		switch key {
+		case "mode":
+			s, err := yamlStr(val, "mode")
+			if err != nil {
+				return err
+			}
+			mode, err := ParseMode(s)
+			if err != nil {
+				return fieldErr("mode", val.Line, err)
+			}
+			cfg.Mode = mode
+		case "server":
+			return parseYAMLServer(cfg, val)
 		case "interface":
 			haveInterface = true
 			if val.Kind != yaml.MappingNode {
@@ -211,10 +223,13 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		case "dns":
 			return parseYAMLTopDNS(cfg, val)
 		case "rules":
+			haveRules = true
 			return parseYAMLRules(cfg, val)
 		default:
+			// Keep the client unknown-key wording unchanged.
 			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules"))
 		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -233,6 +248,9 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		return nil, fmt.Errorf("interface.addresses: %w", err)
 	}
 	cfg.Addresses = addrs
+	if err := validateYAMLMode(cfg, haveRules); err != nil {
+		return nil, err
+	}
 	for i, r := range cfg.Rules {
 		if len(r.Match.Domains) == 0 {
 			continue
@@ -248,6 +266,106 @@ func ParseYAML(r io.Reader) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// validateYAMLMode enforces the mode-specific shape after the whole document
+// has been walked. Client mode keeps the original client validation; server
+// mode requires the egress-node shape and passive, single-host peers.
+func validateYAMLMode(cfg *Config, haveRules bool) error {
+	if cfg.Mode != ModeServer {
+		if cfg.Server != nil {
+			return fmt.Errorf("server: %w: section requires mode: server", ErrInvalidServer)
+		}
+		return nil
+	}
+	if cfg.Server == nil {
+		return fmt.Errorf("server: %w: missing required section in server mode", ErrInvalidServer)
+	}
+	if strings.TrimSpace(cfg.Server.Egress) == "" {
+		return fmt.Errorf("server.egress: %w: required in server mode", ErrInvalidServer)
+	}
+	if cfg.ListenPort == 0 {
+		return fmt.Errorf("interface.listen-port: %w: required in server mode (must be a fixed non-zero port)", ErrInvalidPort)
+	}
+	if cfg.Carrier != CarrierKernel {
+		return fmt.Errorf("interface.carrier: %w: server mode requires explicit carrier: kernel (got %q)", ErrInvalidCarrier, cfg.Carrier)
+	}
+	if haveRules {
+		return fmt.Errorf("rules: %w: not allowed in server mode", ErrInvalidRule)
+	}
+	if cfg.DNS != nil {
+		return fmt.Errorf("dns: %w: not allowed in server mode; use server.upstream-dns", ErrInvalidDNS)
+	}
+	seen := make(map[string]int, len(cfg.Peers))
+	for i, p := range cfg.Peers {
+		if p.Name == "" {
+			return fmt.Errorf("peers[%d].name: %w: required in server mode", i, ErrInvalidName)
+		}
+		if first, dup := seen[p.Name]; dup {
+			return fmt.Errorf("peers[%d].name: %w: duplicate peer name %q (first set at peers[%d])", i, ErrInvalidName, p.Name, first)
+		}
+		seen[p.Name] = i
+		if !p.Endpoint.IsZero() {
+			return fmt.Errorf("peers[%d].endpoint: %w: not allowed in server mode (peers are passive)", i, ErrInvalidEndpoint)
+		}
+		if len(p.AllowedIPs) != 1 || !isHostPrefix(p.AllowedIPs[0]) {
+			return fmt.Errorf("peers[%d].allowed-ips: %w: server mode requires exactly one host prefix (/32 or /128)", i, ErrInvalidPrefix)
+		}
+	}
+	return nil
+}
+
+// isHostPrefix reports whether p is a single host route after unmapping.
+func isHostPrefix(p netip.Prefix) bool {
+	if !p.IsValid() {
+		return false
+	}
+	return p.Bits() == p.Addr().Unmap().BitLen()
+}
+
+func parseYAMLServer(cfg *Config, m *yaml.Node) error {
+	if err := rejectCommand(m, "server"); err != nil {
+		return err
+	}
+	if m.Kind != yaml.MappingNode {
+		return fieldErr("server", m.Line, errors.New("want a mapping"))
+	}
+	srv := &ServerConfig{DNSSuffix: "woobeat"}
+	err := walkMapping(m, "server", func(key string, keyNode, val *yaml.Node) error {
+		path := "server." + key
+		switch key {
+		case "egress":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			srv.Egress = strings.TrimSpace(s)
+		case "upstream-dns":
+			eps, err := yamlEndpoints(val, path)
+			if err != nil {
+				return err
+			}
+			srv.UpstreamDNS = eps
+		case "dns-suffix":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			suffix, err := normalizeDNSSuffix(s)
+			if err != nil {
+				return fieldErr(path, val.Line, err)
+			}
+			srv.DNSSuffix = suffix
+		default:
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "egress, upstream-dns, dns-suffix"))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	cfg.Server = srv
+	return nil
 }
 
 func parseYAMLInterface(cfg *Config, m *yaml.Node) error {
@@ -336,6 +454,16 @@ func parseYAMLPeers(ctx context.Context, cfg *Config, seq *yaml.Node) error {
 		err := walkMapping(el, path, func(key string, keyNode, val *yaml.Node) error {
 			field := path + "." + key
 			switch key {
+			case "name":
+				s, err := yamlStr(val, field)
+				if err != nil {
+					return err
+				}
+				name, err := normalizePeerName(s)
+				if err != nil {
+					return fieldErr(field, val.Line, err)
+				}
+				p.Name = name
 			case "public-key":
 				s, err := yamlStr(val, field)
 				if err != nil {

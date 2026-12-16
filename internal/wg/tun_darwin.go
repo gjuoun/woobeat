@@ -185,6 +185,9 @@ func (t *Tunnel) Close() error {
 
 // CleanupLeftovers removes macOS routes left behind by a crashed `labctl up`.
 func CleanupLeftovers(state State, audit io.Writer) error {
+	if state.Kind == "server" {
+		return fmt.Errorf("%w: server teardown is Linux-only", ErrUnsupportedServer)
+	}
 	runner := NewRunner(audit)
 	var firstErr error
 	for _, route := range state.Routes {

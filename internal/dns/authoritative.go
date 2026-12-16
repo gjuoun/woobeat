@@ -1,0 +1,386 @@
+package dns
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"woobeat/internal/config"
+)
+
+// AuthoritativeOptions configures the tunnel authoritative DNS server.
+type AuthoritativeOptions struct {
+	// Listen is host:port to bind (port 0 allowed in tests).
+	Listen string
+	// Suffix is the authoritative zone, normalized lowercase, no trailing dot.
+	Suffix string
+	// Records maps short names (or FQDNs) to tunnel addresses.
+	Records map[string]netip.Addr
+	// Upstreams receive non-authoritative queries.
+	Upstreams []config.Endpoint
+	// AllowedSources, when non-empty, restricts who may query (tunnel peers).
+	AllowedSources []netip.Prefix
+	Timeout        time.Duration
+}
+
+// AuthoritativeStats counts authoritative server outcomes.
+type AuthoritativeStats struct {
+	Hits      uint64
+	Forwarded uint64
+	NXDomain  uint64
+	Rejected  uint64
+	Errors    uint64
+}
+
+// AuthoritativeServer is a UDP+TCP DNS server that answers names under its
+// authoritative suffix from a static record table and forwards everything
+// else to configured upstreams.
+type AuthoritativeServer struct {
+	opts    AuthoritativeOptions
+	suffix  string
+	records map[string]netip.Addr
+	timeout time.Duration
+
+	udpConn net.PacketConn
+	tcpLn   net.Listener
+
+	hits      atomic.Uint64
+	forwarded atomic.Uint64
+	nxdomain  atomic.Uint64
+	rejected  atomic.Uint64
+	errCount  atomic.Uint64
+
+	closeOnce sync.Once
+	wg        sync.WaitGroup
+}
+
+// normalizeSuffix lowercases the zone name, strips trailing dots and falls
+// back to "woobeat" when empty.
+func normalizeSuffix(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimRight(s, ".")
+	if s == "" {
+		return "woobeat"
+	}
+	return s
+}
+
+// normalizeRecords lowercases keys and registers each record under both its
+// short name and its FQDN form within suffix.
+func normalizeRecords(suffix string, in map[string]netip.Addr) map[string]netip.Addr {
+	out := make(map[string]netip.Addr, len(in)*2)
+	for k, addr := range in {
+		name := strings.ToLower(strings.TrimSpace(k))
+		name = strings.TrimRight(name, ".")
+		if name == "" {
+			continue
+		}
+		out[name] = addr
+		if name == suffix {
+			continue
+		}
+		if strings.HasSuffix(name, "."+suffix) {
+			short := strings.TrimSuffix(name, "."+suffix)
+			if short != "" {
+				out[short] = addr
+			}
+		} else {
+			out[name+"."+suffix] = addr
+		}
+	}
+	return out
+}
+
+// zoneShortName reports whether qname lies in the suffix zone and returns the
+// short name relative to it (empty for the zone apex).
+func zoneShortName(qname, suffix string) (string, bool) {
+	if qname == suffix {
+		return "", true
+	}
+	if strings.HasSuffix(qname, "."+suffix) {
+		return strings.TrimSuffix(qname, "."+suffix), true
+	}
+	return "", false
+}
+
+// NewAuthoritativeServer binds UDP and TCP listeners on opts.Listen and starts serving.
+func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, error) {
+	if strings.TrimSpace(opts.Listen) == "" {
+		return nil, errors.New("dns: authoritative server: empty listen address")
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	suffix := normalizeSuffix(opts.Suffix)
+	udpConn, err := net.ListenPacket("udp", opts.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("dns authoritative listen udp %s: %w", opts.Listen, err)
+	}
+	// Bind TCP on the exact port UDP bound (important when port 0 is used in tests).
+	tcpAddr := udpConn.LocalAddr().String()
+	tcpLn, err := net.Listen("tcp", tcpAddr)
+	if err != nil {
+		_ = udpConn.Close()
+		return nil, fmt.Errorf("dns authoritative listen tcp %s: %w", tcpAddr, err)
+	}
+	s := &AuthoritativeServer{
+		opts:    opts,
+		suffix:  suffix,
+		records: normalizeRecords(suffix, opts.Records),
+		timeout: timeout,
+		udpConn: udpConn,
+		tcpLn:   tcpLn,
+	}
+	s.wg.Add(2)
+	go s.serveUDP()
+	go s.serveTCP()
+	return s, nil
+}
+
+// ListenAddr returns the bound UDP/TCP listen address (host:port).
+func (s *AuthoritativeServer) ListenAddr() string {
+	return s.udpConn.LocalAddr().String()
+}
+
+// Stats returns a snapshot of the server's atomic counters.
+func (s *AuthoritativeServer) Stats() AuthoritativeStats {
+	return AuthoritativeStats{
+		Hits:      s.hits.Load(),
+		Forwarded: s.forwarded.Load(),
+		NXDomain:  s.nxdomain.Load(),
+		Rejected:  s.rejected.Load(),
+		Errors:    s.errCount.Load(),
+	}
+}
+
+// Close stops both listeners and waits for active handlers to finish.
+func (s *AuthoritativeServer) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		err1 := s.udpConn.Close()
+		err2 := s.tcpLn.Close()
+		s.wg.Wait()
+		if err1 != nil {
+			err = err1
+		} else {
+			err = err2
+		}
+	})
+	return err
+}
+
+func (s *AuthoritativeServer) serveUDP() {
+	defer s.wg.Done()
+	buf := make([]byte, 4096)
+	for {
+		n, peer, err := s.udpConn.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		req := make([]byte, n)
+		copy(req, buf[:n])
+		src, _ := netAddrIP(peer)
+		s.wg.Add(1)
+		go func(q []byte, dst net.Addr, src netip.Addr) {
+			defer s.wg.Done()
+			reply := s.handleQuery(q, src)
+			if len(reply) > 0 {
+				_, _ = s.udpConn.WriteTo(reply, dst)
+			}
+		}(req, peer, src)
+	}
+}
+
+func (s *AuthoritativeServer) serveTCP() {
+	defer s.wg.Done()
+	for {
+		conn, err := s.tcpLn.Accept()
+		if err != nil {
+			return
+		}
+		s.wg.Add(1)
+		go func(c net.Conn) {
+			defer s.wg.Done()
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(s.timeout * 2))
+			var lenBuf [2]byte
+			if _, err := io.ReadFull(c, lenBuf[:]); err != nil {
+				return
+			}
+			n := int(binary.BigEndian.Uint16(lenBuf[:]))
+			if n <= 0 || n > 65535 {
+				return
+			}
+			req := make([]byte, n)
+			if _, err := io.ReadFull(c, req); err != nil {
+				return
+			}
+			src, _ := netAddrIP(c.RemoteAddr())
+			reply := s.handleQuery(req, src)
+			if len(reply) == 0 || len(reply) > 65535 {
+				return
+			}
+			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply)))
+			_, _ = c.Write(lenBuf[:])
+			_, _ = c.Write(reply)
+		}(conn)
+	}
+}
+
+func netAddrIP(a net.Addr) (netip.Addr, bool) {
+	switch v := a.(type) {
+	case *net.UDPAddr:
+		ip, ok := netip.AddrFromSlice(v.IP)
+		return ip.Unmap(), ok
+	case *net.TCPAddr:
+		ip, ok := netip.AddrFromSlice(v.IP)
+		return ip.Unmap(), ok
+	}
+	ap, err := netip.ParseAddrPort(a.String())
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ap.Addr().Unmap(), true
+}
+
+func sourceAllowed(src netip.Addr, prefixes []netip.Prefix) bool {
+	if !src.IsValid() {
+		return false
+	}
+	src = src.Unmap()
+	for _, p := range prefixes {
+		if p.Contains(src) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *AuthoritativeServer) servFail(req []byte) []byte {
+	sf, _ := BuildServFail(req)
+	return sf
+}
+
+func (s *AuthoritativeServer) handleQuery(req []byte, src netip.Addr) []byte {
+	if len(s.opts.AllowedSources) > 0 && !sourceAllowed(src, s.opts.AllowedSources) {
+		s.rejected.Add(1)
+		return nil
+	}
+	qname, _, _, err := ParseQuery(req)
+	if err != nil {
+		s.errCount.Add(1)
+		return s.servFail(req)
+	}
+	if short, ok := zoneShortName(qname, s.suffix); ok {
+		addr, found := s.records[qname]
+		if !found && short != "" {
+			addr, found = s.records[short]
+		}
+		if !found {
+			s.nxdomain.Add(1)
+			reply, err := BuildNXDomain(req)
+			if err != nil {
+				s.errCount.Add(1)
+				return s.servFail(req)
+			}
+			return reply
+		}
+		s.hits.Add(1)
+		// BuildAnswer returns an empty NOERROR when the record family does not
+		// match the query QTYPE (NODATA).
+		reply, err := BuildAnswer(req, addr, 60)
+		if err != nil {
+			s.errCount.Add(1)
+			return s.servFail(req)
+		}
+		return reply
+	}
+	if len(s.opts.Upstreams) == 0 {
+		s.errCount.Add(1)
+		return s.servFail(req)
+	}
+	s.forwarded.Add(1)
+	for _, up := range s.opts.Upstreams {
+		reply, err := s.forwardUpstream(req, "udp", up.Addr())
+		if err != nil {
+			continue
+		}
+		if isTruncated(reply) {
+			if tcpReply, err := s.forwardUpstream(req, "tcp", up.Addr()); err == nil {
+				reply = tcpReply
+			}
+		}
+		return reply
+	}
+	s.errCount.Add(1)
+	return s.servFail(req)
+}
+
+func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream string) ([]byte, error) {
+	dialer := net.Dialer{Timeout: s.timeout}
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	conn, err := dialer.DialContext(ctx, network, upstream)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+	if network == "tcp" {
+		var lenBuf [2]byte
+		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req)))
+		if _, err := conn.Write(lenBuf[:]); err != nil {
+			return nil, err
+		}
+		if _, err := conn.Write(req); err != nil {
+			return nil, err
+		}
+		if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
+			return nil, err
+		}
+		n := int(binary.BigEndian.Uint16(lenBuf[:]))
+		if n <= 0 || n > 65535 {
+			return nil, fmt.Errorf("invalid tcp dns reply length %d", n)
+		}
+		resp := make([]byte, n)
+		if _, err := io.ReadFull(conn, resp); err != nil {
+			return nil, err
+		}
+		return resp, nil
+	}
+	if _, err := conn.Write(req); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+// AuthoritativeRecords derives short-name records from server peers:
+// peer name -> first allowed-IP address.
+func AuthoritativeRecords(conf *config.Config) map[string]netip.Addr {
+	out := map[string]netip.Addr{}
+	if conf == nil {
+		return out
+	}
+	for _, p := range conf.Peers {
+		name := strings.ToLower(strings.TrimSpace(p.Name))
+		if name == "" || len(p.AllowedIPs.Prefixes()) == 0 {
+			continue
+		}
+		out[name] = p.AllowedIPs.Prefixes()[0].Addr().Unmap()
+	}
+	return out
+}

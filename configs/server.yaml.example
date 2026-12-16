@@ -1,0 +1,41 @@
+# Sample labctl server configuration (egress node, Linux only).
+# Copy to configs/server.yaml (gitignored) and fill in real keys.
+# Every key below is the same disposable all-zero placeholder: a valid
+# 32-byte base64 key, never a real identity.
+
+# mode: server selects egress-node behaviour. Omit it (or "client") for
+# the normal client config in configs/sample.yaml.example.
+mode: server
+
+interface:
+  addresses: [10.191.0.1/24] # the server's own tunnel address; clients reach DNS and the egress path here
+  private-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= # placeholder 32-byte base64 key — replace with a real secret (file stays 0600)
+  listen-port: 51820 # required in server mode: peers are passive and dial in to this fixed UDP port; 0 (kernel-chosen) would leave clients with no known port to reach
+  carrier: kernel # only kernel is supported for a server (Linux); darwin server mode is unsupported and never falls back to userspace
+  mtu: 1420 # tunnel MTU (default 1420; range 1280-9000)
+
+server:
+  egress: eth0 # replace with your outbound interface name; tunnel traffic is masqueraded out of it
+  upstream-dns: ["1.1.1.1:53"] # non-authoritative queries are forwarded here (host:port)
+  dns-suffix: woobeat # authoritative zone: <peer name>.woobeat answers from this server's tunnel IP :53
+
+peers:
+  # Peer entries are passive endpoints: the server never dials out, so
+  # there is deliberately no endpoint field — each client initiates the
+  # handshake to this server's public address:51820 instead.
+  # name becomes a DNS name under server.dns-suffix: "alice" below is
+  # answered as alice.woobeat -> 10.191.0.2 by the server at 10.191.0.1:53.
+  # allowed-ips holds exactly one /32 per peer: it is that peer's single
+  # tunnel IP, which is also its WireGuard cryptokey source binding, its
+  # DNS answer, and the key the peer-isolation drop rules match on. A
+  # broader prefix would let one peer claim another peer's address.
+  - name: alice
+    public-key: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= # placeholder 32-byte base64 key — replace with alice's real public key
+    allowed-ips: [10.191.0.2/32]
+  - name: bob
+    public-key: AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM= # placeholder 32-byte base64 key — replace with bob's real public key
+    allowed-ips: [10.191.0.3/32]
+
+# There is intentionally no top-level dns: or rules: section here: those
+# are client-mode settings (split-DNS forwarder / routing rules). Server
+# DNS is the server: section above, and server-mode configs reject them.

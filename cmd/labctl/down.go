@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -50,6 +51,25 @@ func cmdDown(args []string) int {
 		status = 1
 	}
 	if err := wg.RemoveState(); err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+		status = 1
+	}
+	// A server tunnel may share this host under its own state file; clean it
+	// up too when present. A live srv process handles its own teardown via
+	// the signal path above, so only leftovers are handled here.
+	if serverState, err := wg.LoadServerState(); err == nil {
+		cleanErr := wg.CleanupLeftovers(serverState, os.Stdout)
+		if cleanErr != nil {
+			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", cleanErr)
+			status = 1
+		}
+		if err := wg.RemoveServerState(); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+			status = 1
+		} else if cleanErr == nil {
+			fmt.Printf("labctl: removed server leftovers (interface %s)\n", serverState.Interface)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
 		status = 1
 	}
