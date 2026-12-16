@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -285,5 +286,47 @@ func TestApplySnapshotWidensServerPeerWithTunnelDestinationCIDRs(t *testing.T) {
 	}
 	if len(peer.AllowedIPs.Prefixes()) != 2 {
 		t.Errorf("poll peer allowed-ips = %v, want 2", peer.AllowedIPs.Prefixes())
+	}
+}
+
+func TestEndpointCandidateStrings(t *testing.T) {
+	got := endpointCandidateStrings([]netip.AddrPort{
+		netip.MustParseAddrPort("192.168.1.10:51820"),
+		netip.MustParseAddrPort("10.0.0.5:51820"),
+		netip.MustParseAddrPort("192.168.1.10:51820"),
+		{},
+	})
+	want := []string{"10.0.0.5:51820", "192.168.1.10:51820"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("endpointCandidateStrings = %v, want %v", got, want)
+	}
+	if got := endpointCandidateStrings(nil); len(got) != 0 {
+		t.Fatalf("endpointCandidateStrings(nil) = %v, want empty", got)
+	}
+}
+
+func TestEndpointsChangedAndSame(t *testing.T) {
+	base := []string{"192.168.1.10:51820", "10.0.0.5:51820"}
+	reordered := []string{" 10.0.0.5:51820 ", "192.168.1.10:51820", "10.0.0.5:51820"}
+	if !sameEndpointList(base, reordered) {
+		t.Fatal("reordered/duplicate list must compare equal")
+	}
+	if endpointsChanged(base, reordered) {
+		t.Fatal("reordered identical set reported as changed")
+	}
+	if !endpointsChanged(base, []string{"10.0.0.5:51820"}) {
+		t.Fatal("removed candidate must be detected as changed")
+	}
+	if !endpointsChanged(base, []string{"10.0.0.5:51820", "192.168.1.10:51821"}) {
+		t.Fatal("changed port must be detected as changed")
+	}
+	if !endpointsChanged(base, []string{"10.0.0.5:51820", "192.168.1.10:51820", "172.16.0.2:51820"}) {
+		t.Fatal("added candidate must be detected as changed")
+	}
+	if endpointsChanged(nil, []string{"", "  "}) {
+		t.Fatal("empty lists must compare equal")
+	}
+	if !endpointsChanged(nil, []string{"10.0.0.5:51820"}) {
+		t.Fatal("first non-empty report must be detected as changed")
 	}
 }

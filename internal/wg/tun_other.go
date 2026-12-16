@@ -5,6 +5,7 @@ package wg
 import (
 	"errors"
 	"io"
+	"net/netip"
 
 	"woobeat/internal/config"
 )
@@ -31,6 +32,12 @@ func (t *Tunnel) Carrier() config.Carrier { return "" }
 
 // RouteCount is always zero on platforms without a TUN implementation.
 func (t *Tunnel) RouteCount() int { return 0 }
+
+// ListenPort is always zero on platforms without a TUN implementation.
+func (t *Tunnel) ListenPort() int { return 0 }
+
+// EndpointCandidates is always nil on platforms without a TUN implementation.
+func (t *Tunnel) EndpointCandidates() []netip.AddrPort { return nil }
 
 // Close does nothing on platforms without a TUN implementation.
 func (t *Tunnel) Close() error { return nil }

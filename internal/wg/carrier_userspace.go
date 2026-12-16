@@ -37,6 +37,7 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 	if err != nil {
 		return st, err
 	}
+	st.ListenPort = parseListenPort(raw)
 	var cur *PeerStats
 	for _, line := range strings.Split(raw, "\n") {
 		k, v, ok := strings.Cut(line, "=")

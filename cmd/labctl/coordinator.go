@@ -6,11 +6,57 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )
+
+// endpointCandidateStrings renders candidate endpoints as sorted,
+// deduplicated "ip:port" strings so reporting and change detection are
+// deterministic.
+func endpointCandidateStrings(candidates []netip.AddrPort) []string {
+	out := make([]string, 0, len(candidates))
+	for _, ap := range candidates {
+		if !ap.IsValid() {
+			continue
+		}
+		out = append(out, ap.String())
+	}
+	return normalizeEndpointStrings(out)
+}
+
+// normalizeEndpointStrings trims, drops blanks, deduplicates and sorts a
+// reported endpoint list. The returned slice is always non-nil.
+func normalizeEndpointStrings(eps []string) []string {
+	out := make([]string, 0, len(eps))
+	seen := make(map[string]struct{}, len(eps))
+	for _, ep := range eps {
+		ep = strings.TrimSpace(ep)
+		if ep == "" {
+			continue
+		}
+		if _, dup := seen[ep]; dup {
+			continue
+		}
+		seen[ep] = struct{}{}
+		out = append(out, ep)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// sameEndpointList reports whether two endpoint lists describe the same set.
+func sameEndpointList(a, b []string) bool {
+	return slices.Equal(normalizeEndpointStrings(a), normalizeEndpointStrings(b))
+}
+
+// endpointsChanged reports whether the current candidate list differs from
+// the last successfully reported one.
+func endpointsChanged(last, current []string) bool {
+	return !sameEndpointList(last, current)
+}
 
 // loadBootstrapTokenHashes reads one bootstrap token per line, trims
 // whitespace, skips blank lines and # comments, and returns sha256 hashes in

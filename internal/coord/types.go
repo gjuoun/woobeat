@@ -17,9 +17,10 @@ var (
 
 // Node is a registered peer in the coordination snapshot.
 type Node struct {
-	Name      string `json:"name"`
-	PublicKey string `json:"public_key"`
-	AllowedIP string `json:"allowed_ip"`
+	Name      string   `json:"name"`
+	PublicKey string   `json:"public_key"`
+	AllowedIP string   `json:"allowed_ip"`
+	Endpoints []string `json:"endpoints,omitempty"`
 }
 
 // ServerInfo describes the coordination server in a snapshot.
@@ -56,6 +57,10 @@ type RegistryConfig struct {
 	ServerEndpoint  string
 	DNSSuffix       string
 	StatePath       string
+	// ExposeEndpoints controls whether stored node endpoint candidates appear
+	// in snapshots. Endpoints are always persisted; when false they are
+	// omitted from every snapshot.
+	ExposeEndpoints bool
 }
 
 // NormalizeName lowercases and trims s, then validates it as a DNS label:

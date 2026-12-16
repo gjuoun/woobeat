@@ -110,6 +110,7 @@ func (k *kernelCarrier) Status() (CarrierStatus, error) {
 		return st, err
 	}
 	st.FirewallMark = dev.FirewallMark
+	st.ListenPort = dev.ListenPort
 	for _, p := range dev.Peers {
 		st.Peers = append(st.Peers, PeerStats{
 			PublicKey:     p.PublicKey.String(),

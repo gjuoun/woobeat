@@ -50,7 +50,11 @@ type CarrierStatus struct {
 	Interface    string
 	Carrier      config.Carrier
 	FirewallMark int
-	Peers        []PeerStats
+	// ListenPort is the actual UDP port the WireGuard device is listening on.
+	// It differs from the configured listen-port when the config allows 0
+	// (kernel/userspace pick an ephemeral port); 0 means unknown/unavailable.
+	ListenPort int
+	Peers      []PeerStats
 }
 
 // Carrier abstracts the WireGuard data plane (Linux kernel wireguard.ko vs

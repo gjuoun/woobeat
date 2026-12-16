@@ -379,6 +379,8 @@ type CoordinatorConfig struct {
 	NodeTokenFile      string
 	CacheFile          string
 	TLSFingerprint     string
+	// AdvertiseEndpoints opts in to reporting this node's candidate endpoints.
+	AdvertiseEndpoints bool
 }
 
 // CoordConfig carries the fields a server coordinator listener uses.
@@ -386,6 +388,8 @@ type CoordConfig struct {
 	Listen              string
 	BootstrapTokensFile string
 	StateFile           string
+	// ExposeEndpoints opts in to including stored node endpoints in snapshots.
+	ExposeEndpoints bool
 }
 
 // RuleAction is what a matched rule does with the traffic.

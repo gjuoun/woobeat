@@ -42,6 +42,9 @@ func NewHandler(reg *Registry, opts HandlerOptions) http.Handler {
 type registerRequest struct {
 	Name      string `json:"name"`
 	PublicKey string `json:"public_key"`
+	// Endpoints is accepted for forward compatibility; the registration path
+	// does not populate node endpoints. Clients report them via PUT /v1/endpoints.
+	Endpoints []string `json:"endpoints,omitempty"`
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +67,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleSnapshot(w, r)
+	case "/v1/endpoints":
+		if r.Method != http.MethodPut {
+			methodNotAllowed(w, http.MethodPut)
+			return
+		}
+		h.handleEndpoints(w, r)
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	}
@@ -132,6 +141,51 @@ func (h *handler) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+type endpointsRequest struct {
+	Endpoints []string `json:"endpoints"`
+}
+
+const maxEndpointsBody = 8 << 10
+
+func (h *handler) handleEndpoints(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	sum := sha256.Sum256([]byte(token))
+	node, ok := h.reg.Authenticate(sum[:])
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxEndpointsBody)
+	var req endpointsRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := ensureEOF(dec); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+
+	// The handler only updates the node bound to the presented token; node
+	// names in a request body are not honoured.
+	updated, err := h.reg.SetNodeEndpoints(node.Name, req.Endpoints)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid endpoints"})
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Updated bool  `json:"updated"`
+		Version int64 `json:"version"`
+	}{Updated: updated, Version: h.reg.Version()})
 }
 
 func bearerToken(header string) (string, bool) {

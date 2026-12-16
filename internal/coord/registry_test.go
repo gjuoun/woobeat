@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -282,7 +283,7 @@ func TestPersistenceReload(t *testing.T) {
 		t.Fatalf("reloaded version = %d, want %d", r2.Version(), before.Version)
 	}
 	after := r2.Snapshot()
-	if after.Version != before.Version || len(after.Peers) != 1 || after.Peers[0] != before.Peers[0] || after.DNS["alice"] != "10.0.0.2" {
+	if after.Version != before.Version || len(after.Peers) != 1 || after.Peers[0].Name != before.Peers[0].Name || after.Peers[0].PublicKey != before.Peers[0].PublicKey || after.Peers[0].AllowedIP != before.Peers[0].AllowedIP || after.DNS["alice"] != "10.0.0.2" {
 		t.Fatalf("reloaded snapshot = %+v, want %+v", after, before)
 	}
 	if node, ok := r2.Authenticate(credHash(a.NodeToken)); !ok || node.Name != "alice" {
@@ -538,5 +539,164 @@ func TestConcurrentRegister(t *testing.T) {
 			t.Fatalf("duplicate IP allocated: %s", p.AllowedIP)
 		}
 		seen[p.AllowedIP] = true
+	}
+}
+
+func TestSetNodeEndpointsValidationAndVersion(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	if _, err := r.Register("bob", "pub-b", hashOf("b2")); err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
+	before := r.Version()
+
+	changed, err := r.SetNodeEndpoints("Alice", []string{
+		"192.168.1.20:51820",
+		"10.1.2.3:51820",
+		"192.168.1.20:51820",
+	})
+	if err != nil || !changed {
+		t.Fatalf("SetNodeEndpoints = %v, %v; want changed", changed, err)
+	}
+	if r.Version() != before+1 {
+		t.Fatalf("version = %d, want %d", r.Version(), before+1)
+	}
+
+	// Same set (duplicates and reordering) must not bump the version.
+	changed, err = r.SetNodeEndpoints("alice", []string{
+		"10.1.2.3:51820",
+		"192.168.1.20:51820",
+	})
+	if err != nil || changed {
+		t.Fatalf("repeat SetNodeEndpoints = %v, %v; want unchanged", changed, err)
+	}
+	if r.Version() != before+1 {
+		t.Fatalf("version after repeat = %d, want %d", r.Version(), before+1)
+	}
+
+	// Clearing endpoints is a change; clearing again is not.
+	changed, err = r.SetNodeEndpoints("alice", nil)
+	if err != nil || !changed {
+		t.Fatalf("clear SetNodeEndpoints = %v, %v; want changed", changed, err)
+	}
+	clearVersion := r.Version()
+	changed, err = r.SetNodeEndpoints("alice", []string{})
+	if err != nil || changed || r.Version() != clearVersion {
+		t.Fatalf("repeat clear = %v, %v version=%d; want unchanged", changed, err, r.Version())
+	}
+
+	// Link-local is allowed.
+	if changed, err := r.SetNodeEndpoints("alice", []string{"169.254.10.1:51820"}); err != nil || !changed {
+		t.Fatalf("link-local SetNodeEndpoints = %v, %v; want accepted", changed, err)
+	}
+	ver := r.Version()
+
+	tooMany := make([]string, 17)
+	for i := range tooMany {
+		tooMany[i] = "10.2.0." + strconv.Itoa(i+1) + ":51820"
+	}
+	bad := []struct {
+		name string
+		eps  []string
+	}{
+		{"loopback", []string{"127.0.0.1:51820"}},
+		{"unspecified", []string{"0.0.0.0:51820"}},
+		{"multicast", []string{"224.0.0.1:51820"}},
+		{"broadcast", []string{"255.255.255.255:51820"}},
+		{"no port", []string{"192.168.1.2"}},
+		{"port zero", []string{"192.168.1.2:0"}},
+		{"empty", []string{""}},
+		{"garbage", []string{"not-an-address"}},
+		{"too many", tooMany},
+	}
+	for _, tt := range bad {
+		if changed, err := r.SetNodeEndpoints("alice", tt.eps); err == nil || changed {
+			t.Errorf("%s: SetNodeEndpoints = %v, %v; want error", tt.name, changed, err)
+		}
+		if r.Version() != ver {
+			t.Fatalf("%s bumped version to %d, want %d", tt.name, r.Version(), ver)
+		}
+	}
+	if changed, err := r.SetNodeEndpoints("missing", []string{"192.168.1.2:51820"}); err == nil || changed {
+		t.Fatalf("missing node SetNodeEndpoints = %v, %v; want error", changed, err)
+	}
+}
+
+func TestNodeEndpointsExposeAndPersistence(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if changed, err := r.SetNodeEndpoints("alice", []string{
+		"192.168.1.20:51820",
+		"10.1.2.3:51820",
+	}); err != nil || !changed {
+		t.Fatalf("SetNodeEndpoints = %v, %v", changed, err)
+	}
+
+	// Default ExposeEndpoints=false: stored but omitted from snapshot.
+	hidden := r.Snapshot()
+	if len(hidden.Peers) != 1 || len(hidden.Peers[0].Endpoints) != 0 {
+		t.Fatalf("hidden snapshot endpoints = %+v, want omitted", hidden.Peers)
+	}
+	// Stored state still carries the endpoints.
+	data, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if !strings.Contains(string(data), "192.168.1.20:51820") {
+		t.Fatalf("state file missing stored endpoints: %s", data)
+	}
+
+	// Reload without expose: still hidden; reload with expose: visible sorted.
+	r2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload hidden: %v", err)
+	}
+	if eps := r2.Snapshot().Peers[0].Endpoints; len(eps) != 0 {
+		t.Fatalf("reloaded hidden endpoints = %v, want none", eps)
+	}
+	cfg.ExposeEndpoints = true
+	r3, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload exposed: %v", err)
+	}
+	eps := r3.Snapshot().Peers[0].Endpoints
+	want := []string{"10.1.2.3:51820", "192.168.1.20:51820"}
+	if len(eps) != len(want) || eps[0] != want[0] || eps[1] != want[1] {
+		t.Fatalf("exposed endpoints = %v, want %v", eps, want)
+	}
+}
+
+func TestLoadOldStateWithoutEndpoints(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	cfg.ExposeEndpoints = true
+	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	// Old Wave3 state: node records have no endpoints field at all.
+	old := `{"version":1,"next_ip":"10.0.0.3","nodes":[{"name":"alice","public_key":"pub-a","allowed_ip":"10.0.0.2"}],"bootstrap_hashes":[],"cred_hashes":[]}`
+	if err := os.WriteFile(cfg.StatePath, []byte(old), 0o600); err != nil {
+		t.Fatalf("write old state: %v", err)
+	}
+	r, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("NewRegistry old state: %v", err)
+	}
+	snap := r.Snapshot()
+	if len(snap.Peers) != 1 || snap.Peers[0].Name != "alice" || len(snap.Peers[0].Endpoints) != 0 {
+		t.Fatalf("snapshot = %+v, want alice with no endpoints", snap.Peers)
+	}
+	if changed, err := r.SetNodeEndpoints("alice", []string{"192.168.1.20:51820"}); err != nil || !changed {
+		t.Fatalf("SetNodeEndpoints after old load = %v, %v", changed, err)
+	}
+	if got := r.Snapshot().Peers[0].Endpoints; len(got) != 1 || got[0] != "192.168.1.20:51820" {
+		t.Fatalf("endpoints after update = %v", got)
 	}
 }

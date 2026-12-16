@@ -5,6 +5,7 @@ package wg
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"time"
@@ -131,6 +132,54 @@ func (t *Tunnel) Status() (CarrierStatus, error) {
 		return CarrierStatus{}, nil
 	}
 	return t.carrier.Status()
+}
+
+// ListenPort returns the actual UDP port the WireGuard device is bound to.
+// It reports 0 when the carrier is unavailable or Status fails; this method is
+// for metadata/observability only and intentionally does not return an error.
+func (t *Tunnel) ListenPort() int {
+	if t.carrier == nil {
+		return 0
+	}
+	st, err := t.carrier.Status()
+	if err != nil {
+		return 0
+	}
+	return st.ListenPort
+}
+
+// EndpointCandidates enumerates the local unicast addresses paired with the
+// live WireGuard listen port. It returns nil if the port or interfaces are
+// unknown; reporting callers treat nil as "nothing to advertise".
+func (t *Tunnel) EndpointCandidates() []netip.AddrPort {
+	port := t.ListenPort()
+	if port <= 0 {
+		return nil
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var ips []netip.Addr
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			switch v := a.(type) {
+			case *net.IPNet:
+				if ip, ok := netip.AddrFromSlice(v.IP); ok {
+					ips = append(ips, ip)
+				}
+			case *net.IPAddr:
+				if ip, ok := netip.AddrFromSlice(v.IP); ok {
+					ips = append(ips, ip)
+				}
+			}
+		}
+	}
+	return EndpointCandidates(ips, port)
 }
 
 // Routes returns the CIDRs routed through the tunnel.

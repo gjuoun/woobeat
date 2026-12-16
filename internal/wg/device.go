@@ -90,6 +90,23 @@ func UAPIFromConfig(conf *config.Config) string {
 	return b.String()
 }
 
+// parseListenPort extracts the live listen_port from a wireguard-go IpcGet
+// dump. Missing, malformed, out-of-range, or zero values yield 0 (unknown).
+func parseListenPort(get string) int {
+	for _, line := range strings.Split(get, "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || k != "listen_port" {
+			continue
+		}
+		port, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || port <= 0 || port > 65535 {
+			return 0
+		}
+		return port
+	}
+	return 0
+}
+
 // uapiPeerUpdates renders the incremental wireguard-go UAPI text for changing
 // the peer set from existingHex to peers. It mirrors UAPIFromConfig's hex key
 // encoding, but omits device-level lines (private_key/listen_port) and peer
