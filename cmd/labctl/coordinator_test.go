@@ -1,0 +1,289 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"woobeat/internal/config"
+	"woobeat/internal/coord"
+)
+
+func mustPrefix(t *testing.T, s string) netip.Prefix {
+	t.Helper()
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		t.Fatalf("parse prefix %q: %v", s, err)
+	}
+	return p
+}
+
+func mustPrefixList(t *testing.T, s string) config.PrefixList {
+	t.Helper()
+	list, err := config.NewPrefixList([]netip.Prefix{mustPrefix(t, s)})
+	if err != nil {
+		t.Fatalf("prefix list %q: %v", s, err)
+	}
+	return list
+}
+
+func mustAddr(t *testing.T, s string) netip.Addr {
+	t.Helper()
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		t.Fatalf("parse addr %q: %v", s, err)
+	}
+	return a
+}
+
+func testPubKey(b byte) string {
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = b
+	}
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+func testSnapshot() coord.Snapshot {
+	return coord.Snapshot{
+		Version: 7,
+		Server: coord.ServerInfo{
+			PublicKey:  testPubKey(2),
+			Endpoint:   "198.51.100.1:51820",
+			TunnelAddr: "10.191.0.1",
+			Pool:       "10.191.0.0/24",
+			DNSSuffix:  "woobeat",
+		},
+		Peers: []coord.Node{
+			{Name: "alice", PublicKey: testPubKey(3), AllowedIP: "10.191.0.2"},
+			{Name: "bob", PublicKey: testPubKey(4), AllowedIP: "10.191.0.3"},
+		},
+		DNS: map[string]string{
+			"alice": "10.191.0.2",
+			"bob":   "10.191.0.3",
+			"bad":   "not-an-ip",
+		},
+	}
+}
+
+func TestApplySnapshotMatchesByPublicKeyBeforeName(t *testing.T) {
+	conf := &config.Config{DNS: &config.DNSConfig{}}
+	snap := testSnapshot()
+
+	// ownName points at alice, but the public key belongs to bob: the key wins.
+	if err := applySnapshotToConfig(conf, snap, testPubKey(4), "alice"); err != nil {
+		t.Fatalf("applySnapshotToConfig: %v", err)
+	}
+
+	addrs := conf.Addresses.Prefixes()
+	if len(addrs) != 1 || addrs[0] != mustPrefix(t, "10.191.0.3/24") {
+		t.Fatalf("Addresses = %v, want [10.191.0.3/24]", addrs)
+	}
+	if len(conf.Peers) != 1 {
+		t.Fatalf("Peers = %d, want 1", len(conf.Peers))
+	}
+	server := conf.Peers[0]
+	if server.PublicKey.String() != testPubKey(2) {
+		t.Errorf("server public key = %q, want %q", server.PublicKey, testPubKey(2))
+	}
+	if server.Endpoint.String() != "198.51.100.1:51820" {
+		t.Errorf("server endpoint = %q", server.Endpoint)
+	}
+	allowed := server.AllowedIPs.Prefixes()
+	if len(allowed) != 1 || allowed[0] != mustPrefix(t, "10.191.0.0/24") {
+		t.Errorf("server allowed-ips = %v, want [10.191.0.0/24]", allowed)
+	}
+
+	if conf.DNS.LocalSuffix != "woobeat" {
+		t.Errorf("LocalSuffix = %q, want woobeat", conf.DNS.LocalSuffix)
+	}
+	if conf.DNS.LocalRecords["alice"] != mustAddr(t, "10.191.0.2") || conf.DNS.LocalRecords["bob"] != mustAddr(t, "10.191.0.3") {
+		t.Errorf("LocalRecords = %v", conf.DNS.LocalRecords)
+	}
+	if _, ok := conf.DNS.LocalRecords["bad"]; ok {
+		t.Errorf("LocalRecords kept invalid entry: %v", conf.DNS.LocalRecords)
+	}
+	if len(conf.DNS.TunnelUpstream) != 1 || conf.DNS.TunnelUpstream[0].Host != "10.191.0.1" || conf.DNS.TunnelUpstream[0].Port != 53 {
+		t.Errorf("TunnelUpstream = %v, want [10.191.0.1:53]", conf.DNS.TunnelUpstream)
+	}
+}
+
+func TestApplySnapshotFallsBackToName(t *testing.T) {
+	conf := &config.Config{DNS: &config.DNSConfig{TunnelUpstream: []config.Endpoint{{Host: "1.1.1.1", Port: 53}}}}
+	if err := applySnapshotToConfig(conf, testSnapshot(), testPubKey(9), "alice"); err != nil {
+		t.Fatalf("applySnapshotToConfig: %v", err)
+	}
+	addrs := conf.Addresses.Prefixes()
+	if len(addrs) != 1 || addrs[0] != mustPrefix(t, "10.191.0.2/24") {
+		t.Fatalf("Addresses = %v, want [10.191.0.2/24]", addrs)
+	}
+	// Existing TunnelUpstream must be preserved.
+	if len(conf.DNS.TunnelUpstream) != 1 || conf.DNS.TunnelUpstream[0].Host != "1.1.1.1" {
+		t.Errorf("TunnelUpstream = %v, want existing 1.1.1.1", conf.DNS.TunnelUpstream)
+	}
+}
+
+func TestApplySnapshotMissingSelf(t *testing.T) {
+	conf := &config.Config{}
+	err := applySnapshotToConfig(conf, testSnapshot(), testPubKey(9), "missing")
+	if err == nil {
+		t.Fatal("applySnapshotToConfig succeeded, want error for missing node")
+	}
+	if !strings.Contains(err.Error(), "missing") {
+		t.Errorf("error = %v, want it to name the missing node", err)
+	}
+}
+
+func TestApplySnapshotNilDNSAndBadPool(t *testing.T) {
+	conf := &config.Config{}
+	if err := applySnapshotToConfig(conf, testSnapshot(), testPubKey(3), "alice"); err != nil {
+		t.Fatalf("applySnapshotToConfig with nil DNS: %v", err)
+	}
+	if conf.DNS != nil {
+		t.Errorf("DNS changed from nil: %v", conf.DNS)
+	}
+
+	snap := testSnapshot()
+	snap.Server.Pool = "not-a-prefix"
+	conf = &config.Config{DNS: &config.DNSConfig{}}
+	if err := applySnapshotToConfig(conf, snap, testPubKey(3), "alice"); err == nil {
+		t.Fatal("applySnapshotToConfig accepted a bad server pool")
+	}
+}
+
+func TestPeersFromSnapshotAllNodesHostRoutes(t *testing.T) {
+	snap := testSnapshot()
+	snap.Peers = append(snap.Peers, coord.Node{Name: "carol", PublicKey: testPubKey(5), AllowedIP: "10.191.0.4"})
+	snap.Peers = append(snap.Peers, coord.Node{Name: "broken", PublicKey: "not-base64", AllowedIP: "10.191.0.5"})
+
+	peers := peersFromSnapshot(snap)
+	if len(peers) != 3 {
+		t.Fatalf("peersFromSnapshot len = %d, want 3", len(peers))
+	}
+	want := map[string]string{
+		"alice": "10.191.0.2/32",
+		"bob":   "10.191.0.3/32",
+		"carol": "10.191.0.4/32",
+	}
+	for _, p := range peers {
+		prefixes := p.AllowedIPs.Prefixes()
+		if len(prefixes) != 1 {
+			t.Errorf("peer %q allowed-ips = %v, want one host route", p.Name, prefixes)
+			continue
+		}
+		if got := prefixes[0].String(); got != want[p.Name] {
+			t.Errorf("peer %q allowed-ip = %s, want %s", p.Name, got, want[p.Name])
+		}
+		if prefixes[0].Bits() != 32 {
+			t.Errorf("peer %q prefix bits = %d, want 32", p.Name, prefixes[0].Bits())
+		}
+	}
+}
+
+func TestServerPeerFromSnapshot(t *testing.T) {
+	peer, err := serverPeerFromSnapshot(testSnapshot())
+	if err != nil {
+		t.Fatalf("serverPeerFromSnapshot: %v", err)
+	}
+	if peer.PublicKey.String() != testPubKey(2) {
+		t.Errorf("public key = %q", peer.PublicKey)
+	}
+	if peer.Endpoint.String() != "198.51.100.1:51820" {
+		t.Errorf("endpoint = %q", peer.Endpoint)
+	}
+	if got := peer.AllowedIPs.Prefixes(); len(got) != 1 || got[0] != mustPrefix(t, "10.191.0.0/24") {
+		t.Errorf("allowed-ips = %v", got)
+	}
+}
+
+func TestLocalRecordsFromSnapshotSkipsInvalid(t *testing.T) {
+	snap := coord.Snapshot{DNS: map[string]string{
+		"good":  "10.0.0.2",
+		"bad":   "not-an-ip",
+		"":      "10.0.0.3",
+		"other": " 10.0.0.4 ",
+	}}
+	got := localRecordsFromSnapshot(snap)
+	if len(got) != 2 {
+		t.Fatalf("localRecordsFromSnapshot = %v, want 2 entries", got)
+	}
+	if got["good"] != mustAddr(t, "10.0.0.2") || got["other"] != mustAddr(t, "10.0.0.4") {
+		t.Errorf("localRecordsFromSnapshot = %v", got)
+	}
+}
+
+func TestLoadBootstrapTokenHashes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.txt")
+	body := "# comment line\n\n  token-a  \n\t\n#another\ntoken-b\r\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write tokens: %v", err)
+	}
+	hashes, err := loadBootstrapTokenHashes(path)
+	if err != nil {
+		t.Fatalf("loadBootstrapTokenHashes: %v", err)
+	}
+	if len(hashes) != 2 {
+		t.Fatalf("hashes = %d, want 2", len(hashes))
+	}
+	wantA := sha256.Sum256([]byte("token-a"))
+	wantB := sha256.Sum256([]byte("token-b"))
+	if len(hashes[0]) != sha256.Size || len(hashes[1]) != sha256.Size {
+		t.Fatalf("hash lengths = %d, %d, want %d", len(hashes[0]), len(hashes[1]), sha256.Size)
+	}
+	if string(hashes[0]) != string(wantA[:]) || string(hashes[1]) != string(wantB[:]) {
+		t.Errorf("hashes do not match sha256 of trimmed tokens")
+	}
+}
+
+func TestLoadBootstrapTokenHashesMissingFileNamesPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "absent.txt")
+	_, err := loadBootstrapTokenHashes(path)
+	if err == nil {
+		t.Fatal("loadBootstrapTokenHashes succeeded, want error")
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("error = %v, want it to include path %s", err, path)
+	}
+}
+
+func TestApplySnapshotWidensServerPeerWithTunnelDestinationCIDRs(t *testing.T) {
+	conf := &config.Config{
+		DNS: &config.DNSConfig{},
+		Rules: []config.Rule{
+			{Match: config.RuleMatch{DestinationCIDR: mustPrefixList(t, "198.18.77.0/24")}, Action: config.ActionTunnel},
+			{Match: config.RuleMatch{DestinationCIDR: mustPrefixList(t, "203.0.113.0/24")}, Action: config.ActionDirect},
+		},
+	}
+	if err := applySnapshotToConfig(conf, testSnapshot(), testPubKey(4), "bob"); err != nil {
+		t.Fatalf("applySnapshotToConfig: %v", err)
+	}
+	if len(conf.Peers) != 1 {
+		t.Fatalf("Peers = %d, want 1", len(conf.Peers))
+	}
+	allowed := conf.Peers[0].AllowedIPs.Prefixes()
+	if len(allowed) != 2 {
+		t.Fatalf("server allowed-ips = %v, want pool + egress CIDR", allowed)
+	}
+	set := map[netip.Prefix]bool{}
+	for _, p := range allowed {
+		set[p] = true
+	}
+	if !set[mustPrefix(t, "10.191.0.0/24")] || !set[mustPrefix(t, "198.18.77.0/24")] {
+		t.Errorf("server allowed-ips = %v, want [10.191.0.0/24 198.18.77.0/24]", allowed)
+	}
+	if set[mustPrefix(t, "203.0.113.0/24")] {
+		t.Errorf("server allowed-ips = %v, direct rule CIDR must not be widened", allowed)
+	}
+	// The poll path must agree with bring-up.
+	peer, err := serverPeerFromSnapshotWithRoutes(testSnapshot(), tunnelDestinationCIDRs(conf))
+	if err != nil {
+		t.Fatalf("serverPeerFromSnapshotWithRoutes: %v", err)
+	}
+	if len(peer.AllowedIPs.Prefixes()) != 2 {
+		t.Errorf("poll peer allowed-ips = %v, want 2", peer.AllowedIPs.Prefixes())
+	}
+}

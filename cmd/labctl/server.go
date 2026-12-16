@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"woobeat/internal/config"
+	"woobeat/internal/coord"
 	"woobeat/internal/wg"
 )
 
@@ -44,7 +50,76 @@ func cmdSrv(args []string) int {
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(signals)
 
-	tunnel, err := wg.BringUpServer(conf, os.Stdout)
+	effectiveConf := conf
+	var registry *coord.Registry
+	var coordCfg *config.CoordConfig
+	if conf.Server != nil && conf.Server.Coord != nil {
+		coordCfg = conf.Server.Coord
+		addrs := conf.Addresses.Prefixes()
+		if len(addrs) == 0 {
+			fmt.Fprintln(os.Stderr, "labctl: srv: coordinator: config has no interface address")
+			return 1
+		}
+		poolStr := conf.Server.Pool
+		if poolStr == "" {
+			poolStr = addrs[0].Masked().String()
+		}
+		pool, err := netip.ParsePrefix(poolStr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator pool %q: %v\n", poolStr, err)
+			return 1
+		}
+		publicKey, err := wg.DerivePublicKey(conf.PrivateKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: derive public key: %v\n", err)
+			return 1
+		}
+		reg, err := coord.NewRegistry(coord.RegistryConfig{
+			Pool:            pool,
+			ServerAddr:      addrs[0].Addr(),
+			ServerPublicKey: publicKey.String(),
+			ServerEndpoint:  conf.Server.PublicEndpoint,
+			DNSSuffix:       conf.Server.DNSSuffix,
+			StatePath:       coordCfg.StateFile,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			return 1
+		}
+		hashes, err := loadBootstrapTokenHashes(coordCfg.BootstrapTokensFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			return 1
+		}
+		if err := reg.AddBootstrapHashes(hashes); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			return 1
+		}
+
+		var effective []config.Peer
+		if snap := reg.Snapshot(); len(snap.Peers) > 0 {
+			effective = peersFromSnapshot(snap)
+		} else {
+			for _, p := range conf.Peers {
+				prefixes := p.AllowedIPs.Prefixes()
+				if len(prefixes) == 0 {
+					fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: peer %q has no allowed-ips\n", p.Name)
+					return 1
+				}
+				if err := reg.ImportNode(p.Name, p.PublicKey.String(), prefixes[0].Addr()); err != nil {
+					fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: import peer %q: %v\n", p.Name, err)
+					return 1
+				}
+			}
+			effective = conf.Peers
+		}
+		confCopy := *conf
+		confCopy.Peers = effective
+		effectiveConf = &confCopy
+		registry = reg
+	}
+
+	tunnel, err := wg.BringUpServer(effectiveConf, os.Stdout)
 	if err != nil {
 		if errors.Is(err, wg.ErrNeedsRoot) {
 			fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s srv -c %s\n", os.Args[0], *confPath)
@@ -54,9 +129,47 @@ func cmdSrv(args []string) int {
 		return 1
 	}
 
+	var coordServer *http.Server
+	var coordListener net.Listener
+	if registry != nil && coordCfg != nil {
+		listenIP, err := coordListenIP(coordCfg.Listen)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			_ = tunnel.Close()
+			return 1
+		}
+		certFile, keyFile, fingerprint, err := coord.EnsureTLSFiles(coordCfg.StateFile, listenIP)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator TLS: %v\n", err)
+			_ = tunnel.Close()
+			return 1
+		}
+		fmt.Printf("labctl: coordinator https://%s (cert-sha256 %s)\n", coordCfg.Listen, fingerprint)
+		ln, err := net.Listen("tcp", coordCfg.Listen)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator listen %s: %v\n", coordCfg.Listen, err)
+			_ = tunnel.Close()
+			return 1
+		}
+		coordListener = ln
+		handler := coord.NewHandler(registry, coord.HandlerOptions{OnChange: func(s coord.Snapshot) {
+			if err := tunnel.UpdatePeers(peersFromSnapshot(s)); err != nil {
+				fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+			}
+		}})
+		coordServer = coord.NewCoordServer(coordCfg.Listen, handler)
+		go func() {
+			// ErrServerClosed is the normal shutdown result; any other error
+			// means the listener failed and is worth reporting.
+			if err := coordServer.ServeTLS(ln, certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintf(os.Stderr, "labctl: coordinator serve: %v\n", err)
+			}
+		}()
+	}
+
 	// Contract lines: scripts parse these to learn the interface and carrier.
 	fmt.Printf("labctl: interface %s up (addr %s, %d peers)\n",
-		tunnel.Interface(), conf.Addresses[0], tunnel.PeerCount())
+		tunnel.Interface(), effectiveConf.Addresses[0], tunnel.PeerCount())
 	egress, dnsSuffix := "", ""
 	if conf.Server != nil {
 		egress, dnsSuffix = conf.Server.Egress, conf.Server.DNSSuffix
@@ -71,6 +184,16 @@ func cmdSrv(args []string) int {
 
 	<-signals
 	fmt.Println("labctl: teardown requested")
+	if coordServer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := coordServer.Shutdown(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: coordinator shutdown: %v\n", err)
+		}
+		cancel()
+		if coordListener != nil {
+			_ = coordListener.Close()
+		}
+	}
 	if err := tunnel.Close(); err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: teardown: %v\n", err)
 		return 1
@@ -80,4 +203,17 @@ func cmdSrv(args []string) int {
 	}
 	fmt.Printf("labctl: interface %s down\n", state.Interface)
 	return 0
+}
+
+// coordListenIP parses the IP literal from server.coord.listen.
+func coordListenIP(listen string) (netip.Addr, error) {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("parse listen %q: %w", listen, err)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("parse listen IP %q: %w", host, err)
+	}
+	return ip, nil
 }

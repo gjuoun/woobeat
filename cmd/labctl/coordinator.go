@@ -1,0 +1,225 @@
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"strings"
+
+	"woobeat/internal/config"
+	"woobeat/internal/coord"
+)
+
+// loadBootstrapTokenHashes reads one bootstrap token per line, trims
+// whitespace, skips blank lines and # comments, and returns sha256 hashes in
+// the form coord.Registry.AddBootstrapHashes expects.
+func loadBootstrapTokenHashes(path string) ([][]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read bootstrap tokens %s: %w", path, err)
+	}
+	var hashes [][]byte
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		sum := sha256.Sum256([]byte(line))
+		hashes = append(hashes, append([]byte(nil), sum[:]...))
+	}
+	return hashes, nil
+}
+
+// parseConfigKey decodes a base64 WireGuard public key from a snapshot.
+func parseConfigKey(s string) (config.Key, error) {
+	var k config.Key
+	if err := k.UnmarshalText([]byte(strings.TrimSpace(s))); err != nil {
+		return config.Key{}, fmt.Errorf("public key %q: %w", s, err)
+	}
+	return k, nil
+}
+
+// serverPeerFromSnapshot builds the client's single server peer from a
+// coordinator snapshot.
+// tunnelDestinationCIDRs returns the destination CIDRs named by tunnel rules.
+// A coordinator snapshot only grants the pool, so a destination outside it
+// (for example a server egress network) needs its CIDR added to the server
+// peer's allowed-ips too, or WireGuard has no cryptokey route for it.
+func tunnelDestinationCIDRs(conf *config.Config) []netip.Prefix {
+	if conf == nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, r := range conf.Rules {
+		if r.Action != config.ActionTunnel {
+			continue
+		}
+		out = append(out, r.Match.DestinationCIDR.Prefixes()...)
+	}
+	return out
+}
+
+func serverPeerFromSnapshotWithRoutes(snap coord.Snapshot, extra []netip.Prefix) (config.Peer, error) {
+	peer, err := serverPeerFromSnapshot(snap)
+	if err != nil {
+		return config.Peer{}, err
+	}
+	all := append(peer.AllowedIPs.Prefixes(), extra...)
+	allowed, err := config.NewPrefixList(all)
+	if err != nil {
+		return config.Peer{}, fmt.Errorf("coordinator server allowed-ips: %w", err)
+	}
+	peer.AllowedIPs = allowed
+	return peer, nil
+}
+
+func serverPeerFromSnapshot(snap coord.Snapshot) (config.Peer, error) {
+	key, err := parseConfigKey(snap.Server.PublicKey)
+	if err != nil {
+		return config.Peer{}, fmt.Errorf("coordinator server %w", err)
+	}
+	endpoint, err := config.ParseEndpoint(strings.TrimSpace(snap.Server.Endpoint))
+	if err != nil {
+		return config.Peer{}, fmt.Errorf("coordinator server endpoint: %w", err)
+	}
+	pool, err := netip.ParsePrefix(strings.TrimSpace(snap.Server.Pool))
+	if err != nil {
+		return config.Peer{}, fmt.Errorf("coordinator server pool %q: %w", snap.Server.Pool, err)
+	}
+	allowed, err := config.NewPrefixList([]netip.Prefix{pool})
+	if err != nil {
+		return config.Peer{}, fmt.Errorf("coordinator server allowed-ips: %w", err)
+	}
+	return config.Peer{PublicKey: key, Endpoint: endpoint, AllowedIPs: allowed}, nil
+}
+
+// peersFromSnapshot converts every node in the coordinator snapshot into a
+// server peer with a host route (/32 for IPv4). Entries with malformed keys
+// or addresses are skipped so one bad record cannot block the rest of the
+// peer set from being applied.
+func peersFromSnapshot(snap coord.Snapshot) []config.Peer {
+	out := make([]config.Peer, 0, len(snap.Peers))
+	for _, node := range snap.Peers {
+		key, err := parseConfigKey(node.PublicKey)
+		if err != nil {
+			continue
+		}
+		ip, err := netip.ParseAddr(strings.TrimSpace(node.AllowedIP))
+		if err != nil {
+			continue
+		}
+		prefix := netip.PrefixFrom(ip, ip.BitLen())
+		allowed, err := config.NewPrefixList([]netip.Prefix{prefix})
+		if err != nil {
+			continue
+		}
+		out = append(out, config.Peer{Name: node.Name, PublicKey: key, AllowedIPs: allowed})
+	}
+	return out
+}
+
+// localRecordsFromSnapshot maps snapshot DNS short names to addresses.
+// Malformed entries are skipped rather than failing the update: one bad
+// record from the coordinator should not take down the local DNS table.
+func localRecordsFromSnapshot(snap coord.Snapshot) map[string]netip.Addr {
+	out := make(map[string]netip.Addr, len(snap.DNS))
+	for name, raw := range snap.DNS {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		out[name] = addr
+	}
+	return out
+}
+
+// tunnelAddrHost extracts the IP part of a snapshot TunnelAddr, accepting a
+// bare IP, an IP:port, or a host:port pair.
+func tunnelAddrHost(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if addr, err := netip.ParseAddr(s); err == nil {
+		return addr.String(), nil
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		return ap.Addr().String(), nil
+	}
+	host, _, err := net.SplitHostPort(s)
+	if err != nil {
+		return "", fmt.Errorf("%q is not an IP or host:port", raw)
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", raw, err)
+	}
+	return addr.String(), nil
+}
+
+// applySnapshotToConfig rewrites a client config from a coordinator snapshot.
+// The local node is matched by public key first, then by name. The interface
+// address keeps the node IP with the pool prefix length, and the server peer
+// owns the whole pool.
+func applySnapshotToConfig(conf *config.Config, snap coord.Snapshot, ownPubkey, ownName string) error {
+	ownPubkey = strings.TrimSpace(ownPubkey)
+	ownName = strings.TrimSpace(ownName)
+
+	var own *coord.Node
+	for i := range snap.Peers {
+		if ownPubkey != "" && snap.Peers[i].PublicKey == ownPubkey {
+			own = &snap.Peers[i]
+			break
+		}
+	}
+	if own == nil {
+		for i := range snap.Peers {
+			if snap.Peers[i].Name == ownName {
+				own = &snap.Peers[i]
+				break
+			}
+		}
+	}
+	if own == nil {
+		return fmt.Errorf("coordinator snapshot has no node matching public key %q or name %q", ownPubkey, ownName)
+	}
+
+	ownIP, err := netip.ParseAddr(strings.TrimSpace(own.AllowedIP))
+	if err != nil {
+		return fmt.Errorf("coordinator node %q allowed ip %q: %w", own.Name, own.AllowedIP, err)
+	}
+	pool, err := netip.ParsePrefix(strings.TrimSpace(snap.Server.Pool))
+	if err != nil {
+		return fmt.Errorf("coordinator server pool %q: %w", snap.Server.Pool, err)
+	}
+	if pool.Addr().Is4() != ownIP.Is4() || pool.Bits() > ownIP.BitLen() {
+		return fmt.Errorf("coordinator node address %s does not fit pool %s", ownIP, pool)
+	}
+	addresses, err := config.NewAddressList([]netip.Prefix{netip.PrefixFrom(ownIP, pool.Bits())})
+	if err != nil {
+		return fmt.Errorf("coordinator address: %w", err)
+	}
+	serverPeer, err := serverPeerFromSnapshotWithRoutes(snap, tunnelDestinationCIDRs(conf))
+	if err != nil {
+		return err
+	}
+
+	conf.Addresses = addresses
+	conf.Peers = []config.Peer{serverPeer}
+
+	if conf.DNS != nil {
+		conf.DNS.LocalSuffix = snap.Server.DNSSuffix
+		conf.DNS.LocalRecords = localRecordsFromSnapshot(snap)
+		if len(conf.DNS.TunnelUpstream) == 0 {
+			host, err := tunnelAddrHost(snap.Server.TunnelAddr)
+			if err != nil {
+				return fmt.Errorf("coordinator tunnel address: %w", err)
+			}
+			conf.DNS.TunnelUpstream = []config.Endpoint{{Host: host, Port: config.Port(53)}}
+		}
+	}
+	return nil
+}
