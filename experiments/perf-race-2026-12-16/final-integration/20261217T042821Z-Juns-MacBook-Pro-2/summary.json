@@ -1,0 +1,3295 @@
+{
+  "run_id": "20261217T042821Z-Juns-MacBook-Pro-2",
+  "lane": "final",
+  "suite": "final",
+  "env": {
+    "run_id": "20261217T042821Z-Juns-MacBook-Pro-2",
+    "lane": "final",
+    "suite": "final",
+    "started": "2026-12-17T04:28:21Z",
+    "host": "Darwin Juns-MacBook-Pro-2.local 25.5.0 Darwin Kernel Version 25.5.0: Tue Jun  9 22:28:24 PDT 2026; root:xnu-12377.121.10~1/RELEASE_ARM64_T6020 arm64",
+    "host_cpu": "Apple M2 Pro",
+    "host_nproc": "10",
+    "go": "go version go1.27.1 darwin/arm64",
+    "docker_client": "29.8.2",
+    "docker_server": "29.8.2",
+    "image": "ubuntu:24.04",
+    "image_digest": "ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391",
+    "loadavg_pre": "{ 3.04 3.93 4.07 }",
+    "repo": "/Users/junguo/.layerfs/home/sandbox/host/workspaces/perf-integrate",
+    "cand_sha": "unrecorded",
+    "native_fwmark": "0x51820",
+    "mtus": "1420,8920",
+    "streams": "p1,p4",
+    "rules": "0,10,100",
+    "iperf_runs": "3",
+    "iperf_secs": "10",
+    "warmup_s": "5",
+    "cooldown_s": "2",
+    "ping_count": "200",
+    "PHYSICAL-NIC": "blocked",
+    "PACKET-64K": "blocked",
+    "DARWIN-REAL-UTUN": "blocked",
+    "SLAB-RX": "blocked",
+    "DNS-COUNTERPART": "undefined",
+    "container_kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+    "clk_tck": "100",
+    "nproc_container": "10",
+    "iperf3": "iperf 3.16 (cJSON 1.7.15)",
+    "wg": "wireguard-tools v1.0.20210914 - https://git.zx2c4.com/wireguard-tools/",
+    "ip": "ip utility, iproute2-6.1.0, libbpf 1.3.0",
+    "nft": "nftables v1.0.9 (Old Doc Yak #3)",
+    "cpu_scope.self_cgroup": "0::/",
+    "cpu_scope.cpu_stat_exists": "yes",
+    "cpu_scope.cgroup_mode": "cgroup2fs",
+    "leftovers_pre": "clean",
+    "loadavg_post": "{ 8.38 7.73 7.44 }",
+    "leftovers_post": "PRESENT: 10195 iperf3 10222 iperf3 10310 iperf3 10404 iperf3 10621 iperf3 10648 iperf3 10715 iperf3 10787 iperf3 10975 iperf3 11004 iperf3 11093 iperf3 11187 iperf3 11399 iperf3 11426 iperf3 11514 iperf3 11608 iperf3 11817 iperf3 11844 iperf3 11910 iperf3 11982 iperf3 12171 iperf3 12201 iperf3 12289 iperf3 12383 iperf3 12595 iperf3 12622 iperf3 12710 iperf3 12804 iperf3 13034 iperf3 13061 iperf3 13149 iperf3 13243 iperf3 13477 iperf3 13505 iperf3 13593 iperf3 13687 iperf3 13899 iperf3 13926 iperf3 14015 iperf3 14109 iperf3 14338 iperf3 14365 iperf3 14453 iperf3 14547 iperf3 14765 iperf3 14792 iperf3 14858 iperf3 14930 iperf3 15131 iperf3 15152 iperf3 15235 iperf3 15323 iperf3 15559 iperf3 15580 iperf3 15662 iperf3 15750 iperf3 15967 iperf3 15988 iperf3 16048 iperf3 16116 iperf3 16310 iperf3 16334 iperf3 16416 iperf3 16504 iperf3 16719 iperf3 16740 iperf3 16822 iperf3 16910 iperf3 17117 iperf3 17138 iperf3 17199 iperf3 17265 iperf3 17447 iperf3 17472 iperf3 17554 iperf3 17642 iperf3 17851 iperf3 17872 iperf3 17954 iperf3 18042 iperf3 18247 iperf3 18268 iperf3 18329 iperf3 18395 iperf3 18579 iperf3 18601 iperf3 18683 iperf3 18772 iperf3 18978 iperf3 18999 iperf3 19081 iperf3 19169 iperf3 19394 iperf3 19415 iperf3 19497 iperf3 19585 iperf3 19816 iperf3 19840 iperf3 19922 iperf3 20010 iperf3 20217 iperf3 20238 iperf3 20321 iperf3 20410 iperf3 20634 iperf3 20655 iperf3 20737 iperf3 20825 iperf3 21038 iperf3 21059 iperf3 21120 iperf3 21186 iperf3 2273 iperf3 2294 iperf3 2376 iperf3 2464 iperf3 2699 iperf3 2720 iperf3 2803 iperf3 2891 iperf3 3107 iperf3 3128 iperf3 3189 iperf3 3255 iperf3 3448 iperf3 3471 iperf3 3555 iperf3 3643 iperf3 3863 iperf3 3884 iperf3 3966 iperf3 4054 iperf3 4265 iperf3 4286 iperf3 4346 iperf3 4412 iperf3 4594 iperf3 4618 iperf3 4700 iperf3 4788 iperf3 4994 iperf3 5015 iperf3 5097 iperf3 5185 iperf3 5383 iperf3 5404 iperf3 5464 iperf3 5530 iperf3 5712 iperf3 5736 iperf3 5818 iperf3 5907 iperf3 6113 iperf3 6134 iperf3 6216 iperf3 6305 iperf3 6529 iperf3 6550 iperf3 6632 iperf3 6720 iperf3 6951 iperf3 6975 iperf3 7057 iperf3 7145 iperf3 7352 iperf3 7373 iperf3 7455 iperf3 7543 iperf3 7769 iperf3 7790 iperf3 7872 iperf3 7961 iperf3 8172 iperf3 8193 iperf3 8253 iperf3 8320 iperf3 8515 iperf3 8542 iperf3 8630 iperf3 8724 iperf3 8958 iperf3 8985 iperf3 9073 iperf3 9167 iperf3 9395 iperf3 9422 iperf3 9488 iperf3 9561 iperf3 9761 iperf3 9791 iperf3 9879 iperf3 9973 iperf3 "
+  },
+  "cells": {
+    "j8920-p1": {
+      "knat": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              1768.64,
+              1790.9,
+              1821.43
+            ],
+            "mib_s_median": 1790.9,
+            "retrans_runs": [
+              2,
+              2,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3963,
+                "cpu_s_per_GiB_user": 0.0063,
+                "cpu_s_per_GiB_system": 0.39,
+                "cpu_pct_one_core": 67.6,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3875,
+                "cpu_s_per_GiB_user": 0.0044,
+                "cpu_s_per_GiB_system": 0.383,
+                "cpu_pct_one_core": 66.9,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3937,
+                "cpu_s_per_GiB_user": 0.0054,
+                "cpu_s_per_GiB_system": 0.3882,
+                "cpu_pct_one_core": 69.0,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.521,
+              "p95_ms": 0.849,
+              "p99_ms": 1.36,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.371,
+              "p95_ms": 1.12,
+              "p99_ms": 2.09,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              1787.05,
+              1823.47,
+              1817.44
+            ],
+            "mib_s_median": 1817.44,
+            "retrans_runs": [
+              2,
+              0,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3998,
+                "cpu_s_per_GiB_user": 0.0041,
+                "cpu_s_per_GiB_system": 0.3957,
+                "cpu_pct_one_core": 68.9,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3866,
+                "cpu_s_per_GiB_user": 0.0037,
+                "cpu_s_per_GiB_system": 0.3829,
+                "cpu_pct_one_core": 68.0,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3908,
+                "cpu_s_per_GiB_user": 0.0047,
+                "cpu_s_per_GiB_system": 0.386,
+                "cpu_pct_one_core": 68.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.521,
+              "p95_ms": 0.849,
+              "p99_ms": 1.36,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.358,
+              "p95_ms": 1.25,
+              "p99_ms": 2.37,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              1794.28,
+              1807.96,
+              1751.53
+            ],
+            "mib_s_median": 1794.28,
+            "retrans_runs": [
+              0,
+              1,
+              3
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3977,
+                "cpu_s_per_GiB_user": 0.0046,
+                "cpu_s_per_GiB_system": 0.3931,
+                "cpu_pct_one_core": 68.8,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3947,
+                "cpu_s_per_GiB_user": 0.0038,
+                "cpu_s_per_GiB_system": 0.3909,
+                "cpu_pct_one_core": 68.9,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3848,
+                "cpu_s_per_GiB_user": 0.0058,
+                "cpu_s_per_GiB_system": 0.379,
+                "cpu_pct_one_core": 64.1,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.521,
+              "p95_ms": 0.849,
+              "p99_ms": 1.36,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.36,
+              "p95_ms": 1.49,
+              "p99_ms": 2.61,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              1818.75,
+              1811.39,
+              1836.26
+            ],
+            "mib_s_median": 1818.75,
+            "retrans_runs": [
+              0,
+              1,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3914,
+                "cpu_s_per_GiB_user": 0.0045,
+                "cpu_s_per_GiB_system": 0.387,
+                "cpu_pct_one_core": 68.8,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3941,
+                "cpu_s_per_GiB_user": 0.0031,
+                "cpu_s_per_GiB_system": 0.391,
+                "cpu_pct_one_core": 68.8,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3977,
+                "cpu_s_per_GiB_user": 0.0042,
+                "cpu_s_per_GiB_system": 0.3935,
+                "cpu_pct_one_core": 70.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.521,
+              "p95_ms": 0.849,
+              "p99_ms": 1.36,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.367,
+              "p95_ms": 1.15,
+              "p99_ms": 1.66,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.3963,
+          0.3875,
+          0.3937,
+          0.3998,
+          0.3866,
+          0.3908,
+          0.3977,
+          0.3947,
+          0.3848,
+          0.3914,
+          0.3941,
+          0.3977
+        ],
+        "mib_s_median_of_rounds": 1805.8600000000001,
+        "mib_s_min": 1790.9,
+        "mib_s_max": 1818.75,
+        "cpu_s_per_GiB_total_median": 0.39390000000000003
+      },
+      "koff": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              1801.38,
+              1783.31,
+              1667.05
+            ],
+            "mib_s_median": 1783.31,
+            "retrans_runs": [
+              1,
+              3,
+              4
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3931,
+                "cpu_s_per_GiB_user": 0.0071,
+                "cpu_s_per_GiB_system": 0.386,
+                "cpu_pct_one_core": 68.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3895,
+                "cpu_s_per_GiB_user": 0.0046,
+                "cpu_s_per_GiB_system": 0.3849,
+                "cpu_pct_one_core": 67.1,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4231,
+                "cpu_s_per_GiB_user": 0.0108,
+                "cpu_s_per_GiB_system": 0.4122,
+                "cpu_pct_one_core": 67.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.559,
+              "p95_ms": 0.915,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.371,
+              "p95_ms": 1.88,
+              "p99_ms": 4.89,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              1817.3,
+              1828.35,
+              1815.0
+            ],
+            "mib_s_median": 1817.3,
+            "retrans_runs": [
+              1,
+              1,
+              1
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3936,
+                "cpu_s_per_GiB_user": 0.0025,
+                "cpu_s_per_GiB_system": 0.3911,
+                "cpu_pct_one_core": 68.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3962,
+                "cpu_s_per_GiB_user": 0.0045,
+                "cpu_s_per_GiB_system": 0.3917,
+                "cpu_pct_one_core": 69.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4003,
+                "cpu_s_per_GiB_user": 0.0081,
+                "cpu_s_per_GiB_system": 0.3923,
+                "cpu_pct_one_core": 70.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.559,
+              "p95_ms": 0.915,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.406,
+              "p95_ms": 1.27,
+              "p99_ms": 2.56,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              1792.81,
+              1795.52,
+              1819.05
+            ],
+            "mib_s_median": 1795.52,
+            "retrans_runs": [
+              1,
+              1,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3973,
+                "cpu_s_per_GiB_user": 0.0046,
+                "cpu_s_per_GiB_system": 0.3928,
+                "cpu_pct_one_core": 68.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4035,
+                "cpu_s_per_GiB_user": 0.0048,
+                "cpu_s_per_GiB_system": 0.3987,
+                "cpu_pct_one_core": 69.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3979,
+                "cpu_s_per_GiB_user": 0.0047,
+                "cpu_s_per_GiB_system": 0.3931,
+                "cpu_pct_one_core": 69.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.559,
+              "p95_ms": 0.915,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.351,
+              "p95_ms": 1.03,
+              "p99_ms": 2.1,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              1800.48,
+              1811.57,
+              1771.41
+            ],
+            "mib_s_median": 1800.48,
+            "retrans_runs": [
+              1,
+              3,
+              3
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3984,
+                "cpu_s_per_GiB_user": 0.0059,
+                "cpu_s_per_GiB_system": 0.3924,
+                "cpu_pct_one_core": 69.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3876,
+                "cpu_s_per_GiB_user": 0.0057,
+                "cpu_s_per_GiB_system": 0.382,
+                "cpu_pct_one_core": 67.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3818,
+                "cpu_s_per_GiB_user": 0.0044,
+                "cpu_s_per_GiB_system": 0.3774,
+                "cpu_pct_one_core": 65.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.559,
+              "p95_ms": 0.915,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.384,
+              "p95_ms": 1.38,
+              "p99_ms": 4.14,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.3931,
+          0.3895,
+          0.4231,
+          0.3936,
+          0.3962,
+          0.4003,
+          0.3973,
+          0.4035,
+          0.3979,
+          0.3984,
+          0.3876,
+          0.3818
+        ],
+        "mib_s_median_of_rounds": 1798.0,
+        "mib_s_min": 1783.31,
+        "mib_s_max": 1817.3,
+        "cpu_s_per_GiB_total_median": 0.39675
+      },
+      "kon10": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              1765.04,
+              1756.47,
+              1762.51
+            ],
+            "mib_s_median": 1762.51,
+            "retrans_runs": [
+              0,
+              2,
+              2
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4024,
+                "cpu_s_per_GiB_user": 0.0069,
+                "cpu_s_per_GiB_system": 0.3955,
+                "cpu_pct_one_core": 68.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4054,
+                "cpu_s_per_GiB_user": 0.0051,
+                "cpu_s_per_GiB_system": 0.4003,
+                "cpu_pct_one_core": 68.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4051,
+                "cpu_s_per_GiB_user": 0.0064,
+                "cpu_s_per_GiB_system": 0.3988,
+                "cpu_pct_one_core": 68.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.578,
+              "p95_ms": 0.96,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.366,
+              "p95_ms": 1.31,
+              "p99_ms": 5.94,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              1748.41,
+              1780.18,
+              1793.63
+            ],
+            "mib_s_median": 1780.18,
+            "retrans_runs": [
+              0,
+              0,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3989,
+                "cpu_s_per_GiB_user": 0.0063,
+                "cpu_s_per_GiB_system": 0.3925,
+                "cpu_pct_one_core": 67.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.395,
+                "cpu_s_per_GiB_user": 0.0073,
+                "cpu_s_per_GiB_system": 0.3878,
+                "cpu_pct_one_core": 67.0,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3926,
+                "cpu_s_per_GiB_user": 0.0035,
+                "cpu_s_per_GiB_system": 0.3891,
+                "cpu_pct_one_core": 68.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.578,
+              "p95_ms": 0.96,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.361,
+              "p95_ms": 1.11,
+              "p99_ms": 2.63,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              1757.42,
+              1772.83,
+              1763.2
+            ],
+            "mib_s_median": 1763.2,
+            "retrans_runs": [
+              2,
+              1,
+              2
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4135,
+                "cpu_s_per_GiB_user": 0.005,
+                "cpu_s_per_GiB_system": 0.4085,
+                "cpu_pct_one_core": 70.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4063,
+                "cpu_s_per_GiB_user": 0.0047,
+                "cpu_s_per_GiB_system": 0.4016,
+                "cpu_pct_one_core": 68.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4101,
+                "cpu_s_per_GiB_user": 0.0071,
+                "cpu_s_per_GiB_system": 0.4031,
+                "cpu_pct_one_core": 69.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.578,
+              "p95_ms": 0.96,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.383,
+              "p95_ms": 1.24,
+              "p99_ms": 2.26,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              1773.82,
+              1770.54,
+              1765.82
+            ],
+            "mib_s_median": 1770.54,
+            "retrans_runs": [
+              2,
+              0,
+              1
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.3992,
+                "cpu_s_per_GiB_user": 0.0057,
+                "cpu_s_per_GiB_system": 0.3935,
+                "cpu_pct_one_core": 68.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4033,
+                "cpu_s_per_GiB_user": 0.006,
+                "cpu_s_per_GiB_system": 0.3972,
+                "cpu_pct_one_core": 68.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.4022,
+                "cpu_s_per_GiB_user": 0.0045,
+                "cpu_s_per_GiB_system": 0.3977,
+                "cpu_pct_one_core": 67.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.578,
+              "p95_ms": 0.96,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.366,
+              "p95_ms": 1.69,
+              "p99_ms": 2.41,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.4024,
+          0.4054,
+          0.4051,
+          0.3989,
+          0.395,
+          0.3926,
+          0.4135,
+          0.4063,
+          0.4101,
+          0.3992,
+          0.4033,
+          0.4022
+        ],
+        "mib_s_median_of_rounds": 1766.87,
+        "mib_s_min": 1762.51,
+        "mib_s_max": 1780.18,
+        "cpu_s_per_GiB_total_median": 0.40285
+      },
+      "wu": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              878.57,
+              874.83,
+              878.07
+            ],
+            "mib_s_median": 878.07,
+            "retrans_runs": [
+              0,
+              1,
+              1
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.3781,
+                "cpu_s_per_GiB_user": 1.4341,
+                "cpu_s_per_GiB_system": 0.9439,
+                "cpu_pct_one_core": 200.1,
+                "proc_user_s_per_GiB": 1.4311,
+                "proc_sys_s_per_GiB": 0.7062,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.3912,
+                "cpu_s_per_GiB_user": 1.448,
+                "cpu_s_per_GiB_system": 0.9432,
+                "cpu_pct_one_core": 202.6,
+                "proc_user_s_per_GiB": 1.4395,
+                "proc_sys_s_per_GiB": 0.7092,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.384,
+                "cpu_s_per_GiB_user": 1.4431,
+                "cpu_s_per_GiB_system": 0.9409,
+                "cpu_pct_one_core": 202.5,
+                "proc_user_s_per_GiB": 1.4366,
+                "proc_sys_s_per_GiB": 0.7078,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.566,
+              "p95_ms": 1.08,
+              "p99_ms": 2.07,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 3.39,
+              "p95_ms": 5.79,
+              "p99_ms": 7.03,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              878.52,
+              881.42,
+              888.88
+            ],
+            "mib_s_median": 881.42,
+            "retrans_runs": [
+              1,
+              3,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.4388,
+                "cpu_s_per_GiB_user": 1.4654,
+                "cpu_s_per_GiB_system": 0.9734,
+                "cpu_pct_one_core": 207.3,
+                "proc_user_s_per_GiB": 1.458,
+                "proc_sys_s_per_GiB": 0.7331,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.433,
+                "cpu_s_per_GiB_user": 1.4371,
+                "cpu_s_per_GiB_system": 0.9959,
+                "cpu_pct_one_core": 207.6,
+                "proc_user_s_per_GiB": 1.4335,
+                "proc_sys_s_per_GiB": 0.7528,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.4214,
+                "cpu_s_per_GiB_user": 1.4617,
+                "cpu_s_per_GiB_system": 0.9597,
+                "cpu_pct_one_core": 208.1,
+                "proc_user_s_per_GiB": 1.4526,
+                "proc_sys_s_per_GiB": 0.72,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.566,
+              "p95_ms": 1.08,
+              "p99_ms": 2.07,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 3.46,
+              "p95_ms": 5.43,
+              "p99_ms": 6.0,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              835.73,
+              851.69,
+              845.07
+            ],
+            "mib_s_median": 845.07,
+            "retrans_runs": [
+              2,
+              0,
+              1
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.5396,
+                "cpu_s_per_GiB_user": 1.4986,
+                "cpu_s_per_GiB_system": 1.041,
+                "cpu_pct_one_core": 202.6,
+                "proc_user_s_per_GiB": 1.5055,
+                "proc_sys_s_per_GiB": 0.7668,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.4809,
+                "cpu_s_per_GiB_user": 1.48,
+                "cpu_s_per_GiB_system": 1.001,
+                "cpu_pct_one_core": 204.5,
+                "proc_user_s_per_GiB": 1.4703,
+                "proc_sys_s_per_GiB": 0.7478,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.4819,
+                "cpu_s_per_GiB_user": 1.4728,
+                "cpu_s_per_GiB_system": 1.0091,
+                "cpu_pct_one_core": 200.8,
+                "proc_user_s_per_GiB": 1.4696,
+                "proc_sys_s_per_GiB": 0.7536,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.566,
+              "p95_ms": 1.08,
+              "p99_ms": 2.07,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 3.6,
+              "p95_ms": 7.03,
+              "p99_ms": 15.5,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              853.89,
+              852.26,
+              867.25
+            ],
+            "mib_s_median": 853.89,
+            "retrans_runs": [
+              3,
+              3,
+              2
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.4457,
+                "cpu_s_per_GiB_user": 1.459,
+                "cpu_s_per_GiB_system": 0.9867,
+                "cpu_pct_one_core": 202.3,
+                "proc_user_s_per_GiB": 1.4533,
+                "proc_sys_s_per_GiB": 0.7398,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.4238,
+                "cpu_s_per_GiB_user": 1.4203,
+                "cpu_s_per_GiB_system": 1.0035,
+                "cpu_pct_one_core": 200.2,
+                "proc_user_s_per_GiB": 1.4213,
+                "proc_sys_s_per_GiB": 0.7569,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 2.435,
+                "cpu_s_per_GiB_user": 1.432,
+                "cpu_s_per_GiB_system": 1.003,
+                "cpu_pct_one_core": 204.4,
+                "proc_user_s_per_GiB": 1.4344,
+                "proc_sys_s_per_GiB": 0.752,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.566,
+              "p95_ms": 1.08,
+              "p99_ms": 2.07,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 3.42,
+              "p95_ms": 6.09,
+              "p99_ms": 6.86,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          2.3781,
+          2.3912,
+          2.384,
+          2.4388,
+          2.433,
+          2.4214,
+          2.5396,
+          2.4809,
+          2.4819,
+          2.4457,
+          2.4238,
+          2.435
+        ],
+        "mib_s_median_of_rounds": 865.98,
+        "mib_s_min": 845.07,
+        "mib_s_max": 881.42,
+        "cpu_s_per_GiB_total_median": 2.434
+      }
+    },
+    "m1420-p1": {
+      "knat": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              307.53,
+              318.17,
+              306.84
+            ],
+            "mib_s_median": 307.53,
+            "retrans_runs": [
+              227,
+              641,
+              338
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8178,
+                "cpu_s_per_GiB_user": 0.0514,
+                "cpu_s_per_GiB_system": 0.7664,
+                "cpu_pct_one_core": 24.3,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8192,
+                "cpu_s_per_GiB_user": 0.0455,
+                "cpu_s_per_GiB_system": 0.7737,
+                "cpu_pct_one_core": 25.2,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8249,
+                "cpu_s_per_GiB_user": 0.0411,
+                "cpu_s_per_GiB_system": 0.7838,
+                "cpu_pct_one_core": 24.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.54,
+              "p95_ms": 5.32,
+              "p99_ms": 28.8,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.27,
+              "p95_ms": 1.74,
+              "p99_ms": 2.26,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              296.32,
+              302.61,
+              304.05
+            ],
+            "mib_s_median": 302.61,
+            "retrans_runs": [
+              0,
+              120,
+              279
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8454,
+                "cpu_s_per_GiB_user": 0.047,
+                "cpu_s_per_GiB_system": 0.7984,
+                "cpu_pct_one_core": 24.3,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8304,
+                "cpu_s_per_GiB_user": 0.0461,
+                "cpu_s_per_GiB_system": 0.7843,
+                "cpu_pct_one_core": 24.3,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8346,
+                "cpu_s_per_GiB_user": 0.0441,
+                "cpu_s_per_GiB_system": 0.7905,
+                "cpu_pct_one_core": 24.3,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.54,
+              "p95_ms": 5.32,
+              "p99_ms": 28.8,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.27,
+              "p95_ms": 1.63,
+              "p99_ms": 4.28,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              318.68,
+              321.57,
+              327.25
+            ],
+            "mib_s_median": 321.57,
+            "retrans_runs": [
+              92,
+              243,
+              230
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7344,
+                "cpu_s_per_GiB_user": 0.0332,
+                "cpu_s_per_GiB_system": 0.7012,
+                "cpu_pct_one_core": 22.7,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7138,
+                "cpu_s_per_GiB_user": 0.0412,
+                "cpu_s_per_GiB_system": 0.6727,
+                "cpu_pct_one_core": 22.2,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7298,
+                "cpu_s_per_GiB_user": 0.038,
+                "cpu_s_per_GiB_system": 0.6918,
+                "cpu_pct_one_core": 23.1,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.54,
+              "p95_ms": 5.32,
+              "p99_ms": 28.8,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.24,
+              "p95_ms": 2.15,
+              "p99_ms": 3.53,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              353.69,
+              368.46,
+              334.72
+            ],
+            "mib_s_median": 353.69,
+            "retrans_runs": [
+              772,
+              157,
+              205
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.6901,
+                "cpu_s_per_GiB_user": 0.0384,
+                "cpu_s_per_GiB_system": 0.6517,
+                "cpu_pct_one_core": 23.2,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.6861,
+                "cpu_s_per_GiB_user": 0.0383,
+                "cpu_s_per_GiB_system": 0.6478,
+                "cpu_pct_one_core": 24.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7355,
+                "cpu_s_per_GiB_user": 0.0454,
+                "cpu_s_per_GiB_system": 0.6901,
+                "cpu_pct_one_core": 23.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.54,
+              "p95_ms": 5.32,
+              "p99_ms": 28.8,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.23,
+              "p95_ms": 2.65,
+              "p99_ms": 5.11,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.8178,
+          0.8192,
+          0.8249,
+          0.8454,
+          0.8304,
+          0.8346,
+          0.7344,
+          0.7138,
+          0.7298,
+          0.6901,
+          0.6861,
+          0.7355
+        ],
+        "mib_s_median_of_rounds": 314.54999999999995,
+        "mib_s_min": 302.61,
+        "mib_s_max": 353.69,
+        "cpu_s_per_GiB_total_median": 0.7766500000000001
+      },
+      "koff": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              313.33,
+              330.44,
+              309.67
+            ],
+            "mib_s_median": 313.33,
+            "retrans_runs": [
+              265,
+              635,
+              376
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8173,
+                "cpu_s_per_GiB_user": 0.0507,
+                "cpu_s_per_GiB_system": 0.7665,
+                "cpu_pct_one_core": 24.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.778,
+                "cpu_s_per_GiB_user": 0.0332,
+                "cpu_s_per_GiB_system": 0.7448,
+                "cpu_pct_one_core": 24.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8262,
+                "cpu_s_per_GiB_user": 0.0512,
+                "cpu_s_per_GiB_system": 0.775,
+                "cpu_pct_one_core": 24.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.53,
+              "p95_ms": 1.37,
+              "p99_ms": 3.26,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.1,
+              "p95_ms": 1.42,
+              "p99_ms": 1.63,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              297.2,
+              327.5,
+              327.26
+            ],
+            "mib_s_median": 327.26,
+            "retrans_runs": [
+              0,
+              216,
+              127
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8413,
+                "cpu_s_per_GiB_user": 0.0474,
+                "cpu_s_per_GiB_system": 0.7939,
+                "cpu_pct_one_core": 24.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7402,
+                "cpu_s_per_GiB_user": 0.0402,
+                "cpu_s_per_GiB_system": 0.7001,
+                "cpu_pct_one_core": 23.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7395,
+                "cpu_s_per_GiB_user": 0.0422,
+                "cpu_s_per_GiB_system": 0.6973,
+                "cpu_pct_one_core": 23.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.53,
+              "p95_ms": 1.37,
+              "p99_ms": 3.26,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.29,
+              "p95_ms": 2.67,
+              "p99_ms": 4.54,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              289.99,
+              293.2,
+              291.18
+            ],
+            "mib_s_median": 291.18,
+            "retrans_runs": [
+              104,
+              102,
+              121
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8593,
+                "cpu_s_per_GiB_user": 0.0561,
+                "cpu_s_per_GiB_system": 0.8032,
+                "cpu_pct_one_core": 24.1,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8375,
+                "cpu_s_per_GiB_user": 0.0528,
+                "cpu_s_per_GiB_system": 0.7847,
+                "cpu_pct_one_core": 23.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8494,
+                "cpu_s_per_GiB_user": 0.0522,
+                "cpu_s_per_GiB_system": 0.7971,
+                "cpu_pct_one_core": 23.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.53,
+              "p95_ms": 1.37,
+              "p99_ms": 3.26,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.32,
+              "p95_ms": 1.59,
+              "p99_ms": 1.81,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              240.43,
+              242.79,
+              265.75
+            ],
+            "mib_s_median": 242.79,
+            "retrans_runs": [
+              206,
+              426,
+              623
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9869,
+                "cpu_s_per_GiB_user": 0.0404,
+                "cpu_s_per_GiB_system": 0.9465,
+                "cpu_pct_one_core": 22.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9784,
+                "cpu_s_per_GiB_user": 0.0335,
+                "cpu_s_per_GiB_system": 0.9448,
+                "cpu_pct_one_core": 22.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9433,
+                "cpu_s_per_GiB_user": 0.0475,
+                "cpu_s_per_GiB_system": 0.8958,
+                "cpu_pct_one_core": 24.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.53,
+              "p95_ms": 1.37,
+              "p99_ms": 3.26,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.86,
+              "p95_ms": 3.03,
+              "p99_ms": 5.26,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.8173,
+          0.778,
+          0.8262,
+          0.8413,
+          0.7402,
+          0.7395,
+          0.8593,
+          0.8375,
+          0.8494,
+          0.9869,
+          0.9784,
+          0.9433
+        ],
+        "mib_s_median_of_rounds": 302.255,
+        "mib_s_min": 242.79,
+        "mib_s_max": 327.26,
+        "cpu_s_per_GiB_total_median": 0.8394
+      },
+      "kon10": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              290.57,
+              292.96,
+              290.98
+            ],
+            "mib_s_median": 290.98,
+            "retrans_runs": [
+              0,
+              618,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8435,
+                "cpu_s_per_GiB_user": 0.0542,
+                "cpu_s_per_GiB_system": 0.7893,
+                "cpu_pct_one_core": 23.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8365,
+                "cpu_s_per_GiB_user": 0.0535,
+                "cpu_s_per_GiB_system": 0.7831,
+                "cpu_pct_one_core": 23.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8466,
+                "cpu_s_per_GiB_user": 0.0531,
+                "cpu_s_per_GiB_system": 0.7935,
+                "cpu_pct_one_core": 23.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.55,
+              "p95_ms": 2.17,
+              "p99_ms": 8.45,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.17,
+              "p95_ms": 1.47,
+              "p99_ms": 1.6,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              303.98,
+              297.35,
+              313.18
+            ],
+            "mib_s_median": 303.98,
+            "retrans_runs": [
+              576,
+              19,
+              893
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8602,
+                "cpu_s_per_GiB_user": 0.0545,
+                "cpu_s_per_GiB_system": 0.8057,
+                "cpu_pct_one_core": 25.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8523,
+                "cpu_s_per_GiB_user": 0.0489,
+                "cpu_s_per_GiB_system": 0.8034,
+                "cpu_pct_one_core": 24.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.839,
+                "cpu_s_per_GiB_user": 0.0454,
+                "cpu_s_per_GiB_system": 0.7936,
+                "cpu_pct_one_core": 25.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.55,
+              "p95_ms": 2.17,
+              "p99_ms": 8.45,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.28,
+              "p95_ms": 1.94,
+              "p99_ms": 2.96,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              297.82,
+              293.25,
+              287.58
+            ],
+            "mib_s_median": 293.25,
+            "retrans_runs": [
+              151,
+              86,
+              0
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8436,
+                "cpu_s_per_GiB_user": 0.0508,
+                "cpu_s_per_GiB_system": 0.7928,
+                "cpu_pct_one_core": 24.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8838,
+                "cpu_s_per_GiB_user": 0.0661,
+                "cpu_s_per_GiB_system": 0.8177,
+                "cpu_pct_one_core": 25.1,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8751,
+                "cpu_s_per_GiB_user": 0.0481,
+                "cpu_s_per_GiB_system": 0.827,
+                "cpu_pct_one_core": 24.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.55,
+              "p95_ms": 2.17,
+              "p99_ms": 8.45,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 0.889,
+              "p95_ms": 1.11,
+              "p99_ms": 1.22,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              343.68,
+              363.14,
+              325.19
+            ],
+            "mib_s_median": 343.68,
+            "retrans_runs": [
+              207,
+              51,
+              85
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7267,
+                "cpu_s_per_GiB_user": 0.0484,
+                "cpu_s_per_GiB_system": 0.6783,
+                "cpu_pct_one_core": 23.8,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.6429,
+                "cpu_s_per_GiB_user": 0.0398,
+                "cpu_s_per_GiB_system": 0.6031,
+                "cpu_pct_one_core": 21.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.7913,
+                "cpu_s_per_GiB_user": 0.0608,
+                "cpu_s_per_GiB_system": 0.7304,
+                "cpu_pct_one_core": 24.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.55,
+              "p95_ms": 2.17,
+              "p99_ms": 8.45,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.26,
+              "p95_ms": 3.99,
+              "p99_ms": 7.52,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.8435,
+          0.8365,
+          0.8466,
+          0.8602,
+          0.8523,
+          0.839,
+          0.8436,
+          0.8838,
+          0.8751,
+          0.7267,
+          0.6429,
+          0.7913
+        ],
+        "mib_s_median_of_rounds": 298.615,
+        "mib_s_min": 290.98,
+        "mib_s_max": 343.68,
+        "cpu_s_per_GiB_total_median": 0.84355
+      },
+      "wu": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              305.71,
+              310.49,
+              322.97
+            ],
+            "mib_s_median": 310.49,
+            "retrans_runs": [
+              1814,
+              3113,
+              1772
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.7687,
+                "cpu_s_per_GiB_user": 2.3458,
+                "cpu_s_per_GiB_system": 3.4229,
+                "cpu_pct_one_core": 170.4,
+                "proc_user_s_per_GiB": 2.3176,
+                "proc_sys_s_per_GiB": 2.7898,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.7154,
+                "cpu_s_per_GiB_user": 2.3653,
+                "cpu_s_per_GiB_system": 3.3501,
+                "cpu_pct_one_core": 170.1,
+                "proc_user_s_per_GiB": 2.3248,
+                "proc_sys_s_per_GiB": 2.7535,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.7755,
+                "cpu_s_per_GiB_user": 2.322,
+                "cpu_s_per_GiB_system": 3.4534,
+                "cpu_pct_one_core": 179.3,
+                "proc_user_s_per_GiB": 2.2542,
+                "proc_sys_s_per_GiB": 2.7424,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.615,
+              "p95_ms": 0.941,
+              "p99_ms": 1.11,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 9.25,
+              "p95_ms": 14.0,
+              "p99_ms": 21.1,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              300.36,
+              311.03,
+              318.17
+            ],
+            "mib_s_median": 311.03,
+            "retrans_runs": [
+              1451,
+              3753,
+              126
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.875,
+                "cpu_s_per_GiB_user": 2.4047,
+                "cpu_s_per_GiB_system": 3.4703,
+                "cpu_pct_one_core": 170.5,
+                "proc_user_s_per_GiB": 2.3625,
+                "proc_sys_s_per_GiB": 2.8432,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.6078,
+                "cpu_s_per_GiB_user": 2.1948,
+                "cpu_s_per_GiB_system": 3.413,
+                "cpu_pct_one_core": 168.8,
+                "proc_user_s_per_GiB": 2.1562,
+                "proc_sys_s_per_GiB": 2.8278,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.8789,
+                "cpu_s_per_GiB_user": 2.2774,
+                "cpu_s_per_GiB_system": 3.6015,
+                "cpu_pct_one_core": 181.1,
+                "proc_user_s_per_GiB": 2.1906,
+                "proc_sys_s_per_GiB": 2.8597,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.615,
+              "p95_ms": 0.941,
+              "p99_ms": 1.11,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 9.31,
+              "p95_ms": 13.5,
+              "p99_ms": 15.2,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              304.81,
+              317.05,
+              299.73
+            ],
+            "mib_s_median": 304.81,
+            "retrans_runs": [
+              1619,
+              272,
+              1505
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.3453,
+                "cpu_s_per_GiB_user": 2.234,
+                "cpu_s_per_GiB_system": 3.1113,
+                "cpu_pct_one_core": 155.3,
+                "proc_user_s_per_GiB": 2.1891,
+                "proc_sys_s_per_GiB": 2.5551,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.7515,
+                "cpu_s_per_GiB_user": 2.3626,
+                "cpu_s_per_GiB_system": 3.3889,
+                "cpu_pct_one_core": 174.4,
+                "proc_user_s_per_GiB": 2.3285,
+                "proc_sys_s_per_GiB": 2.7612,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0287,
+                "cpu_s_per_GiB_user": 2.4125,
+                "cpu_s_per_GiB_system": 3.6162,
+                "cpu_pct_one_core": 174.6,
+                "proc_user_s_per_GiB": 2.3401,
+                "proc_sys_s_per_GiB": 2.8764,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.615,
+              "p95_ms": 0.941,
+              "p99_ms": 1.11,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 8.65,
+              "p95_ms": 14.2,
+              "p99_ms": 20.0,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              298.61,
+              297.57,
+              318.4
+            ],
+            "mib_s_median": 298.61,
+            "retrans_runs": [
+              1307,
+              1936,
+              561
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.7554,
+                "cpu_s_per_GiB_user": 2.2151,
+                "cpu_s_per_GiB_system": 3.5402,
+                "cpu_pct_one_core": 166.3,
+                "proc_user_s_per_GiB": 2.1706,
+                "proc_sys_s_per_GiB": 2.9216,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.6001,
+                "cpu_s_per_GiB_user": 2.1769,
+                "cpu_s_per_GiB_system": 3.4232,
+                "cpu_pct_one_core": 161.1,
+                "proc_user_s_per_GiB": 2.1437,
+                "proc_sys_s_per_GiB": 2.8113,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.9359,
+                "cpu_s_per_GiB_user": 2.248,
+                "cpu_s_per_GiB_system": 3.6879,
+                "cpu_pct_one_core": 182.7,
+                "proc_user_s_per_GiB": 2.1739,
+                "proc_sys_s_per_GiB": 2.9168,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.615,
+              "p95_ms": 0.941,
+              "p99_ms": 1.11,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 9.98,
+              "p95_ms": 14.8,
+              "p99_ms": 16.0,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          5.7687,
+          5.7154,
+          5.7755,
+          5.875,
+          5.6078,
+          5.8789,
+          5.3453,
+          5.7515,
+          6.0287,
+          5.7554,
+          5.6001,
+          5.9359
+        ],
+        "mib_s_median_of_rounds": 307.65,
+        "mib_s_min": 298.61,
+        "mib_s_max": 311.03,
+        "cpu_s_per_GiB_total_median": 5.76205
+      }
+    },
+    "m1420-p4": {
+      "knat": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              329.45,
+              338.83,
+              316.34
+            ],
+            "mib_s_median": 329.45,
+            "retrans_runs": [
+              937,
+              501,
+              591
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9237,
+                "cpu_s_per_GiB_user": 0.0587,
+                "cpu_s_per_GiB_system": 0.865,
+                "cpu_pct_one_core": 29.4,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9012,
+                "cpu_s_per_GiB_user": 0.0539,
+                "cpu_s_per_GiB_system": 0.8472,
+                "cpu_pct_one_core": 29.6,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.869,
+                "cpu_s_per_GiB_user": 0.0436,
+                "cpu_s_per_GiB_system": 0.8255,
+                "cpu_pct_one_core": 26.6,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.527,
+              "p95_ms": 0.875,
+              "p99_ms": 3.57,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 199,
+              "p50_ms": 1.61,
+              "p95_ms": 1.89,
+              "p99_ms": 2.27,
+              "loss_pct": 0.5
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              313.0,
+              314.89,
+              325.08
+            ],
+            "mib_s_median": 314.89,
+            "retrans_runs": [
+              875,
+              113,
+              1334
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8591,
+                "cpu_s_per_GiB_user": 0.046,
+                "cpu_s_per_GiB_system": 0.8131,
+                "cpu_pct_one_core": 26.0,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8736,
+                "cpu_s_per_GiB_user": 0.0477,
+                "cpu_s_per_GiB_system": 0.8259,
+                "cpu_pct_one_core": 26.6,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.862,
+                "cpu_s_per_GiB_user": 0.053,
+                "cpu_s_per_GiB_system": 0.809,
+                "cpu_pct_one_core": 27.1,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.527,
+              "p95_ms": 0.875,
+              "p99_ms": 3.57,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.64,
+              "p95_ms": 1.98,
+              "p99_ms": 4.13,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              344.26,
+              317.09,
+              305.92
+            ],
+            "mib_s_median": 317.09,
+            "retrans_runs": [
+              663,
+              766,
+              120
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8815,
+                "cpu_s_per_GiB_user": 0.0578,
+                "cpu_s_per_GiB_system": 0.8237,
+                "cpu_pct_one_core": 28.7,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8962,
+                "cpu_s_per_GiB_user": 0.0488,
+                "cpu_s_per_GiB_system": 0.8473,
+                "cpu_pct_one_core": 27.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8938,
+                "cpu_s_per_GiB_user": 0.0497,
+                "cpu_s_per_GiB_system": 0.8441,
+                "cpu_pct_one_core": 26.5,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.527,
+              "p95_ms": 0.875,
+              "p99_ms": 3.57,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.59,
+              "p95_ms": 1.86,
+              "p99_ms": 1.93,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              345.33,
+              314.27,
+              315.31
+            ],
+            "mib_s_median": 315.31,
+            "retrans_runs": [
+              498,
+              980,
+              659
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8729,
+                "cpu_s_per_GiB_user": 0.0473,
+                "cpu_s_per_GiB_system": 0.8257,
+                "cpu_pct_one_core": 29.1,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8666,
+                "cpu_s_per_GiB_user": 0.0506,
+                "cpu_s_per_GiB_system": 0.816,
+                "cpu_pct_one_core": 26.4,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8915,
+                "cpu_s_per_GiB_user": 0.0503,
+                "cpu_s_per_GiB_system": 0.8412,
+                "cpu_pct_one_core": 27.2,
+                "proc_user_s_per_GiB": "n/a",
+                "proc_sys_s_per_GiB": "n/a"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.527,
+              "p95_ms": 0.875,
+              "p99_ms": 3.57,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.61,
+              "p95_ms": 1.87,
+              "p99_ms": 1.98,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.9237,
+          0.9012,
+          0.869,
+          0.8591,
+          0.8736,
+          0.862,
+          0.8815,
+          0.8962,
+          0.8938,
+          0.8729,
+          0.8666,
+          0.8915
+        ],
+        "mib_s_median_of_rounds": 316.2,
+        "mib_s_min": 314.89,
+        "mib_s_max": 329.45,
+        "cpu_s_per_GiB_total_median": 0.87755
+      },
+      "koff": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              364.26,
+              347.44,
+              359.99
+            ],
+            "mib_s_median": 359.99,
+            "retrans_runs": [
+              797,
+              770,
+              1039
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8565,
+                "cpu_s_per_GiB_user": 0.046,
+                "cpu_s_per_GiB_system": 0.8106,
+                "cpu_pct_one_core": 30.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8757,
+                "cpu_s_per_GiB_user": 0.0515,
+                "cpu_s_per_GiB_system": 0.8242,
+                "cpu_pct_one_core": 29.1,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8897,
+                "cpu_s_per_GiB_user": 0.0522,
+                "cpu_s_per_GiB_system": 0.8375,
+                "cpu_pct_one_core": 31.0,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.19,
+              "p95_ms": 1.97,
+              "p99_ms": 4.75,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.51,
+              "p95_ms": 2.69,
+              "p99_ms": 4.71,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              308.41,
+              308.07,
+              303.78
+            ],
+            "mib_s_median": 308.07,
+            "retrans_runs": [
+              465,
+              589,
+              157
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8995,
+                "cpu_s_per_GiB_user": 0.0533,
+                "cpu_s_per_GiB_system": 0.8462,
+                "cpu_pct_one_core": 26.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9022,
+                "cpu_s_per_GiB_user": 0.0447,
+                "cpu_s_per_GiB_system": 0.8575,
+                "cpu_pct_one_core": 26.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8998,
+                "cpu_s_per_GiB_user": 0.0527,
+                "cpu_s_per_GiB_system": 0.847,
+                "cpu_pct_one_core": 26.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.19,
+              "p95_ms": 1.97,
+              "p99_ms": 4.75,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.65,
+              "p95_ms": 1.9,
+              "p99_ms": 1.98,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              257.22,
+              282.54,
+              283.0
+            ],
+            "mib_s_median": 282.54,
+            "retrans_runs": [
+              1029,
+              425,
+              369
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 1.0254,
+                "cpu_s_per_GiB_user": 0.06,
+                "cpu_s_per_GiB_system": 0.9654,
+                "cpu_pct_one_core": 25.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9942,
+                "cpu_s_per_GiB_user": 0.053,
+                "cpu_s_per_GiB_system": 0.9412,
+                "cpu_pct_one_core": 27.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 1.0034,
+                "cpu_s_per_GiB_user": 0.0526,
+                "cpu_s_per_GiB_system": 0.9508,
+                "cpu_pct_one_core": 27.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.19,
+              "p95_ms": 1.97,
+              "p99_ms": 4.75,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.96,
+              "p95_ms": 2.91,
+              "p99_ms": 3.19,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              317.04,
+              326.87,
+              322.1
+            ],
+            "mib_s_median": 322.1,
+            "retrans_runs": [
+              732,
+              569,
+              690
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9037,
+                "cpu_s_per_GiB_user": 0.0569,
+                "cpu_s_per_GiB_system": 0.8468,
+                "cpu_pct_one_core": 27.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8812,
+                "cpu_s_per_GiB_user": 0.0519,
+                "cpu_s_per_GiB_system": 0.8293,
+                "cpu_pct_one_core": 27.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 1.0797,
+                "cpu_s_per_GiB_user": 0.076,
+                "cpu_s_per_GiB_system": 1.0037,
+                "cpu_pct_one_core": 33.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.19,
+              "p95_ms": 1.97,
+              "p99_ms": 4.75,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.64,
+              "p95_ms": 3.02,
+              "p99_ms": 11.2,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.8565,
+          0.8757,
+          0.8897,
+          0.8995,
+          0.9022,
+          0.8998,
+          1.0254,
+          0.9942,
+          1.0034,
+          0.9037,
+          0.8812,
+          1.0797
+        ],
+        "mib_s_median_of_rounds": 315.08500000000004,
+        "mib_s_min": 282.54,
+        "mib_s_max": 359.99,
+        "cpu_s_per_GiB_total_median": 0.901
+      },
+      "kon10": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              324.3,
+              328.41,
+              323.0
+            ],
+            "mib_s_median": 324.3,
+            "retrans_runs": [
+              671,
+              199,
+              879
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9418,
+                "cpu_s_per_GiB_user": 0.0513,
+                "cpu_s_per_GiB_system": 0.8905,
+                "cpu_pct_one_core": 29.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9331,
+                "cpu_s_per_GiB_user": 0.0548,
+                "cpu_s_per_GiB_system": 0.8784,
+                "cpu_pct_one_core": 29.6,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.93,
+                "cpu_s_per_GiB_user": 0.0582,
+                "cpu_s_per_GiB_system": 0.8718,
+                "cpu_pct_one_core": 28.7,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.286,
+              "p95_ms": 1.28,
+              "p99_ms": 5.41,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.58,
+              "p95_ms": 2.66,
+              "p99_ms": 5.75,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              313.56,
+              319.35,
+              316.55
+            ],
+            "mib_s_median": 316.55,
+            "retrans_runs": [
+              459,
+              258,
+              878
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9055,
+                "cpu_s_per_GiB_user": 0.0616,
+                "cpu_s_per_GiB_system": 0.844,
+                "cpu_pct_one_core": 27.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.8806,
+                "cpu_s_per_GiB_user": 0.0452,
+                "cpu_s_per_GiB_system": 0.8355,
+                "cpu_pct_one_core": 27.2,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9132,
+                "cpu_s_per_GiB_user": 0.0493,
+                "cpu_s_per_GiB_system": 0.8639,
+                "cpu_pct_one_core": 27.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.286,
+              "p95_ms": 1.28,
+              "p99_ms": 5.41,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.63,
+              "p95_ms": 2.04,
+              "p99_ms": 2.55,
+              "loss_pct": 0.0
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              318.83,
+              333.87,
+              313.81
+            ],
+            "mib_s_median": 318.83,
+            "retrans_runs": [
+              1075,
+              707,
+              510
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9365,
+                "cpu_s_per_GiB_user": 0.0584,
+                "cpu_s_per_GiB_system": 0.8781,
+                "cpu_pct_one_core": 28.9,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9409,
+                "cpu_s_per_GiB_user": 0.0402,
+                "cpu_s_per_GiB_system": 0.9007,
+                "cpu_pct_one_core": 30.4,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9098,
+                "cpu_s_per_GiB_user": 0.0597,
+                "cpu_s_per_GiB_system": 0.8501,
+                "cpu_pct_one_core": 27.6,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.286,
+              "p95_ms": 1.28,
+              "p99_ms": 5.41,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 199,
+              "p50_ms": 1.64,
+              "p95_ms": 1.96,
+              "p99_ms": 11.2,
+              "loss_pct": 0.5
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              299.74,
+              301.46,
+              306.03
+            ],
+            "mib_s_median": 301.46,
+            "retrans_runs": [
+              814,
+              617,
+              308
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9148,
+                "cpu_s_per_GiB_user": 0.0575,
+                "cpu_s_per_GiB_system": 0.8573,
+                "cpu_pct_one_core": 26.5,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9039,
+                "cpu_s_per_GiB_user": 0.0553,
+                "cpu_s_per_GiB_system": 0.8487,
+                "cpu_pct_one_core": 26.3,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 0.9238,
+                "cpu_s_per_GiB_user": 0.049,
+                "cpu_s_per_GiB_system": 0.8748,
+                "cpu_pct_one_core": 27.1,
+                "proc_user_s_per_GiB": 0.0,
+                "proc_sys_s_per_GiB": 0.0,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.286,
+              "p95_ms": 1.28,
+              "p99_ms": 5.41,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 1.65,
+              "p95_ms": 1.85,
+              "p99_ms": 1.94,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          0.9418,
+          0.9331,
+          0.93,
+          0.9055,
+          0.8806,
+          0.9132,
+          0.9365,
+          0.9409,
+          0.9098,
+          0.9148,
+          0.9039,
+          0.9238
+        ],
+        "mib_s_median_of_rounds": 317.69,
+        "mib_s_min": 301.46,
+        "mib_s_max": 324.3,
+        "cpu_s_per_GiB_total_median": 0.9193
+      },
+      "wu": {
+        "rounds": {
+          "r1": {
+            "mib_s_runs": [
+              299.17,
+              293.42,
+              295.03
+            ],
+            "mib_s_median": 295.03,
+            "retrans_runs": [
+              5559,
+              2690,
+              2308
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.888,
+                "cpu_s_per_GiB_user": 2.2441,
+                "cpu_s_per_GiB_system": 3.6439,
+                "cpu_pct_one_core": 169.8,
+                "proc_user_s_per_GiB": 2.1905,
+                "proc_sys_s_per_GiB": 3.0324,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0119,
+                "cpu_s_per_GiB_user": 2.2509,
+                "cpu_s_per_GiB_system": 3.761,
+                "cpu_pct_one_core": 170.2,
+                "proc_user_s_per_GiB": 2.2054,
+                "proc_sys_s_per_GiB": 3.1301,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0229,
+                "cpu_s_per_GiB_user": 2.3249,
+                "cpu_s_per_GiB_system": 3.698,
+                "cpu_pct_one_core": 171.2,
+                "proc_user_s_per_GiB": 2.2799,
+                "proc_sys_s_per_GiB": 3.0399,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.464,
+              "p95_ms": 0.822,
+              "p99_ms": 1.69,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 23.1,
+              "p95_ms": 30.0,
+              "p99_ms": 31.8,
+              "loss_pct": 0.0
+            }
+          },
+          "r2": {
+            "mib_s_runs": [
+              296.06,
+              294.64,
+              290.22
+            ],
+            "mib_s_median": 294.64,
+            "retrans_runs": [
+              775,
+              2319,
+              4221
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 5.9753,
+                "cpu_s_per_GiB_user": 2.2693,
+                "cpu_s_per_GiB_system": 3.706,
+                "cpu_pct_one_core": 169.8,
+                "proc_user_s_per_GiB": 2.2133,
+                "proc_sys_s_per_GiB": 3.0779,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0438,
+                "cpu_s_per_GiB_user": 2.3055,
+                "cpu_s_per_GiB_system": 3.7383,
+                "cpu_pct_one_core": 171.6,
+                "proc_user_s_per_GiB": 2.2554,
+                "proc_sys_s_per_GiB": 3.0998,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.1044,
+                "cpu_s_per_GiB_user": 2.2469,
+                "cpu_s_per_GiB_system": 3.8575,
+                "cpu_pct_one_core": 171.1,
+                "proc_user_s_per_GiB": 2.2051,
+                "proc_sys_s_per_GiB": 3.193,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.464,
+              "p95_ms": 0.822,
+              "p99_ms": 1.69,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 199,
+              "p50_ms": 29.1,
+              "p95_ms": 37.8,
+              "p99_ms": 40.7,
+              "loss_pct": 0.5
+            }
+          },
+          "r3": {
+            "mib_s_runs": [
+              297.47,
+              296.61,
+              291.27
+            ],
+            "mib_s_median": 296.61,
+            "retrans_runs": [
+              4083,
+              2324,
+              4068
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0281,
+                "cpu_s_per_GiB_user": 2.3856,
+                "cpu_s_per_GiB_system": 3.6425,
+                "cpu_pct_one_core": 172.8,
+                "proc_user_s_per_GiB": 2.3372,
+                "proc_sys_s_per_GiB": 3.0084,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0657,
+                "cpu_s_per_GiB_user": 2.342,
+                "cpu_s_per_GiB_system": 3.7236,
+                "cpu_pct_one_core": 173.1,
+                "proc_user_s_per_GiB": 2.2887,
+                "proc_sys_s_per_GiB": 3.0861,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.1012,
+                "cpu_s_per_GiB_user": 2.2779,
+                "cpu_s_per_GiB_system": 3.8233,
+                "cpu_pct_one_core": 171.4,
+                "proc_user_s_per_GiB": 2.23,
+                "proc_sys_s_per_GiB": 3.1677,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.464,
+              "p95_ms": 0.822,
+              "p99_ms": 1.69,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 32.2,
+              "p95_ms": 41.8,
+              "p99_ms": 44.0,
+              "loss_pct": 0.0
+            }
+          },
+          "r4": {
+            "mib_s_runs": [
+              287.1,
+              289.26,
+              295.33
+            ],
+            "mib_s_median": 289.26,
+            "retrans_runs": [
+              1608,
+              6262,
+              849
+            ],
+            "cpu": [
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0967,
+                "cpu_s_per_GiB_user": 2.3022,
+                "cpu_s_per_GiB_system": 3.7945,
+                "cpu_pct_one_core": 168.9,
+                "proc_user_s_per_GiB": 2.2503,
+                "proc_sys_s_per_GiB": 3.1561,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.0705,
+                "cpu_s_per_GiB_user": 2.2982,
+                "cpu_s_per_GiB_system": 3.7722,
+                "cpu_pct_one_core": 169.2,
+                "proc_user_s_per_GiB": 2.2477,
+                "proc_sys_s_per_GiB": 3.1397,
+                "proc_npids": "1"
+              },
+              {
+                "cpu_scope": "ok",
+                "cpu_s_per_GiB_total": 6.081,
+                "cpu_s_per_GiB_user": 2.3053,
+                "cpu_s_per_GiB_system": 3.7757,
+                "cpu_pct_one_core": 173.2,
+                "proc_user_s_per_GiB": 2.2571,
+                "proc_sys_s_per_GiB": 3.1238,
+                "proc_npids": "1"
+              }
+            ],
+            "ping_idle": {
+              "samples": 200,
+              "p50_ms": 0.464,
+              "p95_ms": 0.822,
+              "p99_ms": 1.69,
+              "loss_pct": 0.0
+            },
+            "ping_load": {
+              "samples": 200,
+              "p50_ms": 35.3,
+              "p95_ms": 46.6,
+              "p99_ms": 49.4,
+              "loss_pct": 0.0
+            }
+          }
+        },
+        "cpu_s_per_GiB_total_runs": [
+          5.888,
+          6.0119,
+          6.0229,
+          5.9753,
+          6.0438,
+          6.1044,
+          6.0281,
+          6.0657,
+          6.1012,
+          6.0967,
+          6.0705,
+          6.081
+        ],
+        "mib_s_median_of_rounds": 294.835,
+        "mib_s_min": 289.26,
+        "mib_s_max": 296.61,
+        "cpu_s_per_GiB_total_median": 6.05475
+      }
+    }
+  },
+  "dns_cells": {},
+  "nft_counts": {},
+  "gates": [
+    {
+      "gate": "G-KERNEL-95[j8920-p1]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          99.58,
+          99.99,
+          100.07,
+          99.0
+        ],
+        "median_pct": 99.78
+      }
+    },
+    {
+      "gate": "G-RULES-5[j8920-p1/rules10]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          1.17,
+          2.04,
+          1.8,
+          1.66
+        ],
+        "median_pct": 1.73
+      }
+    },
+    {
+      "gate": "G-KERNEL-95[m1420-p1]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          101.89,
+          108.15,
+          90.55,
+          68.64
+        ],
+        "median_pct": 96.22
+      }
+    },
+    {
+      "gate": "G-RULES-5[m1420-p1/rules10]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          7.13,
+          7.11,
+          -0.71,
+          -41.55
+        ],
+        "median_pct": 3.2
+      }
+    },
+    {
+      "gate": "G-KERNEL-95[m1420-p4]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          109.27,
+          97.83,
+          89.1,
+          102.15
+        ],
+        "median_pct": 99.99
+      }
+    },
+    {
+      "gate": "G-RULES-5[m1420-p4/rules10]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          9.91,
+          -2.75,
+          -12.84,
+          6.41
+        ],
+        "median_pct": 1.83
+      }
+    },
+    {
+      "gate": "G-USERS-JUMBO-95[j8920-p1]",
+      "verdict": "FAIL",
+      "detail": {
+        "per_round_pct": [
+          49.03,
+          48.5,
+          47.1,
+          46.95
+        ],
+        "median_pct": 47.8
+      }
+    },
+    {
+      "gate": "G-USERS-95[m1420-p1]",
+      "verdict": "PASS",
+      "detail": {
+        "per_round_pct": [
+          100.96,
+          102.78,
+          94.79,
+          84.43
+        ],
+        "median_pct": 97.88
+      }
+    },
+    {
+      "gate": "G-USERS-95[m1420-p4]",
+      "verdict": "FAIL",
+      "detail": {
+        "per_round_pct": [
+          89.55,
+          93.57,
+          93.54,
+          91.74
+        ],
+        "median_pct": 92.64
+      }
+    }
+  ],
+  "overall": "FAIL",
+  "ref_473": {
+    "value_mib_s": 473.27,
+    "status": "REFERENCE_ONLY",
+    "note": "1.5x round-2 1420 baseline; never a gate. Same-round native below it marks CEILING_LIMITED."
+  },
+  "native_fwmark": "0x51820",
+  "fwmark_evidence_files": [
+    "fwmark-j8920-p1-knat-r1.txt",
+    "fwmark-j8920-p1-knat-r2.txt",
+    "fwmark-j8920-p1-knat-r3.txt",
+    "fwmark-j8920-p1-knat-r4.txt",
+    "fwmark-j8920-p1-koff-r1.txt",
+    "fwmark-j8920-p1-koff-r2.txt",
+    "fwmark-j8920-p1-koff-r3.txt",
+    "fwmark-j8920-p1-koff-r4.txt",
+    "fwmark-j8920-p1-kon10-r1.txt",
+    "fwmark-j8920-p1-kon10-r2.txt",
+    "fwmark-j8920-p1-kon10-r3.txt",
+    "fwmark-j8920-p1-kon10-r4.txt",
+    "fwmark-j8920-p1-wu-r1.txt",
+    "fwmark-j8920-p1-wu-r2.txt",
+    "fwmark-j8920-p1-wu-r3.txt",
+    "fwmark-j8920-p1-wu-r4.txt",
+    "fwmark-m1420-p1-knat-r1.txt",
+    "fwmark-m1420-p1-knat-r2.txt",
+    "fwmark-m1420-p1-knat-r3.txt",
+    "fwmark-m1420-p1-knat-r4.txt",
+    "fwmark-m1420-p1-koff-r1.txt",
+    "fwmark-m1420-p1-koff-r2.txt",
+    "fwmark-m1420-p1-koff-r3.txt",
+    "fwmark-m1420-p1-koff-r4.txt",
+    "fwmark-m1420-p1-kon10-r1.txt",
+    "fwmark-m1420-p1-kon10-r2.txt",
+    "fwmark-m1420-p1-kon10-r3.txt",
+    "fwmark-m1420-p1-kon10-r4.txt",
+    "fwmark-m1420-p1-wu-r1.txt",
+    "fwmark-m1420-p1-wu-r2.txt",
+    "fwmark-m1420-p1-wu-r3.txt",
+    "fwmark-m1420-p1-wu-r4.txt",
+    "fwmark-m1420-p4-knat-r1.txt",
+    "fwmark-m1420-p4-knat-r2.txt",
+    "fwmark-m1420-p4-knat-r3.txt",
+    "fwmark-m1420-p4-knat-r4.txt",
+    "fwmark-m1420-p4-koff-r1.txt",
+    "fwmark-m1420-p4-koff-r2.txt",
+    "fwmark-m1420-p4-koff-r3.txt",
+    "fwmark-m1420-p4-koff-r4.txt",
+    "fwmark-m1420-p4-kon10-r1.txt",
+    "fwmark-m1420-p4-kon10-r2.txt",
+    "fwmark-m1420-p4-kon10-r3.txt",
+    "fwmark-m1420-p4-kon10-r4.txt",
+    "fwmark-m1420-p4-wu-r1.txt",
+    "fwmark-m1420-p4-wu-r2.txt",
+    "fwmark-m1420-p4-wu-r3.txt",
+    "fwmark-m1420-p4-wu-r4.txt"
+  ]
+}

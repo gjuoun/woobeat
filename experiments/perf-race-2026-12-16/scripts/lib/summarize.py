@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""summarize.py - turn raw/ artifacts into summary.json + REPORT.md.
+
+Gate contract (P6 2.2):
+  G-KERNEL-95       same-round koff/knat TCP sum_sent MiB/s >= 95.0
+  G-RULES-5         same-round (koff - konN)/koff <= 5.0 for each konN
+  G-USERS-95        same-round wu/knat >= 95.0 at MTU 1420 (same-round
+                    latin-square only)
+  G-USERS-JUMBO-95  same-round wu/knat >= 95.0 at MTU 8920, judged alone
+  G-AA              |aa - base|/base per round; candidate deltas must exceed
+                    max(|AA|, 1%) to escape INCONCLUSIVE
+  REF-473           473.27 MiB/s is REFERENCE_ONLY, never a gate
+
+CPU metric: cgroup v2 cpu.stat usage_usec/user_usec/system_usec deltas,
+reported as cpu_s_per_GiB_{total,user,system} plus cpu_pct_one_core /
+cpu_pct_all_cpus. /proc/stat is diagnostic only, fields split. proc utime/
+stime (jiffies) is recorded per-pid-summed; kernel legs record n/a.
+"""
+import json, os, re, statistics, sys
+
+RUN_DIR, LANE, SUITE = sys.argv[1], sys.argv[2], sys.argv[3]
+RAW = os.path.join(RUN_DIR, "raw")
+
+def med(xs): return statistics.median(xs) if xs else None
+
+def read(p):
+    try:
+        with open(p) as f: return f.read()
+    except OSError: return None
+
+TAG_RE = re.compile(r'^iperf-(.+)-(r\d+)-(i\d+)\.json$')
+LEG_SUFFIXES = ("aa-wu-base","aa-srv-base","aa-dns-base","wu-base","srv-base",
+                "srv-cand","dns-base","dns-cand","koff","knat","wu")
+KON_RE = re.compile(r'-(kon\d+)$')
+
+def split_cellleg(cellleg):
+    for s in LEG_SUFFIXES:
+        if cellleg.endswith("-" + s):
+            return cellleg[: -len("-" + s)], s
+    m = KON_RE.search(cellleg)
+    if m: return cellleg[: -len("-" + m.group(1))], m.group(1)
+    return None, None
+
+def parse_iperf(path):
+    try: d = json.load(open(path))
+    except Exception: return None
+    try:
+        ss = d["end"]["sum_sent"]
+        mib_s = ss["bytes"] / 1048576.0 / ss["seconds"]
+        out = {"mib_s": round(mib_s, 2), "bytes": ss["bytes"],
+               "seconds": ss["seconds"], "retransmits": ss.get("retransmits", 0)}
+        s = d.get("end", {}).get("sum", {})
+        if s.get("lost_percent") is not None:
+            out["udp"] = {"lost_percent": s.get("lost_percent"),
+                          "jitter_ms": s.get("jitter_ms"),
+                          "packets": s.get("packets")}
+        return out
+    except Exception: return None
+
+def parse_cpu(path):
+    txt = read(path) or ""
+    kv = {"procstat": []}
+    for line in txt.splitlines():
+        if line.startswith("procstat_"):
+            kv["procstat"].append(line.strip()); continue
+        if "=" in line:
+            k, v = line.split("=", 1); kv[k.strip()] = v.strip()
+    def t3(key):
+        v = kv.get(key, "")
+        if v.startswith("blocked") or not v: return "blocked"
+        parts = v.split()
+        return [int(x) for x in parts[:3]] if len(parts) >= 3 and parts[0].isdigit() else "blocked"
+    def t4(key):
+        v = kv.get(key, "")
+        parts = v.split()
+        return parts
+    return {"cgroup_before": t3("cgroup_before"), "cgroup_after": t3("cgroup_after"),
+            "proc_before": t4("proc_before"), "proc_after": t4("proc_after"),
+            "wall_ns_before": kv.get("wall_ns_before"), "wall_ns_after": kv.get("wall_ns_after"),
+            "procstat": kv["procstat"], "nproc": kv.get("nproc"), "clk_tck": kv.get("clk_tck")}
+
+def cpu_metrics(cpu, bytes_sent):
+    out = {"cpu_scope": "ok"}
+    cb, ca = cpu["cgroup_before"], cpu["cgroup_after"]
+    if cb == "blocked" or ca == "blocked":
+        out["cpu_scope"] = "blocked"
+        return out
+    gib = bytes_sent / 1073741824.0
+    if gib <= 0: return out
+    d = [ca[i] - cb[i] for i in range(3)]
+    out["cpu_s_per_GiB_total"] = round(d[0] / 1e6 / gib, 4)
+    out["cpu_s_per_GiB_user"] = round(d[1] / 1e6 / gib, 4)
+    out["cpu_s_per_GiB_system"] = round(d[2] / 1e6 / gib, 4)
+    try:
+        wall = int(cpu["wall_ns_after"]) - int(cpu["wall_ns_before"])
+        if wall > 0:
+            pct = d[0] / 1e6 / (wall / 1e9) * 100
+            out["cpu_pct_one_core"] = round(pct, 1)
+            nproc = int(cpu["nproc"] or 1)
+            out["cpu_pct_all_cpus"] = round(pct / nproc, 1)
+    except Exception: pass
+    pb, pa = cpu["proc_before"], cpu["proc_after"]
+    if isinstance(pb, list) and isinstance(pa, list) and \
+       len(pb) >= 2 and len(pa) >= 2 and pb[0] != "n/a" and pa[0] != "n/a" \
+       and pb[0].isdigit() and pa[0].isdigit():
+        try:
+            tck = int(cpu["clk_tck"] or 100)
+            out["proc_user_s_per_GiB"] = round((int(pa[0]) - int(pb[0])) / tck / gib, 4)
+            out["proc_sys_s_per_GiB"] = round((int(pa[1]) - int(pb[1])) / tck / gib, 4)
+            out["proc_npids"] = pa[2] if len(pa) > 2 else None
+        except Exception: pass
+    else:
+        out["proc_user_s_per_GiB"] = "n/a"
+        out["proc_sys_s_per_GiB"] = "n/a"
+    return out
+
+def parse_ping(path):
+    txt = read(path)
+    if not txt: return None
+    rtts = sorted(float(x) for x in re.findall(r'time=([0-9.]+)\s*ms', txt))
+    m = re.search(r'([0-9.]+)%\s*packet loss', txt)
+    if not rtts: return {"loss_pct": float(m.group(1)) if m else None, "samples": 0}
+    def q(p): return round(rtts[int(p * (len(rtts) - 1))], 3)
+    return {"samples": len(rtts), "p50_ms": q(0.5), "p95_ms": q(0.95), "p99_ms": q(0.99),
+            "loss_pct": float(m.group(1)) if m else None}
+
+# ---------- collect iperf runs ---------------------------------------------------
+runs = {}
+for fn in sorted(os.listdir(RAW)):
+    m = TAG_RE.match(fn)
+    if not m: continue
+    cellleg, rnd, rep = m.group(1), m.group(2), m.group(3)
+    cell, leg = split_cellleg(cellleg)
+    if cell is None: continue
+    ip = parse_iperf(os.path.join(RAW, fn))
+    if ip is None: continue
+    cpu = parse_cpu(os.path.join(RAW, "cpu-%s-%s-%s.txt" % (cellleg, rnd, rep)))
+    rec = runs.setdefault(cell, {}).setdefault(leg, {}).setdefault(rnd, {"reps": []})
+    ip["cpu"] = cpu_metrics(cpu, ip["bytes"])
+    rec["reps"].append(ip)
+
+# attach pings
+for fn in sorted(os.listdir(RAW)):
+    if not fn.startswith("ping-"): continue
+    tag = fn[5:-4]
+    p = parse_ping(os.path.join(RAW, fn))
+    if p is None: continue
+    for cell, legs in runs.items():
+        for leg, rr in legs.items():
+            if tag == "%s-%s-idle" % (cell, leg):
+                for r in rr.values(): r["ping_idle"] = p
+            m3 = re.match(r'(.+)-(r\d+)-i\d+-load$', tag)
+            if m3 and m3.group(1) == "%s-%s" % (cell, leg):
+                rr.setdefault(m3.group(2), {})["ping_load"] = p
+
+# dns artifacts
+dns_runs = {}
+DNS_RE = re.compile(r'^dns-(.+)-(r\d+)\.json$')
+for fn in sorted(os.listdir(RAW)):
+    m = DNS_RE.match(fn)
+    if not m: continue
+    cellleg, rnd = m.group(1), m.group(2)
+    cell, leg = split_cellleg(cellleg)
+    if cell is None: continue
+    try: d = json.load(open(os.path.join(RAW, fn)))
+    except Exception: continue
+    dns_runs.setdefault(cell, {}).setdefault(leg, {})[rnd] = d
+
+# nft count artifacts (server-coord)
+nft_counts = {}
+NFT_RE = re.compile(r'^nftcount-(peers\d+)-(srv-base|srv-cand|aa-srv-base)-(r\d+)\.txt$')
+for fn in sorted(os.listdir(RAW)):
+    m = NFT_RE.match(fn)
+    if not m: continue
+    try: n = int((read(os.path.join(RAW, fn)) or "0").strip() or 0)
+    except Exception: continue
+    nft_counts.setdefault(m.group(1), {}).setdefault(m.group(2), {})[m.group(3)] = n
+
+# ---------- per-round medians ---------------------------------------------------
+def rounds_of(cell, leg): return runs.get(cell, {}).get(leg, {})
+def round_median(cell, leg, rnd, key="mib_s"):
+    rr = rounds_of(cell, leg).get(rnd)
+    if not rr: return None
+    return med([x[key] for x in rr["reps"] if key in x])
+def all_rounds(cell, leg): return sorted(rounds_of(cell, leg).keys())
+
+def leg_summary(cell, leg):
+    rr = rounds_of(cell, leg)
+    out = {"rounds": {}, "cpu_s_per_GiB_total_runs": []}
+    for rnd, rec in sorted(rr.items()):
+        reps = rec["reps"]
+        rnd_rec = {
+            "mib_s_runs": [x["mib_s"] for x in reps],
+            "mib_s_median": med([x["mib_s"] for x in reps]),
+            "retrans_runs": [x.get("retransmits") for x in reps],
+            "cpu": [x["cpu"] for x in reps],
+        }
+        for k in ("ping_idle", "ping_load"):
+            if k in rec: rnd_rec[k] = rec[k]
+        out["rounds"][rnd] = rnd_rec
+        for x in reps:
+            c = x["cpu"].get("cpu_s_per_GiB_total")
+            if isinstance(c, (int, float)): out["cpu_s_per_GiB_total_runs"].append(c)
+    vals = [r["mib_s_median"] for r in out["rounds"].values() if r["mib_s_median"] is not None]
+    out["mib_s_median_of_rounds"] = med(vals)
+    out["mib_s_min"] = min(vals) if vals else None
+    out["mib_s_max"] = max(vals) if vals else None
+    out["cpu_s_per_GiB_total_median"] = med(out["cpu_s_per_GiB_total_runs"])
+    return out
+
+cells = {}
+for cell, legs in runs.items():
+    cells[cell] = {leg: leg_summary(cell, leg) for leg in legs}
+
+def aa_noise(cell, base_leg, aa_leg):
+    diffs, per = [], {}
+    for rnd in all_rounds(cell, base_leg):
+        a = round_median(cell, aa_leg, rnd); b = round_median(cell, base_leg, rnd)
+        if a is not None and b:
+            d = (a - b) / b
+            per[rnd] = round(d * 100, 2)
+            diffs.append(abs(d))
+    return {"per_round_pct": per, "abs_median_pct": round(med(diffs) * 100, 2) if diffs else None}
+
+def noise_floor(cell, base_leg, aa_leg):
+    aa = aa_noise(cell, base_leg, aa_leg)
+    aav = aa["abs_median_pct"]
+    return aa, max(aav if aav is not None else 0.0, 1.0)
+
+gates = []
+def gate(name, verdict, detail):
+    gates.append({"gate": name, "verdict": verdict, "detail": detail})
+
+TCP_CELLS = {c: l for c, l in cells.items() if not c.startswith("udp")}
+REF_473 = {"value_mib_s": 473.27, "status": "REFERENCE_ONLY",
+           "note": "1.5x round-2 1420 baseline; never a gate. Same-round native "
+                   "below it marks CEILING_LIMITED."}
+
+if SUITE in ("kernel-policy", "final"):
+    for cell, legs in TCP_CELLS.items():
+        if "koff" in legs and "knat" in legs:
+            ratios = []
+            for rnd in all_rounds(cell, "koff"):
+                k = round_median(cell, "koff", rnd); n = round_median(cell, "knat", rnd)
+                if k is not None and n: ratios.append(100.0 * k / n)
+            v = med(ratios)
+            gate("G-KERNEL-95[%s]" % cell,
+                 "PASS" if v is not None and v >= 95.0 else "FAIL",
+                 {"per_round_pct": [round(x, 2) for x in ratios],
+                  "median_pct": round(v, 2) if v else None})
+        for leg in legs:
+            m = re.match(r'kon(\d+)$', leg)
+            if m and "koff" in legs:
+                ovs = []
+                for rnd in all_rounds(cell, leg):
+                    off = round_median(cell, "koff", rnd); on = round_median(cell, leg, rnd)
+                    if off and on is not None: ovs.append(100.0 * (off - on) / off)
+                v = med(ovs)
+                gate("G-RULES-5[%s/rules%s]" % (cell, m.group(1)),
+                     "PASS" if v is not None and v <= 5.0 else "FAIL",
+                     {"per_round_pct": [round(x, 2) for x in ovs],
+                      "median_pct": round(v, 2) if v else None})
+    if SUITE == "final":
+        for cell, legs in TCP_CELLS.items():
+            if "wu" in legs and "knat" in legs:
+                ratios = []
+                for rnd in all_rounds(cell, "wu"):
+                    w = round_median(cell, "wu", rnd); n = round_median(cell, "knat", rnd)
+                    if w is not None and n: ratios.append(100.0 * w / n)
+                v = med(ratios)
+                name = "G-USERS-JUMBO-95" if "8920" in cell or "j8920" in cell else "G-USERS-95"
+                gate("%s[%s]" % (name, cell),
+                     "PASS" if v is not None and v >= 95.0 else "FAIL",
+                     {"per_round_pct": [round(x, 2) for x in ratios],
+                      "median_pct": round(v, 2) if v else None})
+
+if SUITE in ("userspace-bind", "userspace-tun"):
+    for cell, legs in cells.items():
+        if "wu" not in legs or "wu-base" not in legs: continue
+        aa, floor = noise_floor(cell, "wu-base", "aa-wu-base")
+        gate("G-AA[%s]" % cell, "INFO", aa)
+        regr, impr = [], []
+        for rnd in all_rounds(cell, "wu"):
+            c = round_median(cell, "wu", rnd); b = round_median(cell, "wu-base", rnd)
+            if c is not None and b:
+                regr.append(100.0 * (b - c) / b)
+                impr.append(100.0 * (c - b) / b)
+        v = med(regr); iv = med(impr)
+        gate("LANE-REGRESSION[%s]" % cell,
+             "PASS" if v is not None and v <= floor else "FAIL",
+             {"floor_pct": floor, "per_round_regression_pct": [round(x, 2) for x in regr]})
+        if iv is not None and iv >= 3.0 and iv > floor:
+            gate("LANE-IMPROVEMENT[%s]" % cell, "PASS", {"median_improve_pct": round(iv, 2)})
+        elif iv is not None:
+            gate("LANE-IMPROVEMENT[%s]" % cell, "INCONCLUSIVE",
+                 {"median_improve_pct": round(iv, 2), "floor_pct": floor})
+        if "knat" in legs:
+            ratios = []
+            for rnd in all_rounds(cell, "wu"):
+                w = round_median(cell, "wu", rnd); n = round_median(cell, "knat", rnd)
+                if w is not None and n: ratios.append(100.0 * w / n)
+            v2 = med(ratios)
+            name = "G-USERS-JUMBO-95" if ("8920" in cell or "j8920" in cell) else "G-USERS-95"
+            gate("%s[%s]" % (name, cell),
+                 "PASS" if v2 is not None and v2 >= 95.0 else "FAIL",
+                 {"per_round_pct": [round(x, 2) for x in ratios],
+                  "median_pct": round(v2, 2) if v2 else None})
+
+if SUITE == "dns":
+    for cell, legs in dns_runs.items():
+        b, c, aa = legs.get("dns-base", {}), legs.get("dns-cand", {}), legs.get("aa-dns-base", {})
+        aad = []
+        for rnd in b:
+            if rnd in aa and b[rnd].get("qps") and aa[rnd].get("qps"):
+                aad.append(abs(aa[rnd]["qps"] - b[rnd]["qps"]) / b[rnd]["qps"])
+        floor = max((med(aad) or 0) * 100, 1.0)
+        gate("G-AA[%s]" % cell, "INFO", {"floor_pct": round(floor, 2)})
+        deltas, p95r = [], []
+        for rnd in b:
+            if rnd in c and b[rnd].get("qps") and c[rnd].get("qps"):
+                deltas.append(100.0 * (c[rnd]["qps"] - b[rnd]["qps"]) / b[rnd]["qps"])
+                if b[rnd].get("p95_ms") and c[rnd].get("p95_ms"):
+                    p95r.append(100.0 * (c[rnd]["p95_ms"] - b[rnd]["p95_ms"]) / b[rnd]["p95_ms"])
+        v = med(deltas); p = med(p95r)
+        verdict = "PASS" if v is not None and v >= 5.0 and v > floor and (p is None or p <= 5.0) \
+                  else ("INCONCLUSIVE" if v is not None and abs(v) <= floor else "FAIL")
+        gate("L4-QPS[%s]" % cell, verdict,
+             {"median_delta_pct": round(v, 2) if v else None, "floor_pct": floor,
+              "p95_regress_pct": round(p, 2) if p else None})
+
+if SUITE == "server-coord":
+    for cell, m in nft_counts.items():
+        b, c = m.get("srv-base", {}), m.get("srv-cand", {})
+        ratios = []
+        for rnd in b:
+            if rnd in c and b[rnd]: ratios.append(c[rnd] / b[rnd])
+        v = med(ratios)
+        gate("L5-NFT-RULES[%s]" % cell,
+             "PASS" if v is not None and v <= 0.1 else "FAIL",
+             {"ratio_cand_over_base": round(v, 3) if v else None,
+              "goal": "<=0.1 (10x reduction)",
+              "per_round": {r: {"base": b[r], "cand": c.get(r)} for r in b}})
+    for cell, legs in TCP_CELLS.items():
+        if "srv-base" in legs and "srv-cand" in legs:
+            aa, floor = noise_floor(cell, "srv-base", "aa-srv-base")
+            gate("G-AA[%s]" % cell, "INFO", aa)
+            regr = []
+            for rnd in all_rounds(cell, "srv-cand"):
+                c2 = round_median(cell, "srv-cand", rnd); b2 = round_median(cell, "srv-base", rnd)
+                if c2 is not None and b2: regr.append(100.0 * (b2 - c2) / b2)
+            v = med(regr)
+            gate("L5-THROUGHPUT[%s]" % cell,
+                 "PASS" if v is not None and v <= floor else "FAIL",
+                 {"floor_pct": floor, "per_round_regression_pct": [round(x, 2) for x in regr]})
+    gate("L5-COORD-SNAPSHOT", "BLOCKED",
+         "coord snapshot 10/100/1000 nodes: TLS bootstrap out of harness scope; "
+         "covered by internal/coord tests. Recorded as blocked-manual.")
+
+# ---------- manifest + report ---------------------------------------------------
+env = {}
+et = read(os.path.join(RUN_DIR, "env.txt")) or ""
+for line in et.splitlines():
+    if "=" in line:
+        k, v = line.split("=", 1); env.setdefault(k, []).append(v)
+def envv(k, d="unrecorded"):
+    v = env.get(k); return v[-1] if v else d
+
+import hashlib
+overall = "PASS" if gates and all(g["verdict"] in ("PASS", "INFO", "BLOCKED") for g in gates) \
+          else ("FAIL" if any(g["verdict"] == "FAIL" for g in gates) else "INCONCLUSIVE")
+
+summary = {
+    "run_id": os.path.basename(RUN_DIR), "lane": LANE, "suite": SUITE,
+    "env": {k: v[-1] if len(v) == 1 else v for k, v in env.items()},
+    "cells": cells, "dns_cells": dns_runs, "nft_counts": nft_counts,
+    "gates": gates, "overall": overall, "ref_473": REF_473,
+    "native_fwmark": envv("native_fwmark", "0x51820"),
+    "fwmark_evidence_files": sorted(f for f in os.listdir(RAW) if f.startswith("fwmark-")),
+}
+with open(os.path.join(RUN_DIR, "summary.json"), "w") as f:
+    json.dump(summary, f, indent=2)
+
+manifest = {
+    "run_id": summary["run_id"], "lane": LANE, "suite": SUITE,
+    "repo": envv("repo"), "cand_sha": envv("cand_sha"),
+    "base_dir": envv("base_dir"), "base_sha": envv("base_sha"),
+    "binaries": {b: hashlib.sha256(open(os.path.join(RAW, b), "rb").read()).hexdigest()
+                 for b in ("labctl-cand", "labctl-base") if os.path.exists(os.path.join(RAW, b))},
+    "tools": {k: envv(k) for k in ("go", "docker_client", "docker_server", "iperf3", "wg", "ip", "nft")},
+    "container": {k: envv(k) for k in ("container_kernel", "clk_tck", "nproc_container", "image")},
+    "cpu_scope": envv("cpu_scope.cpu_stat_exists"),
+    "native_fwmark": summary["native_fwmark"],
+    "cells": {c: sorted(legs.keys()) for c, legs in cells.items()},
+    "blocked": {k: v[-1] for k, v in env.items()
+                if k.endswith("blocked") or k.endswith("undefined")},
+    "gates": gates, "overall": overall,
+}
+with open(os.path.join(RUN_DIR, "manifest.json"), "w") as f:
+    json.dump(manifest, f, indent=2)
+
+lines = ["# perf-race report", "",
+         "- run_id: %s  lane=%s suite=%s" % (summary["run_id"], LANE, SUITE),
+         "- command: perf-race.sh --lane %s --suite %s --repo %s" % (LANE, SUITE, envv("repo")),
+         "- cand=%s base=%s" % (envv("cand_sha"), envv("base_dir", "(== cand)")),
+         "- kernel=%s clk_tck=%s nproc=%s" % (envv("container_kernel"), envv("clk_tck"), envv("nproc_container")),
+         "- native fwmark required: %s (evidence: %d fwmark-*.txt files)" % (summary["native_fwmark"], len(summary["fwmark_evidence_files"])),
+         "", "## Gates", "",
+         "| gate | verdict | detail |", "|---|---|---|"]
+for g in gates:
+    d = json.dumps(g["detail"], ensure_ascii=False)
+    lines.append("| %s | %s | %s |" % (g["gate"], g["verdict"], d[:160]))
+lines += ["", "**overall: %s**" % overall, "", "## Same-round cells (median MiB/s; per-round in summary.json)", "",
+          "| cell | leg | rounds | med | min | max | cpu_s/GiB |", "|---|---|---|---|---|---|---|"]
+for cell, legs in sorted(cells.items()):
+    for leg, s_ in sorted(legs.items()):
+        c = s_.get("cpu_s_per_GiB_total_median")
+        lines.append("| %s | %s | %d | %s | %s | %s | %s |" %
+                     (cell, leg, len(s_["rounds"]), s_["mib_s_median_of_rounds"],
+                      s_["mib_s_min"], s_["mib_s_max"], c))
+if dns_runs:
+    lines += ["", "## DNS cells", "", "| cell | leg | round | qps | p50 | p95 | p99 |", "|---|---|---|---|---|---|---|"]
+    for cell, legs in sorted(dns_runs.items()):
+        for leg, rr in sorted(legs.items()):
+            for rnd, d in sorted(rr.items()):
+                lines.append("| %s | %s | %s | %s | %s | %s | %s |" %
+                             (cell, leg, rnd, d.get("qps"), d.get("p50_ms"), d.get("p95_ms"), d.get("p99_ms")))
+lines += ["", "## CPU accounting", "",
+          "- primary: container cgroup v2 cpu.stat usage_usec/user_usec/system_usec deltas",
+          "  -> cpu_s_per_GiB_{total,user,system}, cpu_pct_one_core, cpu_pct_all_cpus",
+          "- cpu_scope.cpu_stat_exists=%s; missing => CPU_SCOPE=blocked" % envv("cpu_scope.cpu_stat_exists"),
+          "- process cpu: /proc/<pid>/stat utime+stime summed over all matching pids (userspace legs; kernel legs = n/a)",
+          "- /proc/stat recorded per-field (user nice system idle iowait irq softirq steal), diagnostic only; old 'CPU s/MiB sys' convention is dead",
+          "", "## Blocked / reference-only", ""]
+for k, v in env.items():
+    if k.endswith("blocked") or k.endswith("undefined"):
+        lines.append("- %s=%s" % (k, v[-1]))
+lines.append("- REF-473: %s MiB/s - REFERENCE_ONLY, never a gate" % REF_473["value_mib_s"])
+lines.append("")
+with open(os.path.join(RUN_DIR, "REPORT.md"), "w") as f:
+    f.write("\n".join(lines))
+
+print("summarize: overall=%s gates=%d cells=%d" % (overall, len(gates), len(cells)))
+sys.exit(0 if overall == "PASS" else 1)
