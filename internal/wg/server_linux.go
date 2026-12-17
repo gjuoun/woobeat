@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -78,6 +79,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	if err := applyServerNFT(conf, audit); err != nil {
 		return nil, errors.Join(err, restoreIPForward(record), kc.Close())
 	}
+	t.appliedNFTSig = serverNftSignature(conf, conf.Peers)
 
 	firstAddr := conf.Addresses.Prefixes()[0].Addr().Unmap()
 	listen := firstAddr.String() + ":53"
@@ -147,11 +149,17 @@ func (t *ServerTunnel) UpdatePeers(peers []config.Peer) error {
 	defer t.mu.Unlock()
 
 	next := append([]config.Peer(nil), peers...)
+	if t.carrier != nil && reflect.DeepEqual(t.peersList, next) {
+		return nil
+	}
 	if err := carrierUpdatePeers(t.carrier, next); err != nil {
 		return fmt.Errorf("update server peers: carrier: %w", err)
 	}
-	if err := applyServerNFTForPeersFn(t.conf, next, nil); err != nil {
-		return fmt.Errorf("update server peers: nft: %w", err)
+	if sig := serverNftSignature(t.conf, next); sig != t.appliedNFTSig {
+		if err := applyServerNFTForPeersFn(t.conf, next, nil); err != nil {
+			return fmt.Errorf("update server peers: nft: %w", err)
+		}
+		t.appliedNFTSig = sig
 	}
 	updateServerDNSPeersFn(t.dnsServer, next)
 	t.peersList = next

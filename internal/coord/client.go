@@ -179,15 +179,31 @@ func (c *Client) Register(ctx context.Context) (Snapshot, error) {
 // Fetch pulls the current snapshot. It returns notModified=true on HTTP 304
 // and returns the previously cached snapshot.
 func (c *Client) Fetch(ctx context.Context) (Snapshot, bool, error) {
-	token, err := c.nodeToken()
-	if err != nil {
-		return Snapshot{}, false, err
+	snap, notModified, _, err := c.fetch(ctx, true)
+	return snap, notModified, err
+}
+
+// fetch is the shared snapshot request path. On HTTP 304 it avoids copying the
+// cached snapshot when the caller only needs the version (Poll). It always
+// returns the current cached version alongside the response.
+func (c *Client) fetch(ctx context.Context, includeCachedSnap bool) (Snapshot, bool, int64, error) {
+	token := c.currentToken()
+	if token == "" {
+		tok, err := readTokenFile(c.opts.NodeTokenFile)
+		if err != nil {
+			return Snapshot{}, false, 0, fmt.Errorf("coord: read node token: %w", err)
+		}
+		if tok == "" {
+			return Snapshot{}, false, 0, errors.New("coord: node token is empty")
+		}
+		token = tok
+		c.setStateToken(tok)
 	}
 
-	etag, lastSnap, hasSnap := c.snapshotState()
+	etag, lastSnap, hasSnap, cachedVer := c.snapshotState()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/snapshot", nil)
 	if err != nil {
-		return Snapshot{}, false, err
+		return Snapshot{}, false, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if etag != "" {
@@ -196,27 +212,30 @@ func (c *Client) Fetch(ctx context.Context) (Snapshot, bool, error) {
 
 	resp, err := c.httpc.Do(req)
 	if err != nil {
-		return Snapshot{}, false, fmt.Errorf("coord: snapshot request failed: %w", err)
+		return Snapshot{}, false, 0, fmt.Errorf("coord: snapshot request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotModified {
 		if !hasSnap {
-			return Snapshot{}, true, errors.New("coord: received 304 without cached snapshot")
+			return Snapshot{}, true, cachedVer, errors.New("coord: received 304 without cached snapshot")
 		}
-		return lastSnap, true, nil
+		if !includeCachedSnap {
+			lastSnap = Snapshot{}
+		}
+		return lastSnap, true, cachedVer, nil
 	}
 	if err := statusError(resp.StatusCode, "snapshot"); err != nil {
-		return Snapshot{}, false, err
+		return Snapshot{}, false, cachedVer, err
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return Snapshot{}, false, fmt.Errorf("coord: read snapshot: %w", err)
+		return Snapshot{}, false, cachedVer, fmt.Errorf("coord: read snapshot: %w", err)
 	}
 	var snap Snapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
-		return Snapshot{}, false, fmt.Errorf("coord: decode snapshot: %w", err)
+		return Snapshot{}, false, cachedVer, fmt.Errorf("coord: decode snapshot: %w", err)
 	}
 	newETag := strings.TrimSpace(resp.Header.Get("ETag"))
 	ver := versionFromETag(newETag)
@@ -229,10 +248,10 @@ func (c *Client) Fetch(ctx context.Context) (Snapshot, bool, error) {
 	c.setSnapshot(snap, newETag, ver)
 	if c.opts.CacheFile != "" {
 		if err := SaveCachedSnapshot(c.opts.CacheFile, snap); err != nil {
-			return Snapshot{}, false, fmt.Errorf("coord: save cached snapshot: %w", err)
+			return Snapshot{}, false, ver, fmt.Errorf("coord: save cached snapshot: %w", err)
 		}
 	}
-	return snap, false, nil
+	return snap, false, ver, nil
 }
 
 // ReportEndpoints publishes this node's candidate endpoints to the coordinator.
@@ -280,11 +299,10 @@ func (c *Client) Poll(ctx context.Context, onChange func(Snapshot)) error {
 	applied := c.snapshotVersion()
 
 	for {
-		snap, notModified, err := c.Fetch(ctx)
+		snap, notModified, ver, err := c.fetch(ctx, false)
 		if err == nil {
 			backoff = time.Second
 			if !notModified {
-				ver := c.snapshotVersion()
 				if ver == 0 || applied == 0 || ver != applied {
 					applied = ver
 					if onChange != nil {
@@ -292,7 +310,7 @@ func (c *Client) Poll(ctx context.Context, onChange func(Snapshot)) error {
 					}
 				}
 			} else {
-				applied = c.snapshotVersion()
+				applied = ver
 			}
 			if !sleepContext(ctx, interval) {
 				return nil
@@ -420,10 +438,10 @@ func (c *Client) currentToken() string {
 	return c.token
 }
 
-func (c *Client) snapshotState() (etag string, snap Snapshot, has bool) {
+func (c *Client) snapshotState() (etag string, snap Snapshot, has bool, ver int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.etag, c.lastSnap, c.hasSnap
+	return c.etag, c.lastSnap, c.hasSnap, c.version
 }
 
 func (c *Client) snapshotVersion() int64 {
