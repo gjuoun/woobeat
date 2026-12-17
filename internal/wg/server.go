@@ -31,6 +31,7 @@ type ServerTunnel struct {
 	conf          *config.Config
 	carrier       Carrier
 	peersList     []config.Peer
+	appliedNFTSig string
 	egress        string
 	origIPForward *int
 	listenPort    int
@@ -120,27 +121,60 @@ func serverNftScript(conf *config.Config) string {
 // serverNftScriptForPeers renders the deterministic server-side nftables
 // ruleset for an explicit peer list: tunnel DNS ingress, peer isolation drops,
 // egress forwarding, and masquerade.
-func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
-	egress := ""
+func serverEgress(conf *config.Config) string {
 	if conf != nil && conf.Server != nil {
-		egress = conf.Server.Egress
+		return conf.Server.Egress
 	}
+	return ""
+}
 
-	type peerAddrs struct {
-		v4 []string
-		v6 []string
-	}
-	addrs := make([]peerAddrs, len(peers))
+type serverPeerAddrs struct {
+	v4 []string
+	v6 []string
+}
+
+func collectServerPeerAddrs(peers []config.Peer) []serverPeerAddrs {
+	addrs := make([]serverPeerAddrs, len(peers))
 	for i, p := range peers {
 		for _, prefix := range p.AllowedIPs.Prefixes() {
 			prefix = normalizeServerPrefix(prefix).Masked()
+			raw := prefix.String()
 			switch {
 			case prefix.Addr().Is4():
-				addrs[i].v4 = append(addrs[i].v4, prefix.String())
+				addrs[i].v4 = appendUniqueAddr(addrs[i].v4, raw)
 			case prefix.Addr().Is6():
-				addrs[i].v6 = append(addrs[i].v6, prefix.String())
+				addrs[i].v6 = appendUniqueAddr(addrs[i].v6, raw)
 			}
 		}
+	}
+	return addrs
+}
+
+func appendUniqueAddr(dst []string, addr string) []string {
+	for _, existing := range dst {
+		if existing == addr {
+			return dst
+		}
+	}
+	return append(dst, addr)
+}
+
+// serverNftScriptForPeers renders the deterministic server-side nftables
+// ruleset for an explicit peer list: tunnel DNS ingress, peer isolation drops,
+// egress forwarding, and masquerade.
+//
+// Peer isolation is rendered as one drop rule per source peer whose
+// destination set is the union of every other peer's addresses. Because all
+// isolation rules are drops, this is the same set of (source, destination)
+// pairs as the pairwise O(N^2) expansion, with O(N) rules instead.
+func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
+	egress := serverEgress(conf)
+	addrs := collectServerPeerAddrs(peers)
+	v4 := make([][]string, len(addrs))
+	v6 := make([][]string, len(addrs))
+	for i := range addrs {
+		v4[i] = addrs[i].v4
+		v6[i] = addrs[i].v6
 	}
 
 	var b strings.Builder
@@ -154,21 +188,8 @@ func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 
 	b.WriteString("    chain forward {\n")
 	b.WriteString("        type filter hook forward priority filter; policy accept;\n")
-	for i := range peers {
-		for j := range peers {
-			if i == j {
-				continue
-			}
-			if len(addrs[i].v4) > 0 && len(addrs[j].v4) > 0 {
-				fmt.Fprintf(&b, "        iifname %q ip saddr %s ip daddr %s counter drop\n",
-					serverInterfaceName, nftAddrSet(addrs[i].v4), nftAddrSet(addrs[j].v4))
-			}
-			if len(addrs[i].v6) > 0 && len(addrs[j].v6) > 0 {
-				fmt.Fprintf(&b, "        iifname %q ip6 saddr %s ip6 daddr %s counter drop\n",
-					serverInterfaceName, nftAddrSet(addrs[i].v6), nftAddrSet(addrs[j].v6))
-			}
-		}
-	}
+	writeServerIsolationDrops(&b, "ip", v4)
+	writeServerIsolationDrops(&b, "ip6", v6)
 	fmt.Fprintf(&b, "        iifname %q oifname %q ct state established,related accept\n", serverInterfaceName, egress)
 	fmt.Fprintf(&b, "        iifname %q oifname %q accept\n", serverInterfaceName, egress)
 	b.WriteString("    }\n")
@@ -179,6 +200,70 @@ func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 	b.WriteString("    }\n")
 
 	b.WriteString("}\n")
+	return b.String()
+}
+
+// writeServerIsolationDrops renders drop rules equivalent to every ordered
+// cross-peer pair: for source peer i, drop traffic to the union of all peer j
+// address sets with j != i. Address multiplicity is tracked so overlapping
+// peer prefixes keep the exact pairwise semantics.
+func writeServerIsolationDrops(b *strings.Builder, proto string, peerSets [][]string) {
+	counts := make(map[string]int)
+	var order []string
+	for _, set := range peerSets {
+		for _, addr := range set {
+			if counts[addr] == 0 {
+				order = append(order, addr)
+			}
+			counts[addr]++
+		}
+	}
+	if len(order) == 0 {
+		return
+	}
+	for _, src := range peerSets {
+		if len(src) == 0 {
+			continue
+		}
+		own := make(map[string]bool, len(src))
+		for _, addr := range src {
+			own[addr] = true
+		}
+		dest := make([]string, 0, len(order))
+		for _, addr := range order {
+			n := counts[addr]
+			if own[addr] {
+				n--
+			}
+			if n > 0 {
+				dest = append(dest, addr)
+			}
+		}
+		if len(dest) == 0 {
+			continue
+		}
+		fmt.Fprintf(b, "        iifname %q %s saddr %s %s daddr %s counter drop\n",
+			serverInterfaceName, proto, nftAddrSet(src), proto, nftAddrSet(dest))
+	}
+}
+
+// serverNftSignature captures every input that serverNftScriptForPeers
+// renders, so hot updates can skip an unchanged nftables reload.
+func serverNftSignature(conf *config.Config, peers []config.Peer) string {
+	var b strings.Builder
+	b.WriteString(serverEgress(conf))
+	for _, pa := range collectServerPeerAddrs(peers) {
+		b.WriteByte(0)
+		for _, addr := range pa.v4 {
+			b.WriteString(addr)
+			b.WriteByte(',')
+		}
+		b.WriteByte(1)
+		for _, addr := range pa.v6 {
+			b.WriteString(addr)
+			b.WriteByte(',')
+		}
+	}
 	return b.String()
 }
 

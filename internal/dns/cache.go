@@ -38,22 +38,42 @@ func makeCacheKey(qname string, qtype dnsmessage.Type) cacheKey {
 // unexpired (patching the DNS ID to the current query's ID, since the stored
 // reply carries the first query's ID). Expired entries are dropped lazily.
 func (s *Server) cacheLookup(qname string, qtype dnsmessage.Type, id uint16) ([]byte, bool) {
+	return s.cacheLookupInto(qname, qtype, id, nil)
+}
+
+// cacheLookupInto is cacheLookup with an optional reusable destination buffer.
+// Hits take the read lock so concurrent cache hits do not serialize on each
+// other; the cached reply slice itself is immutable, and the ID patch is
+// applied to the caller-owned copy (dst). Expired entries are dropped lazily
+// under the write lock after re-checking, so a concurrent refresh wins.
+func (s *Server) cacheLookupInto(qname string, qtype dnsmessage.Type, id uint16, dst []byte) ([]byte, bool) {
 	key := makeCacheKey(qname, qtype)
-	s.cacheMu.Lock()
-	defer s.cacheMu.Unlock()
+	s.cacheMu.RLock()
 	entry, ok := s.cache[key]
 	if !ok {
+		s.cacheMu.RUnlock()
 		return nil, false
 	}
 	if !s.serverNow().Before(entry.expiresAt) {
-		delete(s.cache, key)
+		s.cacheMu.RUnlock()
+		s.cacheMu.Lock()
+		if cur, ok := s.cache[key]; ok && !s.serverNow().Before(cur.expiresAt) {
+			delete(s.cache, key)
+		}
+		s.cacheMu.Unlock()
 		return nil, false
 	}
-	reply := make([]byte, len(entry.reply))
+	var reply []byte
+	if dst != nil && cap(dst) >= len(entry.reply) {
+		reply = dst[:len(entry.reply)]
+	} else {
+		reply = make([]byte, len(entry.reply))
+	}
 	copy(reply, entry.reply)
 	if len(reply) >= 2 {
 		binary.BigEndian.PutUint16(reply[:2], id)
 	}
+	s.cacheMu.RUnlock()
 	return reply, true
 }
 

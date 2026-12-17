@@ -3,6 +3,7 @@ package wg
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"runtime"
 	"strings"
 	"testing"
@@ -77,23 +78,20 @@ func TestServerNftScript(t *testing.T) {
 			dropLines++
 		}
 	}
-	if dropLines != 6 {
-		t.Errorf("isolation drop lines = %d, want 6\n%s", dropLines, script)
+	if dropLines != 3 {
+		t.Errorf("isolation drop lines = %d, want 3\n%s", dropLines, script)
 	}
-	ips := []string{"10.191.0.2/32", "10.191.0.3/32", "10.191.0.4/32"}
-	for _, a := range ips {
-		for _, b := range ips {
-			rule := fmt.Sprintf("ip saddr %s ip daddr %s counter drop", a, b)
-			if a == b {
-				if strings.Contains(script, rule) {
-					t.Errorf("script contains self-isolation rule %q", rule)
-				}
-				continue
-			}
-			if !strings.Contains(script, rule) {
-				t.Errorf("script missing ordered isolation rule %q\n%s", rule, script)
-			}
+	for _, line := range []string{
+		`iifname "woobeat-srv" ip saddr 10.191.0.2/32 ip daddr { 10.191.0.3/32, 10.191.0.4/32 } counter drop`,
+		`iifname "woobeat-srv" ip saddr 10.191.0.3/32 ip daddr { 10.191.0.2/32, 10.191.0.4/32 } counter drop`,
+		`iifname "woobeat-srv" ip saddr 10.191.0.4/32 ip daddr { 10.191.0.2/32, 10.191.0.3/32 } counter drop`,
+	} {
+		if !strings.Contains(script, line) {
+			t.Errorf("script missing aggregated isolation rule %q\n%s", line, script)
 		}
+	}
+	if strings.Contains(script, `saddr 10.191.0.2/32 ip daddr 10.191.0.2/32`) {
+		t.Errorf("script contains self-isolation rule\n%s", script)
 	}
 }
 
@@ -116,8 +114,8 @@ func TestServerNftScriptForPeersDropCounts(t *testing.T) {
 		t.Errorf("2-peer drop lines = %d, want 2\n%s", got, twoScript)
 	}
 	threeScript := serverNftScriptForPeers(confThree, confThree.Peers)
-	if got := countDrops(threeScript); got != 6 {
-		t.Errorf("3-peer drop lines = %d, want 6\n%s", got, threeScript)
+	if got := countDrops(threeScript); got != 3 {
+		t.Errorf("3-peer drop lines = %d, want 3\n%s", got, threeScript)
 	}
 	emptyScript := serverNftScriptForPeers(confThree, nil)
 	if got := countDrops(emptyScript); got != 0 {
@@ -202,4 +200,317 @@ func intPtrString(p *int) string {
 		return "nil"
 	}
 	return fmt.Sprintf("%d", *p)
+}
+
+func peerWithCIDRs(name string, cidrs ...string) config.Peer {
+	allowed := make(config.PrefixList, len(cidrs))
+	for i, cidr := range cidrs {
+		allowed[i] = netip.MustParsePrefix(cidr)
+	}
+	return config.Peer{Name: name, AllowedIPs: allowed}
+}
+
+func TestServerNftIsolationSemanticsEquivalent(t *testing.T) {
+	conf := &config.Config{Server: &config.ServerConfig{Egress: "eth0"}}
+	cases := []struct {
+		name  string
+		peers []config.Peer
+	}{
+		{
+			name: "disjoint mixed families",
+			peers: []config.Peer{
+				peerWithCIDRs("peer0", "10.191.0.2/32", "10.191.1.0/24"),
+				peerWithCIDRs("peer1", "10.191.0.3/32", "fd00::3/128"),
+				peerWithCIDRs("peer2", "10.191.0.4/32", "fd00::4/128"),
+				peerWithCIDRs("peer3", "fd00::5/128", "fd00:1::/64"),
+			},
+		},
+		{
+			name: "overlapping prefixes",
+			peers: []config.Peer{
+				peerWithCIDRs("peer0", "10.0.0.0/24", "fd00::/64"),
+				peerWithCIDRs("peer1", "10.0.0.128/25", "fd00::/80"),
+				peerWithCIDRs("peer2", "10.0.0.64/26", "10.0.1.0/24", "fd00::/96"),
+				peerWithCIDRs("peer3"),
+			},
+		},
+		{
+			name: "duplicate address across peers",
+			peers: []config.Peer{
+				peerWithCIDRs("peer0", "10.5.0.1/32"),
+				peerWithCIDRs("peer1", "10.5.0.1/32"),
+				peerWithCIDRs("peer2", "10.5.0.2/32"),
+			},
+		},
+		{
+			name: "single peer no isolation",
+			peers: []config.Peer{
+				peerWithCIDRs("peer0", "10.5.0.1/32", "fd00::1/128"),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script := serverNftScriptForPeers(conf, tc.peers)
+			rules := parseServerNFTDrops(t, script)
+			sets := normalizedPeerPrefixSets(tc.peers)
+			candidates := sampleIsolationAddrs(tc.peers)
+			for _, src := range candidates {
+				for _, dst := range candidates {
+					want := referencePeerIsolationDrop(sets, src, dst)
+					got := scriptDrops(rules, src, dst)
+					if got != want {
+						t.Fatalf("drop(%s -> %s) = %v, want %v\n%s", src, dst, got, want, script)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestServerNftScriptScalesRules(t *testing.T) {
+	conf := &config.Config{Server: &config.ServerConfig{Egress: "eth0"}}
+	peers := benchServerPeers100()
+	script := serverNftScriptForPeers(conf, peers)
+	legacy := legacyServerNftScriptForPeers(conf, peers)
+	if got := countScriptDrops(script); got != 100 {
+		t.Errorf("100-peer drop rules = %d, want 100", got)
+	}
+	if got := countScriptDrops(legacy); got != 9900 {
+		t.Errorf("legacy 100-peer drop rules = %d, want 9900", got)
+	}
+}
+
+func countScriptDrops(script string) int {
+	n := 0
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasSuffix(strings.TrimSpace(line), " drop") {
+			n++
+		}
+	}
+	return n
+}
+
+type nftDropRule struct {
+	src []netip.Prefix
+	dst []netip.Prefix
+}
+
+func parseServerNFTDrops(t *testing.T, script string) []nftDropRule {
+	t.Helper()
+	prefix := fmt.Sprintf("iifname %q ", serverInterfaceName)
+	const suffix = " counter drop"
+	var rules []nftDropRule
+	for _, raw := range strings.Split(script, "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasSuffix(line, suffix) {
+			continue
+		}
+		if !strings.HasPrefix(line, prefix) {
+			t.Fatalf("unexpected drop line %q", line)
+		}
+		rest := strings.TrimPrefix(line, prefix)
+		var proto string
+		switch {
+		case strings.HasPrefix(rest, "ip6 saddr "):
+			proto = "ip6"
+			rest = strings.TrimPrefix(rest, "ip6 saddr ")
+		case strings.HasPrefix(rest, "ip saddr "):
+			proto = "ip"
+			rest = strings.TrimPrefix(rest, "ip saddr ")
+		default:
+			t.Fatalf("drop line %q missing saddr family", line)
+		}
+		marker := " " + proto + " daddr "
+		idx := strings.Index(rest, marker)
+		if idx < 0 {
+			t.Fatalf("drop line %q missing daddr", line)
+		}
+		srcExpr := rest[:idx]
+		dstExpr := strings.TrimSuffix(rest[idx+len(marker):], suffix)
+		rules = append(rules, nftDropRule{
+			src: parseNftAddrExpr(t, srcExpr),
+			dst: parseNftAddrExpr(t, dstExpr),
+		})
+	}
+	return rules
+}
+
+func parseNftAddrExpr(t *testing.T, expr string) []netip.Prefix {
+	t.Helper()
+	expr = strings.TrimSpace(expr)
+	parts := []string{expr}
+	if strings.HasPrefix(expr, "{") && strings.HasSuffix(expr, "}") {
+		inner := strings.TrimSpace(expr[1 : len(expr)-1])
+		if inner == "" {
+			return nil
+		}
+		parts = strings.Split(inner, ",")
+	}
+	out := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil {
+			t.Fatalf("parse nft address %q: %v", part, err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func normalizedPeerPrefixSets(peers []config.Peer) [][]netip.Prefix {
+	out := make([][]netip.Prefix, len(peers))
+	for i, p := range peers {
+		for _, raw := range p.AllowedIPs.Prefixes() {
+			out[i] = append(out[i], normalizeServerPrefix(raw).Masked())
+		}
+	}
+	return out
+}
+
+func referencePeerIsolationDrop(sets [][]netip.Prefix, src, dst netip.Addr) bool {
+	if src.Is4() != dst.Is4() {
+		return false
+	}
+	for i := range sets {
+		if !addrMatchesAny(sets[i], src) {
+			continue
+		}
+		for j := range sets {
+			if i == j {
+				continue
+			}
+			if addrMatchesAny(sets[j], dst) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func scriptDrops(rules []nftDropRule, src, dst netip.Addr) bool {
+	for _, rule := range rules {
+		if addrMatchesAny(rule.src, src) && addrMatchesAny(rule.dst, dst) {
+			return true
+		}
+	}
+	return false
+}
+
+func addrMatchesAny(prefixes []netip.Prefix, addr netip.Addr) bool {
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func sampleIsolationAddrs(peers []config.Peer) []netip.Addr {
+	seen := make(map[netip.Addr]bool)
+	var out []netip.Addr
+	add := func(a netip.Addr) {
+		if a.IsValid() && !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	for _, p := range peers {
+		for _, raw := range p.AllowedIPs.Prefixes() {
+			pref := normalizeServerPrefix(raw).Masked()
+			add(pref.Addr())
+			add(prefixLastAddr(pref))
+			if next := pref.Addr().Next(); pref.Contains(next) {
+				add(next)
+			}
+		}
+	}
+	for _, raw := range []string{"192.0.2.1", "198.51.100.7", "10.99.99.99", "2001:db8::1", "fdff::9"} {
+		add(netip.MustParseAddr(raw))
+	}
+	return out
+}
+
+func prefixLastAddr(p netip.Prefix) netip.Addr {
+	a := p.Masked().Addr()
+	buf := a.AsSlice()
+	for bit := p.Bits(); bit < a.BitLen(); bit++ {
+		buf[bit/8] |= 1 << (7 - uint(bit%8))
+	}
+	out, ok := netip.AddrFromSlice(buf)
+	if !ok {
+		return netip.Addr{}
+	}
+	return out
+}
+
+func benchServerPeers100() []config.Peer {
+	peers := make([]config.Peer, 100)
+	for i := range peers {
+		addr := netip.AddrFrom4([4]byte{10, 60, 0, byte(i + 1)})
+		peers[i] = config.Peer{
+			Name:       fmt.Sprintf("peer%02d", i),
+			AllowedIPs: config.PrefixList{netip.PrefixFrom(addr, 32)},
+		}
+	}
+	return peers
+}
+
+func legacyServerNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
+	type peerAddrs struct {
+		v4 []string
+		v6 []string
+	}
+	addrs := make([]peerAddrs, len(peers))
+	for i, p := range peers {
+		for _, prefix := range p.AllowedIPs.Prefixes() {
+			prefix = normalizeServerPrefix(prefix).Masked()
+			switch {
+			case prefix.Addr().Is4():
+				addrs[i].v4 = append(addrs[i].v4, prefix.String())
+			case prefix.Addr().Is6():
+				addrs[i].v6 = append(addrs[i].v6, prefix.String())
+			}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "table inet %s {\n", ServerNFTTableName)
+	b.WriteString("    chain forward {\n")
+	for i := range peers {
+		for j := range peers {
+			if i == j {
+				continue
+			}
+			if len(addrs[i].v4) > 0 && len(addrs[j].v4) > 0 {
+				fmt.Fprintf(&b, "        iifname %q ip saddr %s ip daddr %s counter drop\n",
+					serverInterfaceName, nftAddrSet(addrs[i].v4), nftAddrSet(addrs[j].v4))
+			}
+			if len(addrs[i].v6) > 0 && len(addrs[j].v6) > 0 {
+				fmt.Fprintf(&b, "        iifname %q ip6 saddr %s ip6 daddr %s counter drop\n",
+					serverInterfaceName, nftAddrSet(addrs[i].v6), nftAddrSet(addrs[j].v6))
+			}
+		}
+	}
+	b.WriteString("    }\n}\n")
+	return b.String()
+}
+
+func BenchmarkServerNftScriptForPeers100(b *testing.B) {
+	conf := &config.Config{Server: &config.ServerConfig{Egress: "eth0"}}
+	peers := benchServerPeers100()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = serverNftScriptForPeers(conf, peers)
+	}
+}
+
+func BenchmarkLegacyServerNftScriptForPeers100(b *testing.B) {
+	conf := &config.Config{Server: &config.ServerConfig{Egress: "eth0"}}
+	peers := benchServerPeers100()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = legacyServerNftScriptForPeers(conf, peers)
+	}
 }

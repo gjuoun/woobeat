@@ -80,7 +80,9 @@ func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {
 		return fmt.Errorf("userspace carrier ipc get: %w", err)
 	}
 	var existing []string
-	for _, ln := range strings.Split(raw, "\n") {
+	for rem := raw; rem != ""; {
+		var ln string
+		ln, rem, _ = strings.Cut(rem, "\n")
 		k, v, ok := strings.Cut(ln, "=")
 		if ok && k == "public_key" {
 			existing = append(existing, v)

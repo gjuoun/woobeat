@@ -56,6 +56,53 @@ type Stats struct {
 	Errors        uint64
 }
 
+const (
+	// udpWorkerCount bounds concurrent upstream-forwarding handlers for UDP
+	// queries, replacing one goroutine per query. Local/cache replies take the
+	// synchronous fast path and never enter this pool.
+	udpWorkerCount = 64
+	udpQueueSize   = 256
+	udpMaxPacket   = 4096
+)
+
+// queryScratch holds caller-owned reusable buffers for one query handler.
+// A nil scratch keeps the original allocate-per-call behavior for direct test
+// and TCP callers. Buffers must not be shared across concurrent queries.
+type queryScratch struct {
+	reply    []byte
+	upstream []byte
+}
+
+func (q *queryScratch) replyBuf() []byte {
+	if q == nil {
+		return nil
+	}
+	return q.reply[:0]
+}
+
+func (q *queryScratch) setReply(reply []byte) []byte {
+	if q != nil && reply != nil && cap(reply) > cap(q.reply) {
+		q.reply = reply[:0]
+	}
+	return reply
+}
+
+func (q *queryScratch) upstreamReadBuf() []byte {
+	if q == nil {
+		return make([]byte, udpMaxPacket)
+	}
+	if cap(q.upstream) < udpMaxPacket {
+		q.upstream = make([]byte, udpMaxPacket)
+	}
+	return q.upstream[:udpMaxPacket]
+}
+
+type udpJob struct {
+	buf  *[udpMaxPacket]byte
+	n    int
+	peer netip.AddrPort
+}
+
 // Server is a local UDP+TCP split-DNS forwarder.
 type Server struct {
 	cfg        *config.DNSConfig
@@ -70,11 +117,18 @@ type Server struct {
 	localRecords map[string]netip.Addr
 
 	cache   map[cacheKey]cacheEntry
-	cacheMu sync.Mutex
+	cacheMu sync.RWMutex
 	nowFn   func() time.Time
 
-	udpConn net.PacketConn
+	udpConn *net.UDPConn
 	tcpLn   net.Listener
+
+	udpJobs    chan udpJob
+	udpReqPool sync.Pool
+	stopCh     chan struct{}
+
+	dotMu    sync.Mutex
+	dotConns map[string]*dotUpstreamConn
 
 	tunnelQueries atomic.Uint64
 	directQueries atomic.Uint64
@@ -98,9 +152,14 @@ func NewServer(opts Options) (*Server, error) {
 		timeout = 3 * time.Second
 	}
 	listenAddr := opts.Config.Listen.Addr()
-	udpConn, err := net.ListenPacket("udp", listenAddr)
+	udpPC, err := net.ListenPacket("udp", listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("dns listen udp %s: %w", listenAddr, err)
+	}
+	udpConn, ok := udpPC.(*net.UDPConn)
+	if !ok {
+		_ = udpPC.Close()
+		return nil, fmt.Errorf("dns listen udp %s: unsupported connection type %T", listenAddr, udpPC)
 	}
 	// Bind TCP on the exact port UDP bound (important when port 0 is used in tests).
 	tcpAddr := udpConn.LocalAddr().String()
@@ -130,10 +189,16 @@ func NewServer(opts Options) (*Server, error) {
 		nowFn:        time.Now,
 		udpConn:      udpConn,
 		tcpLn:        tcpLn,
+		udpJobs:      make(chan udpJob, udpQueueSize),
+		stopCh:       make(chan struct{}),
 	}
-	s.wg.Add(2)
+	s.udpReqPool.New = func() any { return new([udpMaxPacket]byte) }
+	s.wg.Add(2 + udpWorkerCount)
 	go s.serveUDP()
 	go s.serveTCP()
+	for i := 0; i < udpWorkerCount; i++ {
+		go s.udpWorker()
+	}
 	return s, nil
 }
 
@@ -174,9 +239,11 @@ func (s *Server) Stats() Stats {
 func (s *Server) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
+		close(s.stopCh)
 		err1 := s.udpConn.Close()
 		err2 := s.tcpLn.Close()
 		s.wg.Wait()
+		s.closeDotConns()
 		if err1 != nil {
 			err = err1
 		} else {
@@ -188,22 +255,90 @@ func (s *Server) Close() error {
 
 func (s *Server) serveUDP() {
 	defer s.wg.Done()
-	buf := make([]byte, 4096)
+	readBuf := make([]byte, udpMaxPacket)
+	var scratch queryScratch
+	scratch.reply = make([]byte, 0, udpMaxPacket)
+	scratch.upstream = make([]byte, 0, udpMaxPacket)
 	for {
-		n, peer, err := s.udpConn.ReadFrom(buf)
+		n, peer, err := s.udpConn.ReadFromUDPAddrPort(readBuf)
 		if err != nil {
 			return
 		}
-		req := make([]byte, n)
-		copy(req, buf[:n])
-		s.wg.Add(1)
-		go func(q []byte, dst net.Addr) {
-			defer s.wg.Done()
-			reply := s.handleQuery(q, "udp")
+		// Fast path: malformed queries, local authoritative zone answers, and
+		// cache hits are fully resolved inline on the read loop with no
+		// goroutine handoff and no per-query buffer allocation. Semantics match
+		// handleQuery's pre-forward stages exactly (local zone priority, cache
+		// hit bypasses observer, error counters). Queries that need upstream
+		// I/O are copied to the bounded worker pool instead of spawning an
+		// unbounded goroutine per datagram.
+		reply, handled := s.tryFastQuery(readBuf[:n], &scratch)
+		if handled {
 			if len(reply) > 0 {
-				_, _ = s.udpConn.WriteTo(reply, dst)
+				_, _ = s.udpConn.WriteToUDPAddrPort(reply, peer)
 			}
-		}(req, peer)
+			continue
+		}
+		s.dispatchUDP(readBuf[:n], peer)
+	}
+}
+
+// tryFastQuery handles every UDP query that requires no upstream I/O. It
+// returns (reply, true) when fully handled and (nil, false) when the query
+// must be forwarded by a worker (which re-runs handleQueryBuf from the top,
+// preserving all ordering rules).
+func (s *Server) tryFastQuery(req []byte, sc *queryScratch) ([]byte, bool) {
+	qname, qtype, qid, err := ParseQuery(req)
+	if err != nil {
+		s.errCount.Add(1)
+		sf, _ := buildServFailInto(req, sc.replyBuf())
+		return sc.setReply(sf), true
+	}
+	s.localMu.RLock()
+	localSuffix := s.localSuffix
+	localRecords := s.localRecords
+	s.localMu.RUnlock()
+	if localSuffix != "" {
+		if _, ok := zoneShortName(qname, localSuffix); ok {
+			s.tunnelQueries.Add(1)
+			return sc.setReply(s.localZoneReplyInto(req, qname, localSuffix, localRecords, sc.replyBuf())), true
+		}
+	}
+	if reply, ok := s.cacheLookupInto(qname, qtype, qid, sc.replyBuf()); ok {
+		s.cacheHits.Add(1)
+		return sc.setReply(reply), true
+	}
+	return nil, false
+}
+
+func (s *Server) dispatchUDP(req []byte, peer netip.AddrPort) {
+	buf := s.udpReqPool.Get().(*[udpMaxPacket]byte)
+	n := copy(buf[:], req)
+	job := udpJob{buf: buf, n: n, peer: peer}
+	select {
+	case s.udpJobs <- job:
+	case <-s.stopCh:
+		s.udpReqPool.Put(buf)
+	}
+}
+
+func (s *Server) udpWorker() {
+	defer s.wg.Done()
+	scratch := queryScratch{
+		reply:    make([]byte, 0, udpMaxPacket),
+		upstream: make([]byte, 0, udpMaxPacket),
+	}
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case job := <-s.udpJobs:
+			req := job.buf[:job.n]
+			reply := s.handleQueryBuf(req, "udp", &scratch)
+			s.udpReqPool.Put(job.buf)
+			if len(reply) > 0 {
+				_, _ = s.udpConn.WriteToUDPAddrPort(reply, job.peer)
+			}
+		}
 	}
 }
 
@@ -260,11 +395,21 @@ func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, i
 }
 
 func (s *Server) handleQuery(req []byte, network string) []byte {
+	return s.handleQueryBuf(req, network, nil)
+}
+
+// handleQueryBuf runs the full split-DNS query path. When sc is non-nil its
+// reusable buffers back built and cached replies; callers must consume the
+// returned slice before reusing sc. Protocol ordering is unchanged: local
+// authoritative zone first, then cache (observer bypass), then forward, then
+// synchronous observer notification BEFORE the reply is returned, then cache
+// store.
+func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []byte {
 	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
-		sf, _ := BuildServFail(req)
-		return sf
+		sf, _ := buildServFailInto(req, sc.replyBuf())
+		return sc.setReply(sf)
 	}
 	s.localMu.RLock()
 	localSuffix := s.localSuffix
@@ -273,16 +418,16 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 	if localSuffix != "" {
 		if _, ok := zoneShortName(qname, localSuffix); ok {
 			s.tunnelQueries.Add(1)
-			return s.localZoneReply(req, qname, localSuffix, localRecords)
+			return sc.setReply(s.localZoneReplyInto(req, qname, localSuffix, localRecords, sc.replyBuf()))
 		}
 	}
 	// Cache lookup: local authoritative replies above bypass the cache
 	// entirely (never looked up, never stored). A hit does not re-invoke
 	// the observer: the first (miss) query already did so before its reply
 	// was returned, so firewall sets/routes are already installed.
-	if reply, ok := s.cacheLookup(qname, qtype, qid); ok {
+	if reply, ok := s.cacheLookupInto(qname, qtype, qid, sc.replyBuf()); ok {
 		s.cacheHits.Add(1)
-		return reply
+		return sc.setReply(reply)
 	}
 	dec, upstreams, mark := s.decideRoute(qname)
 	if dec == rules.Route {
@@ -292,8 +437,8 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 	}
 	if len(upstreams) == 0 {
 		s.errCount.Add(1)
-		sf, _ := BuildServFail(req)
-		return sf
+		sf, _ := buildServFailInto(req, sc.replyBuf())
+		return sc.setReply(sf)
 	}
 
 	var (
@@ -301,10 +446,10 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 		lastErr error
 	)
 	for _, up := range upstreams {
-		reply, lastErr = s.forward(req, network, up, mark)
+		reply, lastErr = s.forwardInto(req, network, up, mark, sc)
 		if lastErr == nil {
 			if network == "udp" && up.Scheme != config.SchemeTLS && isTruncated(reply) {
-				if tcpReply, err := s.forward(req, "tcp", up, mark); err == nil {
+				if tcpReply, err := s.forwardInto(req, "tcp", up, mark, sc); err == nil {
 					reply = tcpReply
 				}
 			}
@@ -313,8 +458,8 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 	}
 	if lastErr != nil {
 		s.errCount.Add(1)
-		sf, _ := BuildServFail(req)
-		return sf
+		sf, _ := buildServFailInto(req, sc.replyBuf())
+		return sc.setReply(sf)
 	}
 
 	// Synchronously notify observer BEFORE returning the DNS reply to the client
@@ -333,26 +478,30 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 }
 
 func (s *Server) localZoneReply(req []byte, qname, suffix string, records map[string]netip.Addr) []byte {
+	return s.localZoneReplyInto(req, qname, suffix, records, nil)
+}
+
+func (s *Server) localZoneReplyInto(req []byte, qname, suffix string, records map[string]netip.Addr, dst []byte) []byte {
 	short, _ := zoneShortName(qname, suffix)
 	addr, found := records[qname]
 	if !found && short != "" {
 		addr, found = records[short]
 	}
 	if !found {
-		reply, err := BuildNXDomain(req)
+		reply, err := buildNXDomainInto(req, dst)
 		if err != nil {
 			s.errCount.Add(1)
-			sf, _ := BuildServFail(req)
+			sf, _ := buildServFailInto(req, dst)
 			return sf
 		}
 		return reply
 	}
 	// BuildAnswer returns an empty NOERROR when the record family does not
 	// match the query QTYPE (NODATA).
-	reply, err := BuildAnswer(req, addr, 60)
+	reply, err := buildAnswerInto(req, addr, 60, dst)
 	if err != nil {
 		s.errCount.Add(1)
-		sf, _ := BuildServFail(req)
+		sf, _ := buildServFailInto(req, dst)
 		return sf
 	}
 	return reply

@@ -4,4 +4,8 @@ package wg
 
 import "os"
 
-func fileHasReadableData(_ *os.File) (bool, bool) { return false, false }
+type filePoller struct{}
+
+func newFilePoller(_ *os.File) *filePoller { return nil }
+
+func (p *filePoller) hasData() (bool, bool) { return false, false }

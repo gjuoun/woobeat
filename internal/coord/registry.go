@@ -44,11 +44,19 @@ type registryState struct {
 type Registry struct {
 	mu              sync.Mutex
 	cfg             RegistryConfig
+	serverInfo      ServerInfo
 	version         int64
 	nextIP          netip.Addr
 	nodes           []nodeRecord
 	bootstrapHashes [][]byte
 	creds           map[string][]byte // normalized node name -> sha256(credential)
+
+	// Snapshot and JSON caches are derived from version/nodes/cfg and
+	// invalidated whenever the version advances.
+	snapValid bool
+	snap      Snapshot
+	snapJSON  []byte
+	snapETag  string
 }
 
 // NewRegistry validates cfg and loads persisted state if StatePath exists.
@@ -79,7 +87,14 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 	}
 
 	r := &Registry{
-		cfg:     cfg,
+		cfg: cfg,
+		serverInfo: ServerInfo{
+			PublicKey:  cfg.ServerPublicKey,
+			Endpoint:   cfg.ServerEndpoint,
+			TunnelAddr: cfg.ServerAddr.String(),
+			Pool:       cfg.Pool.String(),
+			DNSSuffix:  cfg.DNSSuffix,
+		},
 		version: 0,
 		nextIP:  cfg.Pool.Addr().Next(),
 		nodes:   []nodeRecord{},
@@ -189,6 +204,7 @@ func (r *Registry) loadState(data []byte) error {
 	r.nodes = nodes
 	r.bootstrapHashes = cloneHashes(st.BootstrapHashes)
 	r.creds = creds
+	r.invalidateSnapshotLocked()
 	return nil
 }
 
@@ -354,6 +370,7 @@ func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
 	r.version++
 	r.nextIP = nextIP
 	r.nodes = nodes
+	r.invalidateSnapshotLocked()
 	return nil
 }
 
@@ -428,6 +445,7 @@ func (r *Registry) Register(proposedName, pubkey string, bootstrapHash []byte) (
 	r.nodes = nextNodes
 	r.bootstrapHashes = nextBootstrap
 	r.creds = nextCreds
+	r.invalidateSnapshotLocked()
 
 	return RegisterResponse{
 		Name:      name,
@@ -575,6 +593,7 @@ func (r *Registry) SetNodeEndpoints(name string, eps []string) (bool, error) {
 	}
 	r.version++
 	r.nodes = nextNodes
+	r.invalidateSnapshotLocked()
 	return true, nil
 }
 
@@ -604,47 +623,117 @@ func (r *Registry) Authenticate(credHash []byte) (Node, bool) {
 }
 
 // Snapshot returns the current full snapshot; DNS is derived from nodes and
-// peers are sorted by AllowedIP.
+// peers are sorted by AllowedIP. The sorted snapshot is cached per version and
+// cloned for callers so they cannot mutate registry state.
 func (r *Registry) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.snapshotLocked()
 }
 
+// ETag returns the current strong ETag derived from the snapshot version.
+func (r *Registry) ETag() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.etagLocked()
+}
+
+// SnapshotJSON returns the current ETag and the cached JSON encoding of the
+// current snapshot. The returned slice is read-only and must not be mutated.
+func (r *Registry) SnapshotJSON() (string, []byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	snap := r.ensureSnapshotLocked()
+	if r.snapJSON == nil {
+		data, err := json.Marshal(snap)
+		if err != nil {
+			return "", nil, fmt.Errorf("coord: marshal snapshot: %w", err)
+		}
+		data = append(data, '\n')
+		r.snapJSON = data
+	}
+	return r.etagLocked(), r.snapJSON, nil
+}
+
+func (r *Registry) invalidateSnapshotLocked() {
+	r.snapValid = false
+	r.snap = Snapshot{}
+	r.snapJSON = nil
+	r.snapETag = ""
+}
+
+func (r *Registry) etagLocked() string {
+	if r.snapETag == "" {
+		r.snapETag = fmt.Sprintf("\"v%d\"", r.version)
+	}
+	return r.snapETag
+}
+
+func (r *Registry) ensureSnapshotLocked() *Snapshot {
+	if !r.snapValid {
+		r.snap = r.buildSnapshotLocked()
+		r.snapValid = true
+		r.snapJSON = nil
+	}
+	return &r.snap
+}
+
 func (r *Registry) snapshotLocked() Snapshot {
-	peers := make([]Node, len(r.nodes))
+	return cloneSnapshot(*r.ensureSnapshotLocked())
+}
+
+func (r *Registry) buildSnapshotLocked() Snapshot {
+	type sortableNode struct {
+		node Node
+		addr netip.Addr
+		ok   bool
+	}
+	entries := make([]sortableNode, len(r.nodes))
 	for i, n := range r.nodes {
-		peers[i] = Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
+		nd := Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
 		// Endpoints stay stored regardless; they are only exposed when the
 		// server opts in, to avoid leaking node addresses to every peer.
 		if r.cfg.ExposeEndpoints && len(n.Endpoints) > 0 {
-			peers[i].Endpoints = append([]string(nil), n.Endpoints...)
+			nd.Endpoints = append([]string(nil), n.Endpoints...)
 		}
+		addr, err := netip.ParseAddr(n.AllowedIP)
+		entries[i] = sortableNode{node: nd, addr: addr, ok: err == nil}
 	}
-	sort.Slice(peers, func(i, j int) bool {
-		a, aerr := netip.ParseAddr(peers[i].AllowedIP)
-		b, berr := netip.ParseAddr(peers[j].AllowedIP)
-		if aerr == nil && berr == nil {
-			return a.Less(b)
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ok && entries[j].ok {
+			return entries[i].addr.Less(entries[j].addr)
 		}
-		return peers[i].AllowedIP < peers[j].AllowedIP
+		return entries[i].node.AllowedIP < entries[j].node.AllowedIP
 	})
+	peers := make([]Node, len(entries))
+	for i := range entries {
+		peers[i] = entries[i].node
+	}
 	dns := make(map[string]string, len(peers))
 	for _, n := range peers {
 		dns[n.Name] = n.AllowedIP
 	}
 	return Snapshot{
 		Version: r.version,
-		Server: ServerInfo{
-			PublicKey:  r.cfg.ServerPublicKey,
-			Endpoint:   r.cfg.ServerEndpoint,
-			TunnelAddr: r.cfg.ServerAddr.String(),
-			Pool:       r.cfg.Pool.String(),
-			DNSSuffix:  r.cfg.DNSSuffix,
-		},
-		Peers: peers,
-		DNS:   dns,
+		Server:  r.serverInfo,
+		Peers:   peers,
+		DNS:     dns,
 	}
+}
+
+func cloneSnapshot(s Snapshot) Snapshot {
+	out := s
+	out.Peers = make([]Node, len(s.Peers))
+	copy(out.Peers, s.Peers)
+	if s.DNS != nil {
+		out.DNS = make(map[string]string, len(s.DNS))
+		for k, v := range s.DNS {
+			out.DNS[k] = v
+		}
+	} else {
+		out.DNS = nil
+	}
+	return out
 }
 
 // Version returns the current monotonically increasing snapshot version.
@@ -687,6 +776,7 @@ func (r *Registry) Remove(name string) error {
 	r.version++
 	r.nodes = nextNodes
 	r.creds = nextCreds
+	r.invalidateSnapshotLocked()
 	return nil
 }
 

@@ -168,3 +168,105 @@ func TestServerUpdatePeersSkipsNilDNS(t *testing.T) {
 		t.Errorf("PeerCount = %d, want %d", got, len(newConf.Peers))
 	}
 }
+
+func TestServerUpdatePeersSkipsUnchangedNFTAndNoop(t *testing.T) {
+	conf := serverTestConfig(t, "eth0", "10.191.0.2/32")
+	base := append([]config.Peer(nil), conf.Peers...)
+
+	var order []string
+	nftCalls := 0
+	origNFT := applyServerNFTForPeersFn
+	origDNS := updateServerDNSPeersFn
+	t.Cleanup(func() {
+		applyServerNFTForPeersFn = origNFT
+		updateServerDNSPeersFn = origDNS
+	})
+	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+		nftCalls++
+		order = append(order, "nft")
+		return nil
+	}
+	updateServerDNSPeersFn = func(s *dns.AuthoritativeServer, peers []config.Peer) {
+		order = append(order, "dns")
+	}
+
+	tun := &ServerTunnel{
+		conf:      conf,
+		carrier:   &serverRecordingCarrier{order: &order},
+		peersList: base,
+		dnsServer: &dns.AuthoritativeServer{},
+	}
+	renamed := append([]config.Peer(nil), base...)
+	renamed[0].Name = "renamed-a"
+	if err := tun.UpdatePeers(renamed); err != nil {
+		t.Fatalf("UpdatePeers rename: %v", err)
+	}
+	if nftCalls != 1 {
+		t.Fatalf("first update nft calls = %d, want 1", nftCalls)
+	}
+
+	// Changing only the DNS name leaves the nft address rules identical.
+	renamed2 := append([]config.Peer(nil), base...)
+	renamed2[0].Name = "renamed-b"
+	if err := tun.UpdatePeers(renamed2); err != nil {
+		t.Fatalf("UpdatePeers rename2: %v", err)
+	}
+	if nftCalls != 1 {
+		t.Errorf("nft reloaded for unchanged allowed-ips: calls = %d, want 1", nftCalls)
+	}
+	if want := []string{"carrier", "nft", "dns", "carrier", "dns"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("call order = %v, want %v", order, want)
+	}
+
+	// Identical peer list is a complete no-op across all stages.
+	before := len(order)
+	if err := tun.UpdatePeers(renamed2); err != nil {
+		t.Fatalf("noop UpdatePeers: %v", err)
+	}
+	if len(order) != before {
+		t.Errorf("noop update called stages: %v", order[before:])
+	}
+}
+
+func TestServerUpdatePeersRetriesNFTAfterFailure(t *testing.T) {
+	oldConf := serverTestConfig(t, "eth0", "10.191.0.2/32")
+	newConf := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32")
+	var order []string
+	nftCalls := 0
+	origNFT := applyServerNFTForPeersFn
+	origDNS := updateServerDNSPeersFn
+	t.Cleanup(func() {
+		applyServerNFTForPeersFn = origNFT
+		updateServerDNSPeersFn = origDNS
+	})
+	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+		nftCalls++
+		order = append(order, "nft")
+		if nftCalls == 1 {
+			return errors.New("nft failed")
+		}
+		return nil
+	}
+	updateServerDNSPeersFn = func(s *dns.AuthoritativeServer, peers []config.Peer) {
+		order = append(order, "dns")
+	}
+	tun := &ServerTunnel{
+		conf:      oldConf,
+		carrier:   &serverRecordingCarrier{order: &order},
+		peersList: append([]config.Peer(nil), oldConf.Peers...),
+		dnsServer: &dns.AuthoritativeServer{},
+	}
+	newPeers := append([]config.Peer(nil), newConf.Peers...)
+	if err := tun.UpdatePeers(newPeers); err == nil {
+		t.Fatal("first UpdatePeers succeeded, want nft failure")
+	}
+	if err := tun.UpdatePeers(newPeers); err != nil {
+		t.Fatalf("retry UpdatePeers: %v", err)
+	}
+	if nftCalls != 2 {
+		t.Errorf("nft calls across failed+retry = %d, want 2", nftCalls)
+	}
+	if got := tun.PeerCount(); got != len(newPeers) {
+		t.Errorf("PeerCount = %d, want %d", got, len(newPeers))
+	}
+}

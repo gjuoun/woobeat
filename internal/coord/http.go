@@ -133,14 +133,21 @@ func (h *handler) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap := h.reg.Snapshot()
-	etag := fmt.Sprintf("\"v%d\"", h.reg.Version())
-	w.Header().Set("ETag", etag)
+	etag := h.reg.ETag()
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, http.StatusOK, snap)
+	etag, body, err := h.reg.SnapshotJSON()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		return
+	}
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 type endpointsRequest struct {

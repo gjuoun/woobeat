@@ -1,0 +1,360 @@
+04:28:21 building candidate from /Users/junguo/.layerfs/home/sandbox/host/workspaces/perf-integrate
+04:28:23 binaries: cand=ca8e3521de7d64ab73fa661fe339d6e6d7e69da211ca0aca9c4cad5cacc40cf3 base=ca8e3521de7d64ab73fa661fe339d6e6d7e69da211ca0aca9c4cad5cacc40cf3
+04:28:34 legs: koff kon10 knat wu | rounds=4
+04:28:34 === cell m1420-p1 (veth=1500 mtu=1420 streams=1 extra=none) ===
+04:28:35 cell m1420-p1 round 1 order: koff kon10 knat wu 
+04:29:05 iperf m1420-p1-koff-r1-i1 done
+04:29:16 iperf m1420-p1-koff-r1-i2 done
+04:29:28 iperf m1420-p1-koff-r1-i3 done
+04:30:01 iperf m1420-p1-kon10-r1-i1 done
+04:30:13 iperf m1420-p1-kon10-r1-i2 done
+04:30:24 iperf m1420-p1-kon10-r1-i3 done
+04:30:56 iperf m1420-p1-knat-r1-i1 done
+04:31:08 iperf m1420-p1-knat-r1-i2 done
+04:31:19 iperf m1420-p1-knat-r1-i3 done
+04:31:50 iperf m1420-p1-wu-r1-i1 done
+04:32:01 iperf m1420-p1-wu-r1-i2 done
+04:32:13 iperf m1420-p1-wu-r1-i3 done
+04:32:16 cell m1420-p1 round 2 order: kon10 knat wu koff 
+04:32:33 iperf m1420-p1-kon10-r2-i1 done
+04:32:44 iperf m1420-p1-kon10-r2-i2 done
+04:32:56 iperf m1420-p1-kon10-r2-i3 done
+04:33:17 iperf m1420-p1-knat-r2-i1 done
+04:33:28 iperf m1420-p1-knat-r2-i2 done
+04:33:39 iperf m1420-p1-knat-r2-i3 done
+04:34:00 iperf m1420-p1-wu-r2-i1 done
+04:34:11 iperf m1420-p1-wu-r2-i2 done
+04:34:22 iperf m1420-p1-wu-r2-i3 done
+04:34:43 iperf m1420-p1-koff-r2-i1 done
+04:34:54 iperf m1420-p1-koff-r2-i2 done
+04:35:05 iperf m1420-p1-koff-r2-i3 done
+04:35:08 cell m1420-p1 round 3 order: knat wu koff kon10 
+04:35:26 iperf m1420-p1-knat-r3-i1 done
+04:35:37 iperf m1420-p1-knat-r3-i2 done
+04:35:48 iperf m1420-p1-knat-r3-i3 done
+04:36:09 iperf m1420-p1-wu-r3-i1 done
+04:36:20 iperf m1420-p1-wu-r3-i2 done
+04:36:31 iperf m1420-p1-wu-r3-i3 done
+04:36:52 iperf m1420-p1-koff-r3-i1 done
+04:37:04 iperf m1420-p1-koff-r3-i2 done
+04:37:15 iperf m1420-p1-koff-r3-i3 done
+04:37:36 iperf m1420-p1-kon10-r3-i1 done
+04:37:47 iperf m1420-p1-kon10-r3-i2 done
+04:37:59 iperf m1420-p1-kon10-r3-i3 done
+04:38:02 cell m1420-p1 round 4 order: wu koff kon10 knat 
+04:38:20 iperf m1420-p1-wu-r4-i1 done
+04:38:31 iperf m1420-p1-wu-r4-i2 done
+04:38:42 iperf m1420-p1-wu-r4-i3 done
+04:39:03 iperf m1420-p1-koff-r4-i1 done
+04:39:14 iperf m1420-p1-koff-r4-i2 done
+04:39:26 iperf m1420-p1-koff-r4-i3 done
+04:39:48 iperf m1420-p1-kon10-r4-i1 done
+04:40:00 iperf m1420-p1-kon10-r4-i2 done
+04:40:11 iperf m1420-p1-kon10-r4-i3 done
+04:40:33 iperf m1420-p1-knat-r4-i1 done
+04:40:44 iperf m1420-p1-knat-r4-i2 done
+04:40:55 iperf m1420-p1-knat-r4-i3 done
+04:40:58 === cell m1420-p4 (veth=1500 mtu=1420 streams=4 extra=none) ===
+04:40:58 cell m1420-p4 round 1 order: koff kon10 knat wu 
+04:41:27 iperf m1420-p4-koff-r1-i1 done
+04:41:39 iperf m1420-p4-koff-r1-i2 done
+04:41:50 iperf m1420-p4-koff-r1-i3 done
+04:42:23 iperf m1420-p4-kon10-r1-i1 done
+04:42:34 iperf m1420-p4-kon10-r1-i2 done
+04:42:46 iperf m1420-p4-kon10-r1-i3 done
+04:43:20 iperf m1420-p4-knat-r1-i1 done
+04:43:31 iperf m1420-p4-knat-r1-i2 done
+04:43:42 iperf m1420-p4-knat-r1-i3 done
+04:44:12 iperf m1420-p4-wu-r1-i1 done
+04:44:23 iperf m1420-p4-wu-r1-i2 done
+04:44:35 iperf m1420-p4-wu-r1-i3 done
+04:44:38 cell m1420-p4 round 2 order: kon10 knat wu koff 
+04:44:55 iperf m1420-p4-kon10-r2-i1 done
+04:45:07 iperf m1420-p4-kon10-r2-i2 done
+04:45:18 iperf m1420-p4-kon10-r2-i3 done
+04:45:39 iperf m1420-p4-knat-r2-i1 done
+04:45:50 iperf m1420-p4-knat-r2-i2 done
+04:46:02 iperf m1420-p4-knat-r2-i3 done
+04:46:22 iperf m1420-p4-wu-r2-i1 done
+04:46:33 iperf m1420-p4-wu-r2-i2 done
+04:46:44 iperf m1420-p4-wu-r2-i3 done
+04:47:05 iperf m1420-p4-koff-r2-i1 done
+04:47:16 iperf m1420-p4-koff-r2-i2 done
+04:47:28 iperf m1420-p4-koff-r2-i3 done
+04:47:31 cell m1420-p4 round 3 order: knat wu koff kon10 
+04:47:49 iperf m1420-p4-knat-r3-i1 done
+04:48:00 iperf m1420-p4-knat-r3-i2 done
+04:48:11 iperf m1420-p4-knat-r3-i3 done
+04:48:32 iperf m1420-p4-wu-r3-i1 done
+04:48:43 iperf m1420-p4-wu-r3-i2 done
+04:48:55 iperf m1420-p4-wu-r3-i3 done
+04:49:15 iperf m1420-p4-koff-r3-i1 done
+04:49:26 iperf m1420-p4-koff-r3-i2 done
+04:49:38 iperf m1420-p4-koff-r3-i3 done
+04:49:58 iperf m1420-p4-kon10-r3-i1 done
+04:50:10 iperf m1420-p4-kon10-r3-i2 done
+04:50:21 iperf m1420-p4-kon10-r3-i3 done
+04:50:25 cell m1420-p4 round 4 order: wu koff kon10 knat 
+04:50:42 iperf m1420-p4-wu-r4-i1 done
+04:50:53 iperf m1420-p4-wu-r4-i2 done
+04:51:05 iperf m1420-p4-wu-r4-i3 done
+04:51:25 iperf m1420-p4-koff-r4-i1 done
+04:51:37 iperf m1420-p4-koff-r4-i2 done
+04:51:48 iperf m1420-p4-koff-r4-i3 done
+04:52:09 iperf m1420-p4-kon10-r4-i1 done
+04:52:21 iperf m1420-p4-kon10-r4-i2 done
+04:52:32 iperf m1420-p4-kon10-r4-i3 done
+04:52:54 iperf m1420-p4-knat-r4-i1 done
+04:53:05 iperf m1420-p4-knat-r4-i2 done
+04:53:16 iperf m1420-p4-knat-r4-i3 done
+04:53:19 === cell j8920-p1 (veth=9000 mtu=8920 streams=1 extra=none) ===
+04:53:19 cell j8920-p1 round 1 order: koff kon10 knat wu 
+04:53:49 iperf j8920-p1-koff-r1-i1 done
+04:54:00 iperf j8920-p1-koff-r1-i2 done
+04:54:12 iperf j8920-p1-koff-r1-i3 done
+04:54:48 iperf j8920-p1-kon10-r1-i1 done
+04:54:59 iperf j8920-p1-kon10-r1-i2 done
+04:55:11 iperf j8920-p1-kon10-r1-i3 done
+04:55:45 iperf j8920-p1-knat-r1-i1 done
+04:55:56 iperf j8920-p1-knat-r1-i2 done
+04:56:08 iperf j8920-p1-knat-r1-i3 done
+04:56:39 iperf j8920-p1-wu-r1-i1 done
+04:56:50 iperf j8920-p1-wu-r1-i2 done
+04:57:02 iperf j8920-p1-wu-r1-i3 done
+04:57:05 cell j8920-p1 round 2 order: kon10 knat wu koff 
+04:57:23 iperf j8920-p1-kon10-r2-i1 done
+04:57:34 iperf j8920-p1-kon10-r2-i2 done
+04:57:46 iperf j8920-p1-kon10-r2-i3 done
+04:58:06 iperf j8920-p1-knat-r2-i1 done
+04:58:18 iperf j8920-p1-knat-r2-i2 done
+04:58:29 iperf j8920-p1-knat-r2-i3 done
+04:58:50 iperf j8920-p1-wu-r2-i1 done
+04:59:01 iperf j8920-p1-wu-r2-i2 done
+04:59:12 iperf j8920-p1-wu-r2-i3 done
+04:59:33 iperf j8920-p1-koff-r2-i1 done
+04:59:45 iperf j8920-p1-koff-r2-i2 done
+04:59:56 iperf j8920-p1-koff-r2-i3 done
+05:00:00 cell j8920-p1 round 3 order: knat wu koff kon10 
+05:00:18 iperf j8920-p1-knat-r3-i1 done
+05:00:29 iperf j8920-p1-knat-r3-i2 done
+05:00:41 iperf j8920-p1-knat-r3-i3 done
+05:01:01 iperf j8920-p1-wu-r3-i1 done
+05:01:13 iperf j8920-p1-wu-r3-i2 done
+05:01:24 iperf j8920-p1-wu-r3-i3 done
+05:01:45 iperf j8920-p1-koff-r3-i1 done
+05:01:56 iperf j8920-p1-koff-r3-i2 done
+05:02:08 iperf j8920-p1-koff-r3-i3 done
+05:02:29 iperf j8920-p1-kon10-r3-i1 done
+05:02:41 iperf j8920-p1-kon10-r3-i2 done
+05:02:52 iperf j8920-p1-kon10-r3-i3 done
+05:02:56 cell j8920-p1 round 4 order: wu koff kon10 knat 
+05:03:13 iperf j8920-p1-wu-r4-i1 done
+05:03:25 iperf j8920-p1-wu-r4-i2 done
+05:03:36 iperf j8920-p1-wu-r4-i3 done
+05:03:57 iperf j8920-p1-koff-r4-i1 done
+05:04:08 iperf j8920-p1-koff-r4-i2 done
+05:04:20 iperf j8920-p1-koff-r4-i3 done
+05:04:41 iperf j8920-p1-kon10-r4-i1 done
+05:04:53 iperf j8920-p1-kon10-r4-i2 done
+05:05:05 iperf j8920-p1-kon10-r4-i3 done
+05:05:26 iperf j8920-p1-knat-r4-i1 done
+05:05:37 iperf j8920-p1-knat-r4-i2 done
+05:05:49 iperf j8920-p1-knat-r4-i3 done
+05:05:52 WARN post-run leftovers: 10195 iperf3
+10222 iperf3
+10310 iperf3
+10404 iperf3
+10621 iperf3
+10648 iperf3
+10715 iperf3
+10787 iperf3
+10975 iperf3
+11004 iperf3
+11093 iperf3
+11187 iperf3
+11399 iperf3
+11426 iperf3
+11514 iperf3
+11608 iperf3
+11817 iperf3
+11844 iperf3
+11910 iperf3
+11982 iperf3
+12171 iperf3
+12201 iperf3
+12289 iperf3
+12383 iperf3
+12595 iperf3
+12622 iperf3
+12710 iperf3
+12804 iperf3
+13034 iperf3
+13061 iperf3
+13149 iperf3
+13243 iperf3
+13477 iperf3
+13505 iperf3
+13593 iperf3
+13687 iperf3
+13899 iperf3
+13926 iperf3
+14015 iperf3
+14109 iperf3
+14338 iperf3
+14365 iperf3
+14453 iperf3
+14547 iperf3
+14765 iperf3
+14792 iperf3
+14858 iperf3
+14930 iperf3
+15131 iperf3
+15152 iperf3
+15235 iperf3
+15323 iperf3
+15559 iperf3
+15580 iperf3
+15662 iperf3
+15750 iperf3
+15967 iperf3
+15988 iperf3
+16048 iperf3
+16116 iperf3
+16310 iperf3
+16334 iperf3
+16416 iperf3
+16504 iperf3
+16719 iperf3
+16740 iperf3
+16822 iperf3
+16910 iperf3
+17117 iperf3
+17138 iperf3
+17199 iperf3
+17265 iperf3
+17447 iperf3
+17472 iperf3
+17554 iperf3
+17642 iperf3
+17851 iperf3
+17872 iperf3
+17954 iperf3
+18042 iperf3
+18247 iperf3
+18268 iperf3
+18329 iperf3
+18395 iperf3
+18579 iperf3
+18601 iperf3
+18683 iperf3
+18772 iperf3
+18978 iperf3
+18999 iperf3
+19081 iperf3
+19169 iperf3
+19394 iperf3
+19415 iperf3
+19497 iperf3
+19585 iperf3
+19816 iperf3
+19840 iperf3
+19922 iperf3
+20010 iperf3
+20217 iperf3
+20238 iperf3
+20321 iperf3
+20410 iperf3
+20634 iperf3
+20655 iperf3
+20737 iperf3
+20825 iperf3
+21038 iperf3
+21059 iperf3
+21120 iperf3
+21186 iperf3
+2273 iperf3
+2294 iperf3
+2376 iperf3
+2464 iperf3
+2699 iperf3
+2720 iperf3
+2803 iperf3
+2891 iperf3
+3107 iperf3
+3128 iperf3
+3189 iperf3
+3255 iperf3
+3448 iperf3
+3471 iperf3
+3555 iperf3
+3643 iperf3
+3863 iperf3
+3884 iperf3
+3966 iperf3
+4054 iperf3
+4265 iperf3
+4286 iperf3
+4346 iperf3
+4412 iperf3
+4594 iperf3
+4618 iperf3
+4700 iperf3
+4788 iperf3
+4994 iperf3
+5015 iperf3
+5097 iperf3
+5185 iperf3
+5383 iperf3
+5404 iperf3
+5464 iperf3
+5530 iperf3
+5712 iperf3
+5736 iperf3
+5818 iperf3
+5907 iperf3
+6113 iperf3
+6134 iperf3
+6216 iperf3
+6305 iperf3
+6529 iperf3
+6550 iperf3
+6632 iperf3
+6720 iperf3
+6951 iperf3
+6975 iperf3
+7057 iperf3
+7145 iperf3
+7352 iperf3
+7373 iperf3
+7455 iperf3
+7543 iperf3
+7769 iperf3
+7790 iperf3
+7872 iperf3
+7961 iperf3
+8172 iperf3
+8193 iperf3
+8253 iperf3
+8320 iperf3
+8515 iperf3
+8542 iperf3
+8630 iperf3
+8724 iperf3
+8958 iperf3
+8985 iperf3
+9073 iperf3
+9167 iperf3
+9395 iperf3
+9422 iperf3
+9488 iperf3
+9561 iperf3
+9761 iperf3
+9791 iperf3
+9879 iperf3
+9973 iperf3
+05:05:52 summarizing -> /Users/junguo/.layerfs/home/sandbox/host/workspaces/perf-integrate/experiments/perf-race-2026-12-16/final-integration/20261217T042821Z-Juns-MacBook-Pro-2/summary.json
+summarize: overall=FAIL gates=9 cells=3
+05:05:53 done: run_dir=/Users/junguo/.layerfs/home/sandbox/host/workspaces/perf-integrate/experiments/perf-race-2026-12-16/final-integration/20261217T042821Z-Juns-MacBook-Pro-2 verdict_rc=1
+=== cleanup (rc=1) ===
+CLEANUP=ok container removed
+loadavg_post={ 8.38 7.73 7.44 }

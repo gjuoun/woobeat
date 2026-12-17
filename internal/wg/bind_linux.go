@@ -25,6 +25,7 @@ package wg
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -50,11 +51,19 @@ const (
 	maxIPv6PayloadLen      = 1<<16 - 1 - 8
 	udpSegmentMaxDatagrams = 64
 	sizeOfGSOData          = 2
+	gsoTailSentinelSize    = 1
+	stickySrcBufSize       = unix.SizeofCmsghdr + 24 // >= CmsgSpace(Inet4/6Pktinfo) on Linux
 )
 
 var (
-	stickyControlSize = unix.CmsgSpace(unix.SizeofInet6Pktinfo)
-	gsoControlSize    = unix.CmsgSpace(sizeOfGSOData)
+	stickyControlSize   = unix.CmsgSpace(unix.SizeofInet6Pktinfo)
+	gsoControlSize      = unix.CmsgSpace(sizeOfGSOData)
+	overflowControlSize = unix.CmsgSpace(4) // SO_RXQ_OVFL carries a uint32 counter
+	// gsoTailSentinel is a 1-byte UDP payload appended to an equal-sized GSO
+	// batch so the kernel sees a short final segment instead of an all-equal
+	// tail (Linux UDP GSO equal-tail corruption bug). Peers drop it because it
+	// is shorter than WireGuard's minimum message size.
+	gsoTailSentinel = []byte{0x07}
 )
 
 func newBind(conf *config.Config) conn.Bind {
@@ -101,11 +110,45 @@ type linuxBind struct {
 	udpAddrPool sync.Pool
 	msgsPool    sync.Pool
 	rxMsgsPool  sync.Pool
+
+	rxOverflow4 rxOverflowTracker
+	rxOverflow6 rxOverflowTracker
+}
+
+// rxOverflowTracker converts the kernel's cumulative SO_RXQ_OVFL counter
+// into a wrap-safe total of dropped datagrams. It is safe for concurrent use
+// even though wireguard-go normally drives one receive routine per socket.
+type rxOverflowTracker struct {
+	last  atomic.Uint64 // low 32 bits: last cumulative kernel counter
+	total atomic.Uint64 // accumulated deltas
+}
+
+func (t *rxOverflowTracker) reset() {
+	t.total.Store(0)
+	t.last.Store(0)
+}
+
+func (t *rxOverflowTracker) observe(raw uint32) {
+	if raw == 0 {
+		return
+	}
+	for {
+		prev := t.last.Load()
+		if uint32(prev) == raw {
+			return
+		}
+		delta := uint32(raw - uint32(prev))
+		if t.last.CompareAndSwap(prev, uint64(raw)) {
+			t.total.Add(uint64(delta))
+			return
+		}
+	}
 }
 
 type linuxEndpoint struct {
 	netip.AddrPort
-	src []byte
+	src    []byte
+	srcBuf [stickySrcBufSize]byte
 }
 
 var (
@@ -126,7 +169,7 @@ func newLinuxBind(allowConnect bool) *linuxBind {
 				msgs := make([]ipv6.Message, conn.IdealBatchSize)
 				for i := range msgs {
 					msgs[i].Buffers = make(net.Buffers, 0, udpSegmentMaxDatagrams)
-					msgs[i].OOB = make([]byte, 0, stickyControlSize+gsoControlSize)
+					msgs[i].OOB = make([]byte, 0, stickyControlSize+gsoControlSize+overflowControlSize)
 				}
 				return &msgs
 			},
@@ -136,7 +179,7 @@ func newLinuxBind(allowConnect bool) *linuxBind {
 				msgs := make([]ipv6.Message, conn.IdealBatchSize)
 				for i := range msgs {
 					msgs[i].Buffers = make(net.Buffers, 1)
-					msgs[i].OOB = make([]byte, 0, stickyControlSize+gsoControlSize)
+					msgs[i].OOB = make([]byte, 0, stickyControlSize+gsoControlSize+overflowControlSize)
 				}
 				return &msgs
 			},
@@ -203,6 +246,8 @@ func (b *linuxBind) listenConfig() *net.ListenConfig {
 				_ = unix.SetsockoptInt(ifd, unix.SOL_SOCKET, unix.SO_SNDBUF, socketBufferSize)
 				_ = unix.SetsockoptInt(ifd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, socketBufferSize)
 				_ = unix.SetsockoptInt(ifd, unix.SOL_SOCKET, unix.SO_SNDBUFFORCE, socketBufferSize)
+				// Best-effort RX queue overflow telemetry; Linux >= 2.6.33.
+				_ = syscall.SetsockoptInt(ifd, syscall.SOL_SOCKET, syscall.SO_RXQ_OVFL, 1)
 				switch network {
 				case "udp4":
 					ctlErr = unix.SetsockoptInt(ifd, unix.IPPROTO_IP, unix.IP_PKTINFO, 1)
@@ -300,7 +345,7 @@ again:
 		b.ipv4 = v4conn
 		pc, rx := b.ipv4PC, b.ipv4RxOffload
 		fns = append(fns, func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-			return b.receiveIP(pc, rx, bufs, sizes, eps)
+			return b.receiveIPWithOverflow(pc, rx, &b.rxOverflow4, bufs, sizes, eps)
 		})
 	}
 	if v6conn != nil {
@@ -309,7 +354,7 @@ again:
 		b.ipv6 = v6conn
 		pc, rx := b.ipv6PC, b.ipv6RxOffload
 		fns = append(fns, func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-			return b.receiveIP(pc, rx, bufs, sizes, eps)
+			return b.receiveIPWithOverflow(pc, rx, &b.rxOverflow6, bufs, sizes, eps)
 		})
 	}
 	if len(fns) == 0 {
@@ -317,6 +362,8 @@ again:
 	}
 	b.connected4 = netip.AddrPort{}
 	b.connectDisabled = false
+	b.rxOverflow4.reset()
+	b.rxOverflow6.reset()
 	b.publishStateLocked()
 	return fns, uint16(port), nil
 }
@@ -343,6 +390,8 @@ func (b *linuxBind) Close() error {
 	b.ipv6RxOffload = false
 	b.connected4 = netip.AddrPort{}
 	b.connectDisabled = false
+	b.rxOverflow4.reset()
+	b.rxOverflow6.reset()
 	b.publishStateLocked()
 	if err1 != nil {
 		return err1
@@ -389,38 +438,64 @@ func (b *linuxBind) getSendMessages() *[]ipv6.Message {
 	return b.msgsPool.Get().(*[]ipv6.Message)
 }
 
-func (b *linuxBind) putSendMessages(msgs *[]ipv6.Message) {
-	for i := range *msgs {
-		(*msgs)[i].OOB = (*msgs)[i].OOB[:0]
-		bufs := (*msgs)[i].Buffers
-		clear(bufs)
-		(*msgs)[i] = ipv6.Message{Buffers: bufs[:0], OOB: (*msgs)[i].OOB}
+// putSendMessages resets only the messages actually used by the caller.
+// Reusing the pool slice and each message's Buffers/OOB capacity avoids
+// per-batch allocations and avoids clearing 128 idle entries on every Send.
+func (b *linuxBind) putSendMessagesUsed(msgs *[]ipv6.Message, used int) {
+	if used > len(*msgs) {
+		used = len(*msgs)
+	}
+	for i := 0; i < used; i++ {
+		m := &(*msgs)[i]
+		clear(m.Buffers)
+		bufs := m.Buffers[:0]
+		oob := m.OOB[:0]
+		*m = ipv6.Message{Buffers: bufs, OOB: oob}
 	}
 	b.msgsPool.Put(msgs)
 }
 
+func (b *linuxBind) putSendMessages(msgs *[]ipv6.Message) {
+	b.putSendMessagesUsed(msgs, len(*msgs))
+}
+
+func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
+	for i := range *msgs {
+		m := &(*msgs)[i]
+		bufs := m.Buffers
+		bufs[0] = nil
+		oob := m.OOB[:0]
+		*m = ipv6.Message{Buffers: bufs, OOB: oob}
+	}
+	b.rxMsgsPool.Put(msgs)
+}
+
 func (b *linuxBind) receiveIP(br batchReader, rxOffload bool, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
+	return b.receiveIPWithOverflow(br, rxOffload, nil, bufs, sizes, eps)
+}
+
+func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overflow *rxOverflowTracker, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 	msgs := b.rxMsgsPool.Get().(*[]ipv6.Message)
 	for i := range bufs {
 		(*msgs)[i].Buffers[0] = bufs[i]
 		(*msgs)[i].OOB = (*msgs)[i].OOB[:cap((*msgs)[i].OOB)]
 	}
-	defer func() {
-		for i := range *msgs {
-			(*msgs)[i].OOB = (*msgs)[i].OOB[:0]
-			(*msgs)[i].Buffers[0] = nil
-			(*msgs)[i] = ipv6.Message{Buffers: (*msgs)[i].Buffers, OOB: (*msgs)[i].OOB}
-		}
-		b.rxMsgsPool.Put(msgs)
-	}()
+	defer b.putRxMessages(msgs)
 
 	var numMsgs int
 	var err error
 	if rxOffload {
 		readAt := len(*msgs) - (conn.IdealBatchSize / udpSegmentMaxDatagrams)
-		numMsgs, err = br.ReadBatch((*msgs)[readAt:], 0)
+		var raw int
+		raw, err = br.ReadBatch((*msgs)[readAt:], 0)
 		if err != nil {
 			return 0, err
+		}
+		if raw > 0 && overflow != nil {
+			tail := &(*msgs)[readAt+raw-1]
+			if rawOverflow, ok, perr := getRXQOverflow(tail.OOB[:tail.NN]); perr == nil && ok {
+				overflow.observe(rawOverflow)
+			}
 		}
 		numMsgs, err = splitCoalescedMessages(*msgs, readAt)
 		if err != nil {
@@ -431,7 +506,22 @@ func (b *linuxBind) receiveIP(br batchReader, rxOffload bool, bufs [][]byte, siz
 		if err != nil {
 			return 0, err
 		}
+		if numMsgs > 0 && overflow != nil {
+			tail := &(*msgs)[numMsgs-1]
+			if rawOverflow, ok, perr := getRXQOverflow(tail.OOB[:tail.NN]); perr == nil && ok {
+				overflow.observe(rawOverflow)
+			}
+		}
 	}
+	// conn.Endpoint values escape ReceiveFunc: wireguard-go stores them on
+	// peers and inbound elements, so a synchronous free pool is unsafe. Use a
+	// per-batch arena instead: one allocation per batch (not per datagram) and
+	// each endpoint owns its src bytes inline in srcBuf.
+	var arena []linuxEndpoint
+	if numMsgs > 0 {
+		arena = make([]linuxEndpoint, numMsgs)
+	}
+	next := 0
 	for i := 0; i < numMsgs; i++ {
 		msg := &(*msgs)[i]
 		sizes[i] = msg.N
@@ -439,11 +529,19 @@ func (b *linuxBind) receiveIP(br batchReader, rxOffload bool, bufs [][]byte, siz
 			continue
 		}
 		addrPort := msg.Addr.(*net.UDPAddr).AddrPort()
-		ep := &linuxEndpoint{AddrPort: addrPort}
+		ep := &arena[next]
+		next++
+		ep.AddrPort = addrPort
 		getSrcFromControl(msg.OOB[:msg.NN], ep)
 		eps[i] = ep
 	}
 	return numMsgs, nil
+}
+
+// RXQueueOverflows reports how many datagrams the kernel dropped because the
+// receive queue was full, as tracked from SO_RXQ_OVFL control messages.
+func (b *linuxBind) RXQueueOverflows() uint64 {
+	return b.rxOverflow4.total.Load() + b.rxOverflow6.total.Load()
 }
 
 // ensureConnected4 connects the IPv4 UDP socket to target on first send so the
@@ -518,7 +616,7 @@ func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 	}
 
 	msgs := b.getSendMessages()
-	defer b.putSendMessages(msgs)
+	usedMsgs := len(bufs)
 
 	var dstAddr net.Addr
 	useConnected := false
@@ -561,10 +659,8 @@ retry:
 			}
 			b.publishStateLocked()
 			b.mu.Unlock()
-			for i := 0; i < n; i++ {
-				(*msgs)[i].OOB = (*msgs)[i].OOB[:0]
-				(*msgs)[i].Buffers = (*msgs)[i].Buffers[:0]
-			}
+			// The unconnected retry path overwrites Buffers/OOB of every
+			// message it uses, so no per-message reset is needed here.
 			retried = true
 			goto retry
 		}
@@ -576,6 +672,7 @@ retry:
 		}
 		err = writeBatchAll(bw, (*msgs)[:len(bufs)])
 	}
+	b.putSendMessagesUsed(msgs, usedMsgs)
 	if retried {
 		return conn.ErrUDPGSODisabled{}
 	}
@@ -600,39 +697,55 @@ func writeBatchAll(pc batchWriter, msgs []ipv6.Message) error {
 // using scatter-gather net.Buffers (iovecs) without copying payload bytes
 // between message buffers.
 func coalesceMessagesIovec(addr net.Addr, ep *linuxEndpoint, bufs [][]byte, msgs []ipv6.Message) int {
+	return coalesceMessagesIovecEx(addr, ep, bufs, msgs, gsoEqualTailWorkaround)
+}
+
+// coalesceMessagesIovecEx implements the iovec GSO coalescer. When
+// avoidEqualTail is true it guards against a Linux UDP GSO bug that triggers
+// when every segment of a super-packet has exactly gsoSize bytes: an all-equal
+// batch gets a 1-byte sentinel iovec, which makes the final segment shorter
+// than gsoSize. Payload and segment limits reserve room for the sentinel.
+func coalesceMessagesIovecEx(addr net.Addr, ep *linuxEndpoint, bufs [][]byte, msgs []ipv6.Message, avoidEqualTail bool) int {
 	var (
-		base     = -1
-		gsoSize  int
-		baseLen  int
-		dgramCnt int
-		endBatch bool
+		base      = -1
+		gsoSize   int
+		baseLen   int
+		dgramCnt  int
+		endBatch  bool
+		shortTail bool
 	)
 	maxPayloadLen := maxIPv4PayloadLen
 	if ep.DstIP().Is6() {
 		maxPayloadLen = maxIPv6PayloadLen
+	}
+	maxDatagrams := udpSegmentMaxDatagrams
+	if avoidEqualTail {
+		maxPayloadLen -= gsoTailSentinelSize
+		maxDatagrams--
 	}
 	for i, buf := range bufs {
 		msgLen := len(buf)
 		if i > 0 &&
 			msgLen+baseLen <= maxPayloadLen &&
 			msgLen <= gsoSize &&
-			dgramCnt < udpSegmentMaxDatagrams &&
-			!endBatch {
+			dgramCnt < maxDatagrams &&
+			!endBatch &&
+			(msgLen > 0 || !avoidEqualTail) &&
+			(!avoidEqualTail || gsoSize > gsoTailSentinelSize || msgLen < gsoSize) {
 			msgs[base].Buffers = append(msgs[base].Buffers, buf)
 			baseLen += msgLen
-			if i == len(bufs)-1 {
-				setGSOSize(&msgs[base].OOB, uint16(gsoSize))
-			}
 			dgramCnt++
 			if msgLen < gsoSize {
 				endBatch = true
+				shortTail = true
 			}
 			continue
 		}
-		if dgramCnt > 1 {
-			setGSOSize(&msgs[base].OOB, uint16(gsoSize))
+		if base >= 0 {
+			finishGSOBatch(&msgs[base], gsoSize, dgramCnt, shortTail, avoidEqualTail)
 		}
 		endBatch = false
+		shortTail = false
 		base++
 		gsoSize = msgLen
 		baseLen = msgLen
@@ -641,7 +754,20 @@ func coalesceMessagesIovec(addr net.Addr, ep *linuxEndpoint, bufs [][]byte, msgs
 		msgs[base].Addr = addr
 		dgramCnt = 1
 	}
+	if base >= 0 {
+		finishGSOBatch(&msgs[base], gsoSize, dgramCnt, shortTail, avoidEqualTail)
+	}
 	return base + 1
+}
+
+func finishGSOBatch(msg *ipv6.Message, gsoSize, dgramCnt int, shortTail, avoidEqualTail bool) {
+	if dgramCnt <= 1 {
+		return
+	}
+	if avoidEqualTail && !shortTail {
+		msg.Buffers = append(msg.Buffers, gsoTailSentinel)
+	}
+	setGSOSize(&msg.OOB, uint16(gsoSize))
 }
 
 func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err error) {
@@ -723,6 +849,27 @@ func setGSOSize(control *[]byte, gsoSize uint16) {
 	*control = (*control)[:existingLen+space]
 }
 
+// getRXQOverflow extracts the cumulative SO_RXQ_OVFL drop counter from a
+// received control-message buffer.
+func getRXQOverflow(control []byte) (uint32, bool, error) {
+	var (
+		hdr  unix.Cmsghdr
+		data []byte
+		rem  = control
+		err  error
+	)
+	for len(rem) > unix.SizeofCmsghdr {
+		hdr, data, rem, err = unix.ParseOneSocketControlMessage(rem)
+		if err != nil {
+			return 0, false, fmt.Errorf("error parsing socket control message: %w", err)
+		}
+		if hdr.Level == unix.SOL_SOCKET && hdr.Type == unix.SO_RXQ_OVFL && len(data) >= 4 {
+			return binary.NativeEndian.Uint32(data[:4]), true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 func getSrcFromControl(control []byte, ep *linuxEndpoint) {
 	ep.ClearSrc()
 	var (
@@ -739,7 +886,7 @@ func getSrcFromControl(control []byte, ep *linuxEndpoint) {
 		if hdr.Level == unix.IPPROTO_IP && hdr.Type == unix.IP_PKTINFO {
 			sz := unix.CmsgSpace(unix.SizeofInet4Pktinfo)
 			if cap(ep.src) < sz {
-				ep.src = make([]byte, 0, sz)
+				ep.src = ep.srcBuf[:0]
 			}
 			ep.src = ep.src[:sz]
 			hdrBuf := unsafe.Slice((*byte)(unsafe.Pointer(&hdr)), unix.SizeofCmsghdr)
@@ -750,7 +897,7 @@ func getSrcFromControl(control []byte, ep *linuxEndpoint) {
 		if hdr.Level == unix.IPPROTO_IPV6 && hdr.Type == unix.IPV6_PKTINFO {
 			sz := unix.CmsgSpace(unix.SizeofInet6Pktinfo)
 			if cap(ep.src) < sz {
-				ep.src = make([]byte, 0, sz)
+				ep.src = ep.srcBuf[:0]
 			}
 			ep.src = ep.src[:sz]
 			hdrBuf := unsafe.Slice((*byte)(unsafe.Pointer(&hdr)), unix.SizeofCmsghdr)
@@ -765,8 +912,8 @@ func setSrcControl(control *[]byte, ep *linuxEndpoint) {
 	if cap(*control) < len(ep.src) {
 		return
 	}
-	*control = (*control)[:0]
-	*control = append(*control, ep.src...)
+	*control = (*control)[:len(ep.src)]
+	copy(*control, ep.src)
 }
 
 func errShouldDisableUDPGSO(err error) bool {
@@ -778,23 +925,55 @@ func errShouldDisableUDPGSO(err error) bool {
 }
 
 func linuxKernelVersion() (major, minor int) {
+	major, minor, _ = linuxKernelVersionFull()
+	return major, minor
+}
+
+func linuxKernelVersionFull() (major, minor, patch int) {
 	var uname unix.Utsname
 	if err := unix.Uname(&uname); err != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
-	var values [2]int
-	var value, vi int
-	for _, c := range uname.Release {
+	return parseLinuxKernelVersion(string(uname.Release[:]))
+}
+
+func parseLinuxKernelVersion(release string) (major, minor, patch int) {
+	var values [3]int
+	idx := 0
+	value := 0
+	have := false
+	for i := 0; i < len(release) && idx < len(values); i++ {
+		c := release[i]
 		if '0' <= c && c <= '9' {
-			value = (value * 10) + int(c-'0')
-		} else {
-			values[vi] = value
-			vi++
-			if vi >= len(values) {
-				break
-			}
+			value = value*10 + int(c-'0')
+			have = true
+			continue
+		}
+		if have {
+			values[idx] = value
+			idx++
 			value = 0
+			have = false
+		}
+		if c != '.' {
+			break
 		}
 	}
-	return values[0], values[1]
+	if have && idx < len(values) {
+		values[idx] = value
+	}
+	return values[0], values[1], values[2]
 }
+
+// gsoEqualTailNeeded reports whether the running kernel falls in the range
+// with the Linux UDP GSO equal-tail corruption bug (v7.0.0 through v7.1.4;
+// fixed in v7.1.5). On unaffected kernels the sentinel tail is skipped so
+// stock datagram behavior and throughput are preserved.
+func gsoEqualTailNeeded(major, minor, patch int) bool {
+	if major != 7 {
+		return false
+	}
+	return minor == 0 || (minor == 1 && patch <= 4)
+}
+
+var gsoEqualTailWorkaround = gsoEqualTailNeeded(linuxKernelVersionFull())

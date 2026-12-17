@@ -22,6 +22,21 @@ import (
 
 const cgroupRoot = "/sys/fs/cgroup"
 
+// procRoot is the procfs mount the cgroup watcher scans. It is a var (not a
+// const) so tests can point the watcher at a fixture tree without new deps.
+var procRoot = "/proc"
+
+// procWatcherPollInterval is how often the watcher checks for new processes.
+// Each poll is one small /proc/loadavg read; the full /proc scan only runs
+// when the kernel's last_pid counter moved (or the force-rescan cap fired).
+const procWatcherPollInterval = 250 * time.Millisecond
+
+// procWatcherMaxIdlePolls bounds how many consecutive polls may be skipped
+// before a full scan is forced anyway — a safety net for hosts where
+// loadavg's last_pid field is missing or frozen (8 polls = 2s worst-case
+// drift, versus the old unconditional 250ms scan).
+const procWatcherMaxIdlePolls = 8
+
 type linuxPolicy struct {
 	iface      string
 	engine     *rules.Engine
@@ -146,22 +161,74 @@ func (lp *linuxPolicy) setupAppCgroups() error {
 	return nil
 }
 
+// procLastPID returns the kernel's last allocated PID from
+// procRoot/loadavg ("a/b/c d d last_pid"). A change means at least one
+// process was created since the previous poll — the only case where a full
+// /proc rescan can find new app-rule members. -1 means "unreadable": the
+// caller must fall back to scanning.
+func procLastPID() int64 {
+	data, err := os.ReadFile(filepath.Join(procRoot, "loadavg"))
+	if err != nil {
+		return -1
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) < 5 {
+		return -1
+	}
+	v, err := strconv.ParseInt(fields[4], 10, 64)
+	if err != nil {
+		return -1
+	}
+	return v
+}
+
+// procWatchState carries the change-detection state for watchProcCgroups.
+type procWatchState struct {
+	lastPID int64
+	idle    int
+}
+
+// tick runs one watcher poll and reports whether a full /proc scan was
+// performed. It returns true when last_pid moved, loadavg is unreadable, or
+// the forced-rescan cap fired; it returns false (skipping the scan) while the
+// PID counter is stable within the cap.
+func (st *procWatchState) tick() bool {
+	cur := procLastPID()
+	if cur >= 0 && cur == st.lastPID && st.idle < procWatcherMaxIdlePolls {
+		st.idle++
+		return false
+	}
+	st.lastPID = cur
+	st.idle = 0
+	return true
+}
+
 func (lp *linuxPolicy) watchProcCgroups() {
 	defer lp.wg.Done()
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(procWatcherPollInterval)
 	defer ticker.Stop()
+	st := procWatchState{
+		lastPID: procLastPID(),
+		// Start at the cap so the first tick always runs a full scan: the
+		// initial scanProcCgroups in startLinuxPolicy and this goroutine's
+		// first procLastPID read are not atomic, so a process spawned in that
+		// window would otherwise wait for the idle cap.
+		idle: procWatcherMaxIdlePolls,
+	}
 	for {
 		select {
 		case <-lp.stopCh:
 			return
 		case <-ticker.C:
-			lp.scanProcCgroups()
+			if st.tick() {
+				lp.scanProcCgroups()
+			}
 		}
 	}
 }
 
 func (lp *linuxPolicy) scanProcCgroups() {
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return
 	}
@@ -173,7 +240,7 @@ func (lp *linuxPolicy) scanProcCgroups() {
 		if pid == "" || pid[0] < '0' || pid[0] > '9' {
 			continue
 		}
-		commBytes, err := os.ReadFile(filepath.Join("/proc", pid, "comm"))
+		commBytes, err := os.ReadFile(filepath.Join(procRoot, pid, "comm"))
 		if err != nil {
 			continue
 		}

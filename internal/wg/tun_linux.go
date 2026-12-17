@@ -23,9 +23,20 @@ import (
 // The caller (cmd/labctl) turns it into exit 77, the same contract as darwin.
 var ErrNeedsRoot = os.ErrPermission
 
-// tunName is the name handed to TUNSETIFF or netlink wireguard LinkAdd.
-// Keep it under IFNAMSIZ (15 chars).
-const tunName = "woobeat"
+const (
+	// tunName is the name handed to TUNSETIFF or netlink wireguard LinkAdd.
+	// Keep it under IFNAMSIZ (15 chars).
+	tunName = "woobeat"
+
+	// linuxCoalesceBatchSize bounds how many already-queued TUN packets one
+	// coalesced Read drains. Upstream Linux NativeTun advertises BatchSize=128
+	// with IFF_VNET_HDR, but its Read returns a single packet per syscall for
+	// non-GSO traffic; draining queued packets into one device container lets
+	// wireguard-go stage/encrypt/SendBuffers them together (bind_linux then
+	// coalesces equal-sized packets into UDP_SEGMENT sends). The drain is
+	// zero-wait poll(2) only, never a timer, so idle latency is unchanged.
+	linuxCoalesceBatchSize = 16
+)
 
 // Tunnel is a live WireGuard interface backed by either the Linux kernel
 // wireguard module (carrier: kernel) or embedded wireguard-go (carrier: userspace).
@@ -158,6 +169,10 @@ func openUserspaceLinux(conf *config.Config, runner *Runner) (*userspaceCarrier,
 	if err != nil {
 		return nil, fmt.Errorf("create tun %q: %w", tunName, err)
 	}
+	// Upstream already reports BatchSize 128 via IFF_VNET_HDR, so
+	// wrapCoalescingTUN would leave it unwrapped; force the zero-wait drain
+	// wrapper so non-GSO single-packet Reads still produce device batches.
+	tdev = wrapCoalescingTUNForced(tdev, linuxCoalesceBatchSize, 0)
 	name, err := tdev.Name()
 	if err != nil {
 		tdev.Close()

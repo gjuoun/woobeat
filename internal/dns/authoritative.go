@@ -52,8 +52,12 @@ type AuthoritativeServer struct {
 	records        map[string]netip.Addr
 	allowedSources []netip.Prefix
 
-	udpConn net.PacketConn
+	udpConn *net.UDPConn
 	tcpLn   net.Listener
+
+	udpJobs    chan authUDPJob
+	udpReqPool sync.Pool
+	stopCh     chan struct{}
 
 	hits      atomic.Uint64
 	forwarded atomic.Uint64
@@ -124,9 +128,14 @@ func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, er
 		timeout = 3 * time.Second
 	}
 	suffix := normalizeSuffix(opts.Suffix)
-	udpConn, err := net.ListenPacket("udp", opts.Listen)
+	udpPC, err := net.ListenPacket("udp", opts.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("dns authoritative listen udp %s: %w", opts.Listen, err)
+	}
+	udpConn, ok := udpPC.(*net.UDPConn)
+	if !ok {
+		_ = udpPC.Close()
+		return nil, fmt.Errorf("dns authoritative listen udp %s: unsupported connection type %T", opts.Listen, udpPC)
 	}
 	// Bind TCP on the exact port UDP bound (important when port 0 is used in tests).
 	tcpAddr := udpConn.LocalAddr().String()
@@ -147,10 +156,16 @@ func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, er
 		timeout:        timeout,
 		udpConn:        udpConn,
 		tcpLn:          tcpLn,
+		udpJobs:        make(chan authUDPJob, udpQueueSize),
+		stopCh:         make(chan struct{}),
 	}
-	s.wg.Add(2)
+	s.udpReqPool.New = func() any { return new([udpMaxPacket]byte) }
+	s.wg.Add(2 + udpWorkerCount)
 	go s.serveUDP()
 	go s.serveTCP()
+	for i := 0; i < udpWorkerCount; i++ {
+		go s.udpWorker()
+	}
 	return s, nil
 }
 
@@ -189,6 +204,7 @@ func (s *AuthoritativeServer) Stats() AuthoritativeStats {
 func (s *AuthoritativeServer) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
+		close(s.stopCh)
 		err1 := s.udpConn.Close()
 		err2 := s.tcpLn.Close()
 		s.wg.Wait()
@@ -201,25 +217,88 @@ func (s *AuthoritativeServer) Close() error {
 	return err
 }
 
+type authUDPJob struct {
+	buf  *[udpMaxPacket]byte
+	n    int
+	peer netip.AddrPort
+	src  netip.Addr
+}
+
 func (s *AuthoritativeServer) serveUDP() {
 	defer s.wg.Done()
-	buf := make([]byte, 4096)
+	readBuf := make([]byte, udpMaxPacket)
+	var scratch queryScratch
+	scratch.reply = make([]byte, 0, udpMaxPacket)
+	scratch.upstream = make([]byte, 0, udpMaxPacket)
 	for {
-		n, peer, err := s.udpConn.ReadFrom(buf)
+		n, peer, err := s.udpConn.ReadFromUDPAddrPort(readBuf)
 		if err != nil {
 			return
 		}
-		req := make([]byte, n)
-		copy(req, buf[:n])
-		src, _ := netAddrIP(peer)
-		s.wg.Add(1)
-		go func(q []byte, dst net.Addr, src netip.Addr) {
-			defer s.wg.Done()
-			reply := s.handleQuery(q, src)
+		src := peer.Addr().Unmap()
+		// Fast path: rejection, malformed query, local zone answer, or
+		// upstream-less SERVFAIL complete inline with no goroutine. Only
+		// queries that actually forward upstream enter the bounded pool.
+		reply, handled := s.tryFastQuery(readBuf[:n], src, &scratch)
+		if handled {
 			if len(reply) > 0 {
-				_, _ = s.udpConn.WriteTo(reply, dst)
+				_, _ = s.udpConn.WriteToUDPAddrPort(reply, peer)
 			}
-		}(req, peer, src)
+			continue
+		}
+		buf := s.udpReqPool.Get().(*[udpMaxPacket]byte)
+		cn := copy(buf[:], readBuf[:n])
+		job := authUDPJob{buf: buf, n: cn, peer: peer, src: src}
+		select {
+		case s.udpJobs <- job:
+		case <-s.stopCh:
+			s.udpReqPool.Put(buf)
+		}
+	}
+}
+
+func (s *AuthoritativeServer) tryFastQuery(req []byte, src netip.Addr, sc *queryScratch) ([]byte, bool) {
+	s.mu.RLock()
+	allowed := s.allowedSources
+	records := s.records
+	s.mu.RUnlock()
+	if len(allowed) > 0 && !sourceAllowed(src, allowed) {
+		s.rejected.Add(1)
+		return nil, true
+	}
+	qname, _, _, err := ParseQuery(req)
+	if err != nil {
+		s.errCount.Add(1)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf())), true
+	}
+	if _, ok := zoneShortName(qname, s.suffix); ok {
+		return sc.setReply(s.answerLocalZone(req, qname, records, sc.replyBuf())), true
+	}
+	if len(s.opts.Upstreams) == 0 {
+		s.errCount.Add(1)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf())), true
+	}
+	return nil, false
+}
+
+func (s *AuthoritativeServer) udpWorker() {
+	defer s.wg.Done()
+	scratch := queryScratch{
+		reply:    make([]byte, 0, udpMaxPacket),
+		upstream: make([]byte, 0, udpMaxPacket),
+	}
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case job := <-s.udpJobs:
+			req := job.buf[:job.n]
+			reply := s.handleQueryBuf(req, job.src, &scratch)
+			s.udpReqPool.Put(job.buf)
+			if len(reply) > 0 {
+				_, _ = s.udpConn.WriteToUDPAddrPort(reply, job.peer)
+			}
+		}
 	}
 }
 
@@ -289,11 +368,45 @@ func sourceAllowed(src netip.Addr, prefixes []netip.Prefix) bool {
 }
 
 func (s *AuthoritativeServer) servFail(req []byte) []byte {
-	sf, _ := BuildServFail(req)
+	return s.servFailInto(req, nil)
+}
+
+func (s *AuthoritativeServer) servFailInto(req, dst []byte) []byte {
+	sf, _ := buildServFailInto(req, dst)
 	return sf
 }
 
+func (s *AuthoritativeServer) answerLocalZone(req []byte, qname string, records map[string]netip.Addr, dst []byte) []byte {
+	short, _ := zoneShortName(qname, s.suffix)
+	addr, found := records[qname]
+	if !found && short != "" {
+		addr, found = records[short]
+	}
+	if !found {
+		s.nxdomain.Add(1)
+		reply, err := buildNXDomainInto(req, dst)
+		if err != nil {
+			s.errCount.Add(1)
+			return s.servFailInto(req, dst)
+		}
+		return reply
+	}
+	s.hits.Add(1)
+	// BuildAnswer returns an empty NOERROR when the record family does not
+	// match the query QTYPE (NODATA).
+	reply, err := buildAnswerInto(req, addr, 60, dst)
+	if err != nil {
+		s.errCount.Add(1)
+		return s.servFailInto(req, dst)
+	}
+	return reply
+}
+
 func (s *AuthoritativeServer) handleQuery(req []byte, src netip.Addr) []byte {
+	return s.handleQueryBuf(req, src, nil)
+}
+
+func (s *AuthoritativeServer) handleQueryBuf(req []byte, src netip.Addr, sc *queryScratch) []byte {
 	s.mu.RLock()
 	allowed := s.allowedSources
 	records := s.records
@@ -305,54 +418,33 @@ func (s *AuthoritativeServer) handleQuery(req []byte, src netip.Addr) []byte {
 	qname, _, _, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
-		return s.servFail(req)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 	}
-	if short, ok := zoneShortName(qname, s.suffix); ok {
-		addr, found := records[qname]
-		if !found && short != "" {
-			addr, found = records[short]
-		}
-		if !found {
-			s.nxdomain.Add(1)
-			reply, err := BuildNXDomain(req)
-			if err != nil {
-				s.errCount.Add(1)
-				return s.servFail(req)
-			}
-			return reply
-		}
-		s.hits.Add(1)
-		// BuildAnswer returns an empty NOERROR when the record family does not
-		// match the query QTYPE (NODATA).
-		reply, err := BuildAnswer(req, addr, 60)
-		if err != nil {
-			s.errCount.Add(1)
-			return s.servFail(req)
-		}
-		return reply
+	if _, ok := zoneShortName(qname, s.suffix); ok {
+		return sc.setReply(s.answerLocalZone(req, qname, records, sc.replyBuf()))
 	}
 	if len(s.opts.Upstreams) == 0 {
 		s.errCount.Add(1)
-		return s.servFail(req)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 	}
 	s.forwarded.Add(1)
 	for _, up := range s.opts.Upstreams {
-		reply, err := s.forwardUpstream(req, "udp", up.Addr())
+		reply, err := s.forwardUpstream(req, "udp", up.Addr(), sc)
 		if err != nil {
 			continue
 		}
 		if isTruncated(reply) {
-			if tcpReply, err := s.forwardUpstream(req, "tcp", up.Addr()); err == nil {
+			if tcpReply, err := s.forwardUpstream(req, "tcp", up.Addr(), sc); err == nil {
 				reply = tcpReply
 			}
 		}
 		return reply
 	}
 	s.errCount.Add(1)
-	return s.servFail(req)
+	return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 }
 
-func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream string) ([]byte, error) {
+func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream string, sc *queryScratch) ([]byte, error) {
 	dialer := net.Dialer{Timeout: s.timeout}
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
@@ -387,7 +479,7 @@ func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream stri
 	if _, err := conn.Write(req); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 4096)
+	buf := sc.upstreamReadBuf()
 	n, err := conn.Read(buf)
 	if err != nil {
 		return nil, err

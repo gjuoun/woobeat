@@ -68,8 +68,13 @@ func (d *DomainMatcher) Match(domain string) bool {
 	if d == nil {
 		return false
 	}
-	norm := normalizeDomain(domain)
-	if norm == "" {
+	return d.matchNormalized(normalizeDomain(domain))
+}
+
+// matchNormalized matches a domain already normalised by normalizeDomain, so
+// multi-rule scans normalise the query once instead of once per rule.
+func (d *DomainMatcher) matchNormalized(norm string) bool {
+	if d == nil || norm == "" {
 		return false
 	}
 	if _, ok := d.exact[norm]; ok {
@@ -260,8 +265,9 @@ func (e *Engine) Match(q Query) (Decision, bool) {
 	if e == nil {
 		return Direct, false
 	}
+	normDomain := normalizeDomain(q.Domain)
 	for i := range e.entries {
-		if e.entries[i].matches(q) {
+		if e.entries[i].matchesNormalized(q, normDomain) {
 			return e.entries[i].decision, true
 		}
 	}
@@ -286,8 +292,12 @@ func (e *Engine) MatchDomainRule(domain string) (int, Decision, bool) {
 	if e == nil {
 		return -1, Direct, false
 	}
+	norm := normalizeDomain(domain)
+	if norm == "" {
+		return -1, Direct, false
+	}
 	for i := range e.entries {
-		if e.entries[i].domains != nil && e.entries[i].domains.Match(domain) {
+		if e.entries[i].domains != nil && e.entries[i].domains.matchNormalized(norm) {
 			return e.entries[i].index, e.entries[i].decision, true
 		}
 	}
@@ -317,9 +327,9 @@ func (e *Engine) Plan() CompiledPlan {
 	return e.plan
 }
 
-func (c *compiledEntry) matches(q Query) bool {
+func (c *compiledEntry) matchesNormalized(q Query, normDomain string) bool {
 	if c.domains != nil {
-		if !c.domains.Match(q.Domain) {
+		if !c.domains.matchNormalized(normDomain) {
 			return false
 		}
 	}

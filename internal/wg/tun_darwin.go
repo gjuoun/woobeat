@@ -21,11 +21,18 @@ import (
 var ErrNeedsRoot = os.ErrPermission
 
 // darwinCoalesceBatchSize wraps upstream darwin utun (hardcoded BatchSize=1)
-// with zero-timeout poll(2) coalescing. Measured in perf-round2: batch=2 gains
-// +11..17% across 64/512/1200B while keeping 64B p50 at ~1.58x of 1-batch
-// (under the 2x latency cap; batch>=3 breaches 2x due to upstream's 1024-deep
-// outbound container queue).
+// with zero-timeout poll(2) coalescing. The fakeTUN loopback harness (not a
+// real utun result) measured batch=2 gains of +10..17% across 64/512/1200B
+// while keeping 64B p50 at ~1.58x of 1-batch (under the 2x latency cap;
+// batch>=3 breached 2x due to upstream's 1024-deep outbound container queue).
+// Real utun validation remains blocked without root (DARWIN-REAL-UTUN=blocked).
 const darwinCoalesceBatchSize = 2
+
+// darwinCoalesceAdaptiveWindow is only armed after a Read actually coalesced
+// more than one packet; idle and single-packet reads stay zero-wait. It is a
+// small bounded wait to catch the next packet of a sustained burst without
+// paying the old fixed 50us window on every read.
+const darwinCoalesceAdaptiveWindow = 25 * time.Microsecond
 
 // Tunnel is a live utun interface with the embedded device attached.
 type Tunnel struct {
@@ -60,7 +67,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create utun: %w", err)
 	}
-	tdev = wrapCoalescingTUN(tdev, darwinCoalesceBatchSize, 0)
+	tdev = wrapCoalescingTUNAdaptive(tdev, darwinCoalesceBatchSize, darwinCoalesceAdaptiveWindow)
 	name, err := tdev.Name()
 	if err != nil {
 		tdev.Close()
