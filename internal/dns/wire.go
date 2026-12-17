@@ -121,17 +121,25 @@ func newResponse(query []byte, rcode dnsmessage.RCode) (dnsmessage.Message, erro
 
 // BuildServFail builds a minimal SERVFAIL response matching query's ID and question.
 func BuildServFail(query []byte) ([]byte, error) {
+	return buildServFailInto(query, nil)
+}
+
+func buildServFailInto(query, dst []byte) ([]byte, error) {
 	resp, err := newResponse(query, dnsmessage.RCodeServerFailure)
 	if err != nil {
 		return nil, err
 	}
-	return resp.Pack()
+	return packResponse(resp, dst)
 }
 
 // BuildAnswer builds an authoritative answer for query carrying addr with the
 // given TTL. A/AAAA records are emitted according to the query QTYPE; a
 // mismatched address family or unsupported QTYPE yields an empty NOERROR reply.
 func BuildAnswer(query []byte, addr netip.Addr, ttl uint32) ([]byte, error) {
+	return buildAnswerInto(query, addr, ttl, nil)
+}
+
+func buildAnswerInto(query []byte, addr netip.Addr, ttl uint32, dst []byte) ([]byte, error) {
 	resp, err := newResponse(query, dnsmessage.RCodeSuccess)
 	if err != nil {
 		return nil, err
@@ -162,23 +170,40 @@ func BuildAnswer(query []byte, addr netip.Addr, ttl uint32) ([]byte, error) {
 			}}
 		}
 	}
-	return resp.Pack()
+	return packResponse(resp, dst)
 }
 
 // BuildNXDomain builds an NXDOMAIN response matching query's ID and question.
 func BuildNXDomain(query []byte) ([]byte, error) {
+	return buildNXDomainInto(query, nil)
+}
+
+func buildNXDomainInto(query, dst []byte) ([]byte, error) {
 	resp, err := newResponse(query, dnsmessage.RCodeNameError)
 	if err != nil {
 		return nil, err
 	}
-	return resp.Pack()
+	return packResponse(resp, dst)
 }
 
 // BuildNoData builds an empty NOERROR response matching query's ID and question.
 func BuildNoData(query []byte) ([]byte, error) {
+	return buildNoDataInto(query, nil)
+}
+
+func buildNoDataInto(query, dst []byte) ([]byte, error) {
 	resp, err := newResponse(query, dnsmessage.RCodeSuccess)
 	if err != nil {
 		return nil, err
 	}
-	return resp.Pack()
+	return packResponse(resp, dst)
+}
+
+// packResponse packs resp, reusing dst's capacity when provided. Public Build*
+// helpers pass nil and keep using Message.Pack's baseline allocation shape.
+func packResponse(resp dnsmessage.Message, dst []byte) ([]byte, error) {
+	if dst == nil {
+		return resp.Pack()
+	}
+	return resp.AppendPack(dst[:0])
 }

@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ const (
 	testClientPeer = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw="
 )
 
-func testSelfSignedCert(t *testing.T) (tls.Certificate, *x509.Certificate) {
+func testSelfSignedCert(t testing.TB) (tls.Certificate, *x509.Certificate) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -59,7 +60,7 @@ func testSelfSignedCert(t *testing.T) (tls.Certificate, *x509.Certificate) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}, cert
 }
 
-func installTestRoot(t *testing.T, cert *x509.Certificate) {
+func installTestRoot(t testing.TB, cert *x509.Certificate) {
 	t.Helper()
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
@@ -327,5 +328,182 @@ func TestTransportDoHWithSelfSignedStub(t *testing.T) {
 	defer mu.Unlock()
 	if gotMethod != http.MethodPost || gotCT != "application/dns-message" || gotPath != "/dns-query" || gotQuery != "doh.example" {
 		t.Errorf("DoH request = (%s, %q, %q, %q), want POST application/dns-message /dns-query doh.example", gotMethod, gotCT, gotPath, gotQuery)
+	}
+}
+
+func TestTransportDoTReusesConnectionAndAlignsFrames(t *testing.T) {
+	cert, parsed := testSelfSignedCert(t)
+	installTestRoot(t, parsed)
+	ln, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{dotALPN},
+	})
+	if err != nil {
+		t.Fatalf("tls listen: %v", err)
+	}
+	defer ln.Close()
+	var accepts atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			go func(c net.Conn) {
+				defer c.Close()
+				tc := c.(*tls.Conn)
+				if err := tc.Handshake(); err != nil {
+					return
+				}
+				var lb [2]byte
+				for {
+					if _, err := io.ReadFull(tc, lb[:]); err != nil {
+						return
+					}
+					n := int(binary.BigEndian.Uint16(lb[:]))
+					req := make([]byte, n)
+					if _, err := io.ReadFull(tc, req); err != nil {
+						return
+					}
+					reply := testReplyForQuery(req, netip.MustParseAddr("10.191.0.77"))
+					if len(reply) == 0 {
+						return
+					}
+					binary.BigEndian.PutUint16(lb[:], uint16(len(reply)))
+					if _, err := tc.Write(lb[:]); err != nil {
+						return
+					}
+					if _, err := tc.Write(reply); err != nil {
+						return
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	ep, err := config.ParseEndpoint("tls://" + ln.Addr().String())
+	if err != nil {
+		t.Fatalf("ParseEndpoint: %v", err)
+	}
+	srv := &Server{timeout: 2 * time.Second}
+	defer srv.closeDotConns()
+
+	const (
+		workers = 8
+		per     = 10
+	)
+	errCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < per; i++ {
+				id := uint16(0x6000 + w*per + i)
+				req := buildTestQuery(t, id, "dot.example.", dnsmessage.TypeA)
+				reply, err := srv.forward(req, "udp", ep, 0)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				var p dnsmessage.Parser
+				hdr, err := p.Start(reply)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if hdr.ID != id {
+					errCh <- errors.New("DoT response ID does not match request (frame misaligned)")
+					return
+				}
+				ips, _, err := ExtractAnswerIPs(reply)
+				if err != nil || len(ips) != 1 || ips[0].String() != "10.191.0.77" {
+					errCh <- errors.New("unexpected DoT answer")
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Error(err)
+	}
+	if got := accepts.Load(); got != 1 {
+		t.Errorf("TLS accepts = %d, want 1 (resident connection reused)", got)
+	}
+}
+
+func TestTransportDoTRedialsClosedConnection(t *testing.T) {
+	cert, parsed := testSelfSignedCert(t)
+	installTestRoot(t, parsed)
+	ln, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{dotALPN},
+	})
+	if err != nil {
+		t.Fatalf("tls listen: %v", err)
+	}
+	defer ln.Close()
+	var accepts atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			go func(c net.Conn) {
+				defer c.Close()
+				tc := c.(*tls.Conn)
+				if err := tc.Handshake(); err != nil {
+					return
+				}
+				var lb [2]byte
+				if _, err := io.ReadFull(tc, lb[:]); err != nil {
+					return
+				}
+				n := int(binary.BigEndian.Uint16(lb[:]))
+				req := make([]byte, n)
+				if _, err := io.ReadFull(tc, req); err != nil {
+					return
+				}
+				reply := testReplyForQuery(req, netip.MustParseAddr("10.191.0.77"))
+				if len(reply) == 0 {
+					return
+				}
+				binary.BigEndian.PutUint16(lb[:], uint16(len(reply)))
+				_, _ = tc.Write(lb[:])
+				_, _ = tc.Write(reply)
+				// Return immediately: the peer closes this connection after one reply.
+			}(conn)
+		}
+	}()
+
+	ep, err := config.ParseEndpoint("tls://" + ln.Addr().String())
+	if err != nil {
+		t.Fatalf("ParseEndpoint: %v", err)
+	}
+	srv := &Server{timeout: 2 * time.Second}
+	defer srv.closeDotConns()
+	for i := 0; i < 3; i++ {
+		id := uint16(0x7000 + i)
+		req := buildTestQuery(t, id, "dot.example.", dnsmessage.TypeA)
+		reply, err := srv.forward(req, "udp", ep, 0)
+		if err != nil {
+			t.Fatalf("forward %d: %v", i, err)
+		}
+		var p dnsmessage.Parser
+		hdr, err := p.Start(reply)
+		if err != nil {
+			t.Fatalf("parse reply %d: %v", i, err)
+		}
+		if hdr.ID != id {
+			t.Errorf("reply %d ID = 0x%x, want 0x%x", i, hdr.ID, id)
+		}
+	}
+	if got := accepts.Load(); got != 3 {
+		t.Errorf("TLS accepts = %d, want 3 (redial after peer close)", got)
 	}
 }

@@ -79,3 +79,34 @@ func BenchmarkRulesEngineDecide(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkRulesMatchDomain(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString("interface:\n" +
+		"  addresses: [10.191.0.2/24]\n" +
+		"  private-key: yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n" +
+		"dns:\n" +
+		"  listen: 127.0.0.53:53\n" +
+		"  tunnel-upstream: [10.191.0.1:53]\n" +
+		"peers:\n" +
+		"  - public-key: HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=\n" +
+		"    allowed-ips: [0.0.0.0/0]\n" +
+		"rules:\n")
+	for i := 0; i < 10; i++ {
+		sb.WriteString("  - match:\n      domain: [host" + string(rune('a'+i)) + ".corp.example, \"*.zone" + string(rune('a'+i)) + ".example\"]\n    action: tunnel\n")
+	}
+	cfg, err := config.ParseYAML(strings.NewReader(sb.String()))
+	if err != nil {
+		b.Fatal(err)
+	}
+	eng, err := Compile(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	domains := []string{"hostj.corp.example", "other.example.org", "a.zonee.example", "miss.public.example"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = eng.MatchDomain(domains[i%len(domains)])
+	}
+}

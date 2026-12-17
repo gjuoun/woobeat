@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"woobeat/internal/config"
@@ -30,9 +31,13 @@ var dotTLSConfig = func(host string) *tls.Config {
 }
 
 func (s *Server) forward(req []byte, network string, upstream config.Endpoint, mark int) ([]byte, error) {
+	return s.forwardInto(req, network, upstream, mark, nil)
+}
+
+func (s *Server) forwardInto(req []byte, network string, upstream config.Endpoint, mark int, sc *queryScratch) ([]byte, error) {
 	switch upstream.Scheme {
 	case "":
-		return s.forwardPlain(req, network, upstream, mark)
+		return s.forwardPlain(req, network, upstream, mark, sc)
 	case config.SchemeTLS:
 		return s.forwardDoT(req, upstream, mark)
 	case config.SchemeHTTPS:
@@ -42,7 +47,7 @@ func (s *Server) forward(req []byte, network string, upstream config.Endpoint, m
 	}
 }
 
-func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoint, mark int) ([]byte, error) {
+func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoint, mark int, sc *queryScratch) ([]byte, error) {
 	dialer := net.Dialer{
 		Timeout: s.timeout,
 		Control: dialerControl(mark),
@@ -63,7 +68,7 @@ func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoi
 	if _, err := conn.Write(req); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 4096)
+	buf := sc.upstreamReadBuf()
 	n, err := conn.Read(buf)
 	if err != nil {
 		return nil, err
@@ -71,7 +76,53 @@ func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoi
 	return buf[:n], nil
 }
 
-func (s *Server) forwardDoT(req []byte, upstream config.Endpoint, mark int) ([]byte, error) {
+// dotUpstreamConn is one resident DoT connection for a single upstream,
+// serialized by mu. DNS-over-TCP exchanges are strictly length-prefixed
+// request/response, so one in-flight query at a time keeps frames aligned.
+type dotUpstreamConn struct {
+	mu   sync.Mutex
+	conn *tls.Conn
+}
+
+func (c *dotUpstreamConn) closeLocked() {
+	if c.conn != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+	}
+}
+
+func dotConnKey(upstream config.Endpoint, mark int) string {
+	return fmt.Sprintf("%s|%s|%d", upstream.Addr(), upstream.Host, mark)
+}
+
+func (s *Server) dotConnFor(upstream config.Endpoint, mark int) *dotUpstreamConn {
+	key := dotConnKey(upstream, mark)
+	s.dotMu.Lock()
+	defer s.dotMu.Unlock()
+	if s.dotConns == nil {
+		s.dotConns = make(map[string]*dotUpstreamConn)
+	}
+	pc := s.dotConns[key]
+	if pc == nil {
+		pc = &dotUpstreamConn{}
+		s.dotConns[key] = pc
+	}
+	return pc
+}
+
+func (s *Server) closeDotConns() {
+	s.dotMu.Lock()
+	conns := s.dotConns
+	s.dotConns = nil
+	s.dotMu.Unlock()
+	for _, pc := range conns {
+		pc.mu.Lock()
+		pc.closeLocked()
+		pc.mu.Unlock()
+	}
+}
+
+func (s *Server) dialDoT(upstream config.Endpoint, mark int) (*tls.Conn, error) {
 	dialer := net.Dialer{
 		Timeout: s.timeout,
 		Control: dialerControl(mark),
@@ -90,13 +141,42 @@ func (s *Server) forwardDoT(req []byte, upstream config.Endpoint, mark int) ([]b
 	cfg.ServerName = upstream.Host
 	cfg.NextProtos = []string{dotALPN}
 	conn := tls.Client(raw, cfg)
-	defer conn.Close()
 	_ = raw.SetDeadline(time.Now().Add(s.timeout))
 	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (s *Server) forwardDoT(req []byte, upstream config.Endpoint, mark int) ([]byte, error) {
+	pc := s.dotConnFor(upstream, mark)
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+
+	// Reuse the upstream's single resident TLS connection. One mutex per
+	// upstream serializes framed exchanges; if the peer closed the idle
+	// connection we drop it and redial once, keeping exact frame alignment.
+	if pc.conn != nil {
+		_ = pc.conn.SetDeadline(time.Now().Add(s.timeout))
+		reply, err := exchangeTCPDNS(pc.conn, req)
+		if err == nil {
+			return reply, nil
+		}
+		pc.closeLocked()
+	}
+	conn, err := s.dialDoT(upstream, mark)
+	if err != nil {
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(s.timeout))
-	return exchangeTCPDNS(conn, req)
+	reply, err := exchangeTCPDNS(conn, req)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	pc.conn = conn
+	return reply, nil
 }
 
 func (s *Server) forwardDoH(req []byte, upstream config.Endpoint, mark int) ([]byte, error) {
