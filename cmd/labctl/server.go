@@ -81,6 +81,7 @@ func cmdSrv(args []string) int {
 			ServerEndpoint:  conf.Server.PublicEndpoint,
 			DNSSuffix:       conf.Server.DNSSuffix,
 			ExposeEndpoints: coordCfg.ExposeEndpoints,
+			DirectPeers:     coordCfg.DirectPeers,
 			StatePath:       coordCfg.StateFile,
 		})
 		if err != nil {

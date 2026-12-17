@@ -714,10 +714,11 @@ func (r *Registry) buildSnapshotLocked() Snapshot {
 		dns[n.Name] = n.AllowedIP
 	}
 	return Snapshot{
-		Version: r.version,
-		Server:  r.serverInfo,
-		Peers:   peers,
-		DNS:     dns,
+		Version:     r.version,
+		Server:      r.serverInfo,
+		Peers:       peers,
+		DNS:         dns,
+		DirectPeers: r.cfg.DirectPeers,
 	}
 }
 

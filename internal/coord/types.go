@@ -38,6 +38,9 @@ type Snapshot struct {
 	Server  ServerInfo        `json:"server"`
 	Peers   []Node            `json:"peers"`
 	DNS     map[string]string `json:"dns"`
+	// DirectPeers reports the server's direct-connection authorization.
+	// Clients must not use peer endpoints unless this is true.
+	DirectPeers bool `json:"direct_peers,omitempty"`
 }
 
 // RegisterResponse is returned by a successful (or idempotent) registration.
@@ -61,6 +64,9 @@ type RegistryConfig struct {
 	// in snapshots. Endpoints are always persisted; when false they are
 	// omitted from every snapshot.
 	ExposeEndpoints bool
+	// DirectPeers is copied into every snapshot as the client-facing
+	// authorization flag for direct connections.
+	DirectPeers bool
 }
 
 // NormalizeName lowercases and trims s, then validates it as a DNS label:
