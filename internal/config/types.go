@@ -381,6 +381,9 @@ type CoordinatorConfig struct {
 	TLSFingerprint     string
 	// AdvertiseEndpoints opts in to reporting this node's candidate endpoints.
 	AdvertiseEndpoints bool
+	// DirectPeers opts in to establishing direct LAN connections to peers
+	// whose endpoints the snapshot authorizes (server direct-peers).
+	DirectPeers bool
 }
 
 // CoordConfig carries the fields a server coordinator listener uses.
@@ -390,6 +393,9 @@ type CoordConfig struct {
 	StateFile           string
 	// ExposeEndpoints opts in to including stored node endpoints in snapshots.
 	ExposeEndpoints bool
+	// DirectPeers authorizes clients to establish direct connections;
+	// snapshots carry DirectPeers=true only when this is enabled.
+	DirectPeers bool
 }
 
 // RuleAction is what a matched rule does with the traffic.

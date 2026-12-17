@@ -405,8 +405,16 @@ func parseYAMLCoordinator(cfg *Config, m *yaml.Node) error {
 				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoordinator))
 			}
 			c.AdvertiseEndpoints = strings.EqualFold(val.Value, "true")
+		case "direct-peers":
+			if err := rejectCommand(val, path); err != nil {
+				return err
+			}
+			if val.Kind != yaml.ScalarNode || val.Tag != "!!bool" {
+				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoordinator))
+			}
+			c.DirectPeers = strings.EqualFold(val.Value, "true")
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "url, name, bootstrap-token-file, node-token-file, cache-file, tls-fingerprint, advertise-endpoints"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "url, name, bootstrap-token-file, node-token-file, cache-file, tls-fingerprint, advertise-endpoints, direct-peers"))
 		}
 		return nil
 	})
@@ -454,8 +462,16 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoord))
 			}
 			cc.ExposeEndpoints = strings.EqualFold(val.Value, "true")
+		case "direct-peers":
+			if err := rejectCommand(val, path); err != nil {
+				return err
+			}
+			if val.Kind != yaml.ScalarNode || val.Tag != "!!bool" {
+				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoord))
+			}
+			cc.DirectPeers = strings.EqualFold(val.Value, "true")
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, expose-endpoints"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, expose-endpoints, direct-peers"))
 		}
 		return nil
 	})

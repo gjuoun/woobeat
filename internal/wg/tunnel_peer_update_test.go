@@ -33,7 +33,7 @@ func TestTunnelUpdatePeersAllowedIPsGuard(t *testing.T) {
 	_, changedPub := genKey(t)
 	_, samePub := genKey(t)
 
-	oldPeer := config.Peer{PublicKey: oldPub, AllowedIPs: mustPrefixList(t, "10.191.0.2/32")}
+	oldPeer := config.Peer{PublicKey: oldPub, AllowedIPs: mustPrefixList(t, "10.192.0.2/32")}
 	conf := &config.Config{
 		Addresses:  mustAddressList(t, "10.191.0.1/24"),
 		PrivateKey: oldPub,
@@ -44,10 +44,10 @@ func TestTunnelUpdatePeersAllowedIPsGuard(t *testing.T) {
 		iface:   "woobeat",
 		conf:    conf,
 		carrier: fake,
-		routes:  []netip.Prefix{netip.MustParsePrefix("10.191.0.2/32")},
+		routes:  []netip.Prefix{netip.MustParsePrefix("10.192.0.2/32")},
 	}
 
-	changedPeer := config.Peer{PublicKey: changedPub, AllowedIPs: mustPrefixList(t, "10.191.0.3/32")}
+	changedPeer := config.Peer{PublicKey: changedPub, AllowedIPs: mustPrefixList(t, "10.192.0.3/32")}
 	err := tun.UpdatePeers([]config.Peer{changedPeer})
 	if err == nil {
 		t.Fatalf("UpdatePeers with changed allowed-ips succeeded, want error")
@@ -62,7 +62,7 @@ func TestTunnelUpdatePeersAllowedIPsGuard(t *testing.T) {
 		t.Errorf("conf.Peers mutated after rejected update: %+v", conf.Peers)
 	}
 
-	samePeer := config.Peer{PublicKey: samePub, AllowedIPs: mustPrefixList(t, "10.191.0.2/32")}
+	samePeer := config.Peer{PublicKey: samePub, AllowedIPs: mustPrefixList(t, "10.192.0.2/32")}
 	if err := tun.UpdatePeers([]config.Peer{samePeer}); err != nil {
 		t.Fatalf("UpdatePeers with equal allowed-ips: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestTunnelUpdatePeersAllowedIPsGuard(t *testing.T) {
 	}
 
 	fake.fail = fmt.Errorf("boom")
-	changedKeyPeer := config.Peer{PublicKey: oldPub, AllowedIPs: mustPrefixList(t, "10.191.0.2/32")}
+	changedKeyPeer := config.Peer{PublicKey: oldPub, AllowedIPs: mustPrefixList(t, "10.192.0.2/32")}
 	if err := tun.UpdatePeers([]config.Peer{changedKeyPeer}); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("UpdatePeers carrier error = %v, want boom", err)
 	}
@@ -120,9 +120,16 @@ func TestTunnelUpdatePeersIgnoresLocalSubnet(t *testing.T) {
 		t.Fatalf("carrier.UpdatePeers calls = %d, want 1", len(fake.updates))
 	}
 
-	// A different prefix that is not the local subnet is still a route change.
+	// A /32 inside the interface subnet (a direct peer) hot-updates freely:
+	// the connected route covers it and cryptokey routing decides delivery.
 	bobPeer := config.Peer{PublicKey: bobPub, AllowedIPs: mustPrefixList(t, "10.191.0.3/32")}
-	if err := tun.UpdatePeers([]config.Peer{bobPeer}); err == nil || !strings.Contains(err.Error(), "restart required") {
-		t.Errorf("UpdatePeers with new /32 = %v, want restart required", err)
+	if err := tun.UpdatePeers([]config.Peer{serverPeer, bobPeer}); err != nil {
+		t.Errorf("UpdatePeers with in-subnet direct /32 = %v, want nil", err)
+	}
+
+	// A different prefix outside the local subnet is still a route change.
+	carolPeer := config.Peer{PublicKey: bobPub, AllowedIPs: mustPrefixList(t, "10.192.0.3/32")}
+	if err := tun.UpdatePeers([]config.Peer{serverPeer, carolPeer}); err == nil || !strings.Contains(err.Error(), "restart required") {
+		t.Errorf("UpdatePeers with new out-of-subnet /32 = %v, want restart required", err)
 	}
 }

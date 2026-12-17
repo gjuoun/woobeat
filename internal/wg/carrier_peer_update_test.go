@@ -102,6 +102,7 @@ func TestUAPIPeerUpdatesText(t *testing.T) {
 
 	keepPeer := config.Peer{
 		PublicKey:  keepPub,
+		Endpoint:   config.Endpoint{Host: "192.168.99.2", Port: 51820},
 		AllowedIPs: mustPrefixListMulti(t, "10.191.0.0/24", "fd00::/64"),
 	}
 	newPeer := config.Peer{
@@ -120,7 +121,7 @@ func TestUAPIPeerUpdatesText(t *testing.T) {
 		t.Errorf("kept key %s incorrectly removed:\n%s", keepHex, got)
 	}
 	for _, want := range []string{
-		"public_key=" + keepHex + "\nreplace_allowed_ips=true\n",
+		"public_key=" + keepHex + "\nendpoint=192.168.99.2:51820\nreplace_allowed_ips=true\n",
 		"allowed_ip=10.191.0.0/24\n",
 		"allowed_ip=fd00::/64\n",
 		"public_key=" + newHex + "\nreplace_allowed_ips=true\n",
@@ -130,9 +131,15 @@ func TestUAPIPeerUpdatesText(t *testing.T) {
 			t.Errorf("uapiPeerUpdates missing %q:\n%s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"private_key=", "listen_port=", "endpoint="} {
+	for _, unwanted := range []string{"private_key=", "listen_port="} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("uapiPeerUpdates unexpectedly contains %q:\n%s", unwanted, got)
 		}
+	}
+	// Only keepPeer carries an endpoint; newPeer (zero Endpoint) must not
+	// gain one. Its public_key is directly followed by replace_allowed_ips
+	// (asserted in the wants above), and there is exactly one endpoint line.
+	if n := strings.Count(got, "endpoint="); n != 1 {
+		t.Errorf("uapiPeerUpdates endpoint lines = %d, want 1:\n%s", n, got)
 	}
 }
