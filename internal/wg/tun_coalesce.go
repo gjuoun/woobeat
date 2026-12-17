@@ -16,44 +16,108 @@ type deadlineReader interface {
 	ReadDeadline(bufs [][]byte, sizes []int, offset int, deadline time.Time) (int, error)
 }
 
-// coalescingTUN wraps a 1-batch tun.Device (such as darwin's utun, whose
-// upstream BatchSize is hardcoded to 1) so wireguard-go processes up to
-// batchSize packets per outbound container/encryption/send cycle.
+// coalescingTUN wraps a tun.Device so wireguard-go processes up to batchSize
+// packets per outbound container/encryption/send cycle.
 //
-// Read blocks for the first packet with no deadline. For remaining slots:
-//   - When window == 0 on a Unix *os.File, a zero-timeout poll(2) check drains
-//     only packets already queued in the kernel buffer, adding zero timer wait
-//     to idle or interactive traffic.
-//   - When window > 0 on *os.File, SetReadDeadline bounds the coalescing wait.
+// Read always blocks for the first packet with no deadline. Remaining slots
+// follow one of these policies:
+//   - window == 0 on Unix *os.File: each extra slot is gated by a non-blocking
+//     poll(2) with timeout 0. Invariant: this path never sleeps, never arms a
+//     timer, and stops at the first not-ready poll, so one Read drains at most
+//     the drainSize slots of that single call (the first packet plus at most
+//     one extra batch of already-queued packets). Idle and single-packet
+//     traffic add zero wait.
+//   - window > 0 on *os.File: SetReadDeadline bounds the coalescing wait.
 //   - On non-file devices implementing deadlineReader (tests), ReadDeadline
-//     mirrors the same semantics.
+//     mirrors the same semantics (past deadline for window == 0).
+//   - adaptiveWindow > 0: the first Read and every Read after a non-coalesced
+//     read use zero wait; only after a Read actually coalesced (>1 packet) may
+//     the next Read wait up to adaptiveWindow for extra slots, and a
+//     non-coalesced Read immediately drops back to zero wait. This keeps idle
+//     latency unchanged while letting sustained bursts fill the batch.
 //
-// Devices that already report BatchSize() >= batchSize (e.g. Linux TUN with
-// IFF_VNET_HDR -> 128) are returned unwrapped by wrapCoalescingTUN.
+// Each inner.Read receives the full remaining slice up to len(bufs) so a
+// batching inner device (for example Linux's GSO splitter) can fill several
+// slots in one call; drainSize only limits how many extra poll-gated reads the
+// wrapper issues. batchSize is the advertised max (never less than inner's).
 type coalescingTUN struct {
-	inner     tun.Device
-	batchSize int
-	window    time.Duration
+	inner          tun.Device
+	file           *os.File
+	poller         *filePoller
+	batchSize      int
+	drainSize      int
+	window         time.Duration
+	adaptiveWindow time.Duration
+	bursty         bool
+}
+
+func newCoalescingTUN(inner tun.Device, drainSize, batchSize int, window, adaptiveWindow time.Duration) *coalescingTUN {
+	file := inner.File()
+	var poller *filePoller
+	if file != nil {
+		poller = newFilePoller(file)
+	}
+	return &coalescingTUN{
+		inner:          inner,
+		file:           file,
+		poller:         poller,
+		batchSize:      batchSize,
+		drainSize:      drainSize,
+		window:         window,
+		adaptiveWindow: adaptiveWindow,
+	}
+}
+
+func capCoalesceBatchSize(batchSize int) int {
+	if batchSize > conn.IdealBatchSize {
+		return conn.IdealBatchSize
+	}
+	return batchSize
 }
 
 func wrapCoalescingTUN(inner tun.Device, batchSize int, window time.Duration) tun.Device {
 	if inner == nil || batchSize <= 1 {
 		return inner
 	}
-	if batchSize > conn.IdealBatchSize {
-		batchSize = conn.IdealBatchSize
-	}
+	batchSize = capCoalesceBatchSize(batchSize)
 	if inner.BatchSize() >= batchSize {
 		return inner
 	}
-	return &coalescingTUN{
-		inner:     inner,
-		batchSize: batchSize,
-		window:    window,
-	}
+	return newCoalescingTUN(inner, batchSize, batchSize, window, 0)
 }
 
-func (c *coalescingTUN) File() *os.File           { return c.inner.File() }
+// wrapCoalescingTUNAdaptive is wrapCoalescingTUN with a burst-gated wait
+// window: see coalescingTUN adaptiveWindow semantics.
+func wrapCoalescingTUNAdaptive(inner tun.Device, batchSize int, adaptiveWindow time.Duration) tun.Device {
+	if inner == nil || batchSize <= 1 {
+		return inner
+	}
+	batchSize = capCoalesceBatchSize(batchSize)
+	if inner.BatchSize() >= batchSize {
+		return inner
+	}
+	return newCoalescingTUN(inner, batchSize, batchSize, 0, adaptiveWindow)
+}
+
+// wrapCoalescingTUNForced wraps inner even when it advertises a large
+// BatchSize. Linux TUN with IFF_VNET_HDR advertises 128 for GSO splits, but
+// upstream NativeTun.Read returns one packet per Read for normal traffic; the
+// zero-wait drain in Read then batches already-queued packets into one device
+// container without adding any payload copy. The advertised BatchSize stays at
+// least inner.BatchSize() so GSO splits are never truncated.
+func wrapCoalescingTUNForced(inner tun.Device, batchSize int, window time.Duration) tun.Device {
+	if inner == nil || batchSize <= 1 {
+		return inner
+	}
+	batchSize = capCoalesceBatchSize(batchSize)
+	advertised := inner.BatchSize()
+	if advertised < batchSize {
+		advertised = batchSize
+	}
+	return newCoalescingTUN(inner, batchSize, advertised, window, 0)
+}
+
+func (c *coalescingTUN) File() *os.File           { return c.file }
 func (c *coalescingTUN) MTU() (int, error)        { return c.inner.MTU() }
 func (c *coalescingTUN) Name() (string, error)    { return c.inner.Name() }
 func (c *coalescingTUN) Events() <-chan tun.Event { return c.inner.Events() }
@@ -64,78 +128,127 @@ func (c *coalescingTUN) Write(bufs [][]byte, offset int) (int, error) {
 	return c.inner.Write(bufs, offset)
 }
 
+func (c *coalescingTUN) waitForExtra() time.Duration {
+	if c.adaptiveWindow <= 0 {
+		return c.window
+	}
+	if !c.bursty {
+		return 0
+	}
+	return c.adaptiveWindow
+}
+
+func (c *coalescingTUN) noteRead(total int) {
+	if c.adaptiveWindow > 0 {
+		c.bursty = total > 1
+	}
+}
+
 func (c *coalescingTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	if len(bufs) == 0 {
 		return 0, nil
 	}
-	limit := len(bufs)
-	if limit > c.batchSize {
-		limit = c.batchSize
+	maxSlots := len(bufs)
+	if len(sizes) < maxSlots {
+		maxSlots = len(sizes)
+	}
+	drainLimit := maxSlots
+	if drainLimit > c.drainSize {
+		drainLimit = c.drainSize
 	}
 
-	// First packet: blocking read with no deadline.
-	n, err := c.inner.Read(bufs[:1], sizes[:1], offset)
-	if err != nil || n == 0 || limit == 1 {
+	// First packet: blocking read with no deadline. Pass the full available
+	// slice so a batching inner device (e.g. Linux GSO split) can fill several
+	// slots in one call; a 1-batch inner only touches slot 0.
+	n, err := c.inner.Read(bufs[:maxSlots], sizes[:maxSlots], offset)
+	if err != nil || n == 0 || n >= drainLimit || drainLimit == 1 {
+		c.noteRead(n)
 		return n, err
 	}
 	total := n
+	wait := c.waitForExtra()
 
-	if f := c.inner.File(); f != nil {
-		if c.window <= 0 {
-			for total < limit {
-				ready, ok := fileHasReadableData(f)
-				if !ok || !ready {
-					return total, nil
-				}
-				k, rerr := c.inner.Read(bufs[total:total+1], sizes[total:total+1], offset)
-				if k > 0 {
-					total += k
-				}
-				if rerr != nil {
-					return total, rerr
-				}
-			}
+	switch {
+	case c.file != nil && wait <= 0:
+		if c.poller == nil {
+			break
+		}
+		total, err = c.drainFilePoll(bufs, sizes, offset, total, drainLimit, maxSlots)
+	case c.file != nil:
+		total, err = c.drainFileDeadline(bufs, sizes, offset, total, drainLimit, maxSlots, wait)
+	default:
+		if dr, ok := c.inner.(deadlineReader); ok {
+			total, err = c.drainDeadlineReader(dr, bufs, sizes, offset, total, drainLimit, maxSlots, wait)
+		}
+	}
+	c.noteRead(total)
+	return total, err
+}
+
+func (c *coalescingTUN) drainFilePoll(bufs [][]byte, sizes []int, offset, total, drainLimit, maxSlots int) (int, error) {
+	for total < drainLimit {
+		ready, ok := c.poller.hasData()
+		if !ok || !ready {
 			return total, nil
 		}
-
-		deadline := time.Now().Add(c.window)
-		if derr := f.SetReadDeadline(deadline); derr != nil {
+		k, err := c.inner.Read(bufs[total:maxSlots], sizes[total:maxSlots], offset)
+		if k > 0 {
+			total += k
+		}
+		if err != nil {
+			return total, err
+		}
+		if k == 0 {
 			return total, nil
 		}
-		defer func() { _ = f.SetReadDeadline(time.Time{}) }()
-		for total < limit {
-			k, rerr := c.inner.Read(bufs[total:total+1], sizes[total:total+1], offset)
-			if k > 0 {
-				total += k
-			}
-			if rerr != nil {
-				if errors.Is(rerr, os.ErrDeadlineExceeded) {
-					return total, nil
-				}
-				return total, rerr
-			}
-		}
+	}
+	return total, nil
+}
+
+func (c *coalescingTUN) drainFileDeadline(bufs [][]byte, sizes []int, offset, total, drainLimit, maxSlots int, wait time.Duration) (int, error) {
+	deadline := time.Now().Add(wait)
+	if derr := c.file.SetReadDeadline(deadline); derr != nil {
 		return total, nil
 	}
-
-	if dr, ok := c.inner.(deadlineReader); ok {
-		var deadline time.Time
-		if c.window > 0 {
-			deadline = time.Now().Add(c.window)
-		} else {
-			deadline = time.Unix(1, 0)
+	defer func() { _ = c.file.SetReadDeadline(time.Time{}) }()
+	for total < drainLimit {
+		k, err := c.inner.Read(bufs[total:maxSlots], sizes[total:maxSlots], offset)
+		if k > 0 {
+			total += k
 		}
-		for total < limit {
-			k, rerr := dr.ReadDeadline(bufs[total:total+1], sizes[total:total+1], offset, deadline)
-			if k > 0 {
-				total += k
+		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return total, nil
 			}
-			if rerr != nil {
-				if errors.Is(rerr, os.ErrDeadlineExceeded) {
-					return total, nil
-				}
-				return total, rerr
+			return total, err
+		}
+		if k == 0 {
+			return total, nil
+		}
+	}
+	return total, nil
+}
+
+func (c *coalescingTUN) drainDeadlineReader(dr deadlineReader, bufs [][]byte, sizes []int, offset, total, drainLimit, maxSlots int, wait time.Duration) (int, error) {
+	var deadline time.Time
+	if wait > 0 {
+		deadline = time.Now().Add(wait)
+	} else {
+		deadline = time.Unix(1, 0)
+	}
+	for total < drainLimit {
+		k, err := dr.ReadDeadline(bufs[total:maxSlots], sizes[total:maxSlots], offset, deadline)
+		if k > 0 {
+			total += k
+		}
+		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return total, nil
 			}
+			return total, err
+		}
+		if k == 0 {
+			return total, nil
 		}
 	}
 	return total, nil

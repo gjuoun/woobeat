@@ -4,31 +4,48 @@ package wg
 
 import (
 	"os"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-// fileHasReadableData performs a zero-timeout poll(2) check on f so window==0
-// coalescing can drain already-queued packets without adding any timer delay
-// on idle or single-packet (ping/interactive) traffic.
-func fileHasReadableData(f *os.File) (ready bool, ok bool) {
+// filePoller reuses its RawConn, poll descriptor and Control closure across
+// coalescing checks so the window==0 extra-packet probe does not rebuild
+// per-Read state. Read is serialized by the coalescingTUN's single TUN reader
+// goroutine (the same assumption upstream tun.Device.Read makes).
+type filePoller struct {
+	rc      syscall.RawConn
+	control func(uintptr)
+	fds     [1]unix.PollFd
+	ready   bool
+	pollErr error
+}
+
+func newFilePoller(f *os.File) *filePoller {
 	rc, err := f.SyscallConn()
 	if err != nil {
+		return nil
+	}
+	p := &filePoller{rc: rc}
+	p.control = func(fd uintptr) {
+		p.fds[0] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
+		n, err := unix.Poll(p.fds[:], 0)
+		p.pollErr = err
+		p.ready = n > 0 && (p.fds[0].Revents&unix.POLLIN) != 0
+	}
+	return p
+}
+
+// hasData performs a zero-timeout poll(2) check on the file. It never sleeps:
+// timeout 0 means only data already queued when the syscall runs is reported.
+func (p *filePoller) hasData() (ready bool, ok bool) {
+	p.ready = false
+	p.pollErr = nil
+	if err := p.rc.Control(p.control); err != nil {
 		return false, false
 	}
-	var pollErr error
-	var n int
-	if err := rc.Control(func(fd uintptr) {
-		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-		n, pollErr = unix.Poll(fds, 0)
-		if n > 0 && (fds[0].Revents&unix.POLLIN) != 0 {
-			ready = true
-		}
-	}); err != nil {
+	if p.pollErr != nil {
 		return false, false
 	}
-	if pollErr != nil {
-		return false, false
-	}
-	return ready, true
+	return p.ready, true
 }

@@ -54,37 +54,106 @@ func (d *Device) IpcSet(uapi string) error { return d.dev.IpcSet(uapi) }
 // Key returns the device private key.
 func (d *Device) Key() config.Key { return d.conf.PrivateKey }
 
+// uapiBuilder renders wireguard-go UAPI text into a single byte buffer.
+// Pre-sizing and appending hex/int/prefix text directly avoids the per-line
+// temporary strings of strings.Builder + hex.EncodeToString + strconv.Itoa +
+// prefix.String, and ranging PrefixList keeps the config type's clone-free path.
+type uapiBuilder struct {
+	buf []byte
+}
+
+func newUAPIBuilder(conf *config.Config) *uapiBuilder {
+	n := 256
+	for _, p := range conf.Peers {
+		n += 96 // public_key + replace_allowed_ips
+		if p.PresharedKey != nil {
+			n += 80
+		}
+		if !p.Endpoint.IsZero() {
+			n += 80
+		}
+		n += p.AllowedIPs.Len() * 48
+	}
+	return &uapiBuilder{buf: make([]byte, 0, n)}
+}
+
+func (b *uapiBuilder) str(k, v string) {
+	b.buf = append(b.buf, k...)
+	b.buf = append(b.buf, '=')
+	b.buf = append(b.buf, v...)
+	b.buf = append(b.buf, '\n')
+}
+
+func (b *uapiBuilder) integer(k string, v int) {
+	b.buf = append(b.buf, k...)
+	b.buf = append(b.buf, '=')
+	b.buf = strconv.AppendInt(b.buf, int64(v), 10)
+	b.buf = append(b.buf, '\n')
+}
+
+func (b *uapiBuilder) key(k string, key config.Key) {
+	b.buf = append(b.buf, k...)
+	b.buf = append(b.buf, '=')
+	raw := key.Bytes()
+	var tmp [64]byte
+	if len(raw)*2 <= len(tmp) {
+		n := hex.Encode(tmp[:], raw)
+		b.buf = append(b.buf, tmp[:n]...)
+	} else {
+		b.buf = append(b.buf, []byte(hex.EncodeToString(raw))...)
+	}
+	b.buf = append(b.buf, '\n')
+}
+
+func (b *uapiBuilder) endpoint(k, host string, port uint16) {
+	b.buf = append(b.buf, k...)
+	b.buf = append(b.buf, '=')
+	if strings.IndexByte(host, ':') >= 0 {
+		b.buf = append(b.buf, '[')
+		b.buf = append(b.buf, host...)
+		b.buf = append(b.buf, ']')
+	} else {
+		b.buf = append(b.buf, host...)
+	}
+	b.buf = append(b.buf, ':')
+	b.buf = strconv.AppendUint(b.buf, uint64(port), 10)
+	b.buf = append(b.buf, '\n')
+}
+
+func (b *uapiBuilder) prefix(k string, p netip.Prefix) {
+	b.buf = append(b.buf, k...)
+	b.buf = append(b.buf, '=')
+	b.buf = p.AppendTo(b.buf)
+	b.buf = append(b.buf, '\n')
+}
+
+func (b *uapiBuilder) String() string { return string(b.buf) }
+
 // UAPIFromConfig renders conf as the UAPI text IpcSet consumes.
 //
 // wireguard-go's IpcSet expects the kernel UAPI dialect, where keys are hex: the
 // base64 keys in the YAML config have to be decoded first.
 func UAPIFromConfig(conf *config.Config) string {
-	var b strings.Builder
-	line := func(k, v string) {
-		b.WriteString(k)
-		b.WriteString("=")
-		b.WriteString(v)
-		b.WriteString("\n")
-	}
-	line("private_key", hex.EncodeToString(conf.PrivateKey.Bytes()))
+	b := newUAPIBuilder(conf)
+	b.key("private_key", conf.PrivateKey)
 	if conf.ListenPort != 0 {
-		line("listen_port", strconv.Itoa(int(conf.ListenPort)))
+		b.integer("listen_port", int(conf.ListenPort))
 	}
-	line("replace_peers", "true")
+	b.str("replace_peers", "true")
 	for _, p := range conf.Peers {
-		line("public_key", hex.EncodeToString(p.PublicKey.Bytes()))
+		b.key("public_key", p.PublicKey)
 		if p.PresharedKey != nil {
-			line("preshared_key", hex.EncodeToString(p.PresharedKey.Bytes()))
+			b.key("preshared_key", *p.PresharedKey)
 		}
 		if !p.Endpoint.IsZero() {
-			line("endpoint", p.Endpoint.Addr())
+			b.endpoint("endpoint", p.Endpoint.Host, p.Endpoint.Port.Uint16())
 		}
 		if p.PersistentKeepalive > 0 {
-			line("persistent_keepalive_interval", strconv.Itoa(p.PersistentKeepalive.Seconds()))
+			b.integer("persistent_keepalive_interval", p.PersistentKeepalive.Seconds())
 		}
-		b.WriteString("replace_allowed_ips=true\n")
-		for _, prefix := range p.AllowedIPs.Prefixes() {
-			line("allowed_ip", prefix.String())
+		b.str("replace_allowed_ips", "true")
+		for _, prefix := range p.AllowedIPs {
+			b.prefix("allowed_ip", prefix)
 		}
 	}
 	return b.String()
@@ -118,13 +187,15 @@ func parseListenPort(get string) int {
 // accepts peer-only updates in that state; adding a brand-new peer still works
 // because creation only needs the public_key line plus its peer attributes.
 func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
-	var b strings.Builder
-	line := func(k, v string) {
-		b.WriteString(k)
-		b.WriteString("=")
-		b.WriteString(v)
-		b.WriteString("\n")
+	n := 128
+	for _, old := range existingHex {
+		n += len(old) + 32
 	}
+	for _, p := range peers {
+		n += 96
+		n += p.AllowedIPs.Len() * 48
+	}
+	b := &uapiBuilder{buf: make([]byte, 0, n)}
 	desired := make(map[string]struct{}, len(peers))
 	for _, p := range peers {
 		desired[strings.ToLower(hex.EncodeToString(p.PublicKey.Bytes()))] = struct{}{}
@@ -139,14 +210,14 @@ func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
 			continue
 		}
 		removed[key] = struct{}{}
-		line("public_key", old)
-		line("remove", "true")
+		b.str("public_key", old)
+		b.str("remove", "true")
 	}
 	for _, p := range peers {
-		line("public_key", hex.EncodeToString(p.PublicKey.Bytes()))
-		line("replace_allowed_ips", "true")
-		for _, prefix := range p.AllowedIPs.Prefixes() {
-			line("allowed_ip", prefix.String())
+		b.key("public_key", p.PublicKey)
+		b.str("replace_allowed_ips", "true")
+		for _, prefix := range p.AllowedIPs {
+			b.prefix("allowed_ip", prefix)
 		}
 	}
 	return b.String()
@@ -169,9 +240,16 @@ func DerivePublicKey(sk config.Key) (config.Key, error) {
 // AllowedIPs returns the union of every peer's AllowedIPs, i.e. the destination
 // CIDRs that must go through the tunnel.
 func AllowedIPs(conf *config.Config) []netip.Prefix {
-	var out []netip.Prefix
+	n := 0
 	for _, p := range conf.Peers {
-		out = append(out, p.AllowedIPs.Prefixes()...)
+		n += p.AllowedIPs.Len()
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]netip.Prefix, 0, n)
+	for _, p := range conf.Peers {
+		out = append(out, []netip.Prefix(p.AllowedIPs)...)
 	}
 	return out
 }
