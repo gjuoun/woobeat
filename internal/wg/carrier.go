@@ -224,14 +224,29 @@ func canonicalPrefixes(in []netip.Prefix) []netip.Prefix {
 	return out
 }
 
-// excludeLocalPrefix drops the interface's own subnet from a canonical set.
+// prefixWithin reports whether p is contained in local (including equal).
+// Same-family containment only; cross-family prefixes are never within.
+func prefixWithin(p, local netip.Prefix) bool {
+	p = p.Masked()
+	local = local.Masked()
+	if p.Addr().Is4() != local.Addr().Is4() {
+		return false
+	}
+	return p.Bits() >= local.Bits() && local.Contains(p.Addr())
+}
+
+// excludeLocalPrefix drops the interface's own subnet and any prefix
+// inside it from a canonical set. Prefixes inside the local subnet need
+// no route of their own: the connected route covers them and cryptokey
+// routing decides delivery (this is what lets direct-peer /32s hot-update
+// without a restart).
 // Bring-up never adds that route to Tunnel.routes: the kernel installs it when
 // the address is assigned. UpdatePeers must compare against the same set.
 func excludeLocalPrefix(in []netip.Prefix, local netip.Prefix) []netip.Prefix {
 	local = local.Masked()
 	out := make([]netip.Prefix, 0, len(in))
 	for _, p := range in {
-		if p.Masked() == local {
+		if prefixWithin(p, local) {
 			continue
 		}
 		out = append(out, p)

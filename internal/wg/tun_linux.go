@@ -125,7 +125,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 			local := conf.Addresses[0].Masked()
 			for _, prefix := range AllowedIPs(conf) {
 				p := prefix.Masked()
-				if p == local || p.Bits() == 0 {
+				if prefixWithin(p, local) || p.Bits() == 0 {
 					continue
 				}
 				if err := t.runner.AddIPRoute(t.iface, p); err != nil {
@@ -145,7 +145,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		local := conf.Addresses[0].Masked()
 		for _, prefix := range AllowedIPs(conf) {
 			p := prefix.Masked()
-			if p == local {
+			if prefixWithin(p, local) {
 				continue
 			}
 			if err := t.runner.AddIPRoute(t.iface, p); err != nil {
@@ -283,7 +283,9 @@ func (t *Tunnel) UpdatePeers(peers []config.Peer) error {
 	current := canonicalPrefixes(t.routes)
 	desired := peerAllowedIPs(peers)
 	if t.conf != nil && len(t.conf.Addresses) > 0 {
-		desired = excludeLocalPrefix(desired, t.conf.Addresses[0].Masked())
+		local := t.conf.Addresses[0].Masked()
+		current = excludeLocalPrefix(current, local)
+		desired = excludeLocalPrefix(desired, local)
 	}
 	if !samePrefixSet(current, desired) {
 		return fmt.Errorf("peer allowed-ips changed (%v -> %v); restart required", current, desired)

@@ -39,6 +39,9 @@ func (t *Tunnel) ListenPort() int { return 0 }
 // EndpointCandidates is always nil on platforms without a TUN implementation.
 func (t *Tunnel) EndpointCandidates() []netip.AddrPort { return nil }
 
+// Status is unsupported on platforms without a TUN implementation.
+func (t *Tunnel) Status() (CarrierStatus, error) { return CarrierStatus{}, ErrUnsupported }
+
 // Close does nothing on platforms without a TUN implementation.
 func (t *Tunnel) Close() error { return nil }
 

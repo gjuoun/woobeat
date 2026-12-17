@@ -179,8 +179,11 @@ func parseListenPort(get string) int {
 // uapiPeerUpdates renders the incremental wireguard-go UAPI text for changing
 // the peer set from existingHex to peers. It mirrors UAPIFromConfig's hex key
 // encoding, but omits device-level lines (private_key/listen_port) and peer
-// endpoint/keepalive state. Existing keys absent from peers are removed first;
-// every desired peer gets its allowed-ips replaced atomically.
+// keepalive state. A peer with a non-zero Endpoint gets an endpoint line in
+// the same format as UAPIFromConfig; a zero Endpoint emits no line, leaving
+// any existing endpoint untouched (the same zero-endpoint semantics as the
+// initial config). Existing keys absent from peers are removed first; every
+// desired peer gets its allowed-ips replaced atomically.
 //
 // Precondition: the device must already have been configured and brought Up
 // (so private_key/listen_port live in the device). wireguard-go's IpcSet
@@ -193,6 +196,9 @@ func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
 	}
 	for _, p := range peers {
 		n += 96
+		if !p.Endpoint.IsZero() {
+			n += 80
+		}
 		n += p.AllowedIPs.Len() * 48
 	}
 	b := &uapiBuilder{buf: make([]byte, 0, n)}
@@ -215,6 +221,9 @@ func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
 	}
 	for _, p := range peers {
 		b.key("public_key", p.PublicKey)
+		if !p.Endpoint.IsZero() {
+			b.endpoint("endpoint", p.Endpoint.Host, p.Endpoint.Port.Uint16())
+		}
 		b.str("replace_allowed_ips", "true")
 		for _, prefix := range p.AllowedIPs {
 			b.prefix("allowed_ip", prefix)
