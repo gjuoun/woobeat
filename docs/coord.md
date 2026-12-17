@@ -113,6 +113,13 @@ Fields:
 - `coord.pool` — IPv4 CIDR from which the coordinator allocates one `/32` per node.
   It must lie inside the tunnel CIDR served by the interface and must not overlap the
   server's own tunnel address.
+- `coord.expose-endpoints` — when true, stored node endpoint candidates are
+  included in snapshots (`false` by default; endpoints stay stored but hidden).
+  Required, with `coord.direct-peers`, for direct connections.
+- `coord.direct-peers` — server authorization for LAN direct connections:
+  copied into every snapshot as `Snapshot.direct_peers` (`false` by default).
+  Clients must not use peer endpoints unless this is true. See
+  "Direct connections (LAN)" below.
 
 Leaving out the `coord` block keeps the static-peer server behaviour; the two are
 not silently interchangeable at runtime.
@@ -120,7 +127,7 @@ not silently interchangeable at runtime.
 ## Client configuration
 
 `configs/coordinator.yaml.example` is the coordinator-enabled client template.
-The `coordinator` section has six fields:
+The `coordinator` section has eight fields:
 
 - `coordinator.url` — `https://<intranet-ip>:<port>`, matching the server's
   `coord.listen`. It must be the same pinned TLS endpoint, not a public URL.
@@ -140,6 +147,13 @@ The `coordinator` section has six fields:
   immediately so a previously registered node can come up while the coordinator is
   temporarily unreachable, then retries the 10s poll. If there is no cache yet, a cold
   start requires a successful register/snapshot before the tunnel can be configured.
+- `coordinator.advertise-endpoints` — opt in to reporting this node's endpoint
+  candidates to the coordinator (`false` by default; turning it off withdraws
+  candidates advertised by an earlier run). Required for direct connections.
+- `coordinator.direct-peers` — opt in to building LAN direct peers for peers
+  whose endpoints an authorized snapshot carries (`false` by default).
+  Required, with the other three switches, for direct connections. See
+  "Direct connections (LAN)" below.
 
 The client polls `GET /v1/snapshot` every 10 seconds with its node token and
 `If-None-Match`; `304` means keep the current snapshot, `200` replaces the cache.
@@ -152,6 +166,86 @@ A config with a `coordinator` section does not silently fall back to hand-writte
 peers or addresses: it uses the cached snapshot when available, and otherwise fails
 with an explanation if the coordinator is unreachable and no node token or cache
 exists.
+
+## Direct connections (LAN)
+
+By default clients form a hub-and-spoke tunnel: each client dials the server,
+and the server's peer-to-peer drop rules keep clients isolated from each other
+(resolvable is not reachable). Direct connections are a **LAN-only, opt-in
+exception** to that shape: an authorized client builds a direct WireGuard peer
+for another client and traffic between those two nodes flows directly on the
+LAN instead of through the server.
+
+### All four switches must be on
+
+Direct connections require **both ends to opt in** — all four switches below
+must be enabled. If any one is off, no direct peer is created and the default
+hub-and-spoke isolation applies unchanged:
+
+| Switch | Where | Effect |
+| --- | --- | --- |
+| `advertise-endpoints: true` | client `coordinator:` | This node reports its endpoint candidates to the coordinator. |
+| `expose-endpoints: true` | server `coord:` | The server includes stored node endpoints in snapshots. |
+| `direct-peers: true` | server `coord:` | Server authorization: copied into every snapshot as `Snapshot.direct_peers`. |
+| `direct-peers: true` | client `coordinator:` | This client may act on snapshot authorization and build direct peers. |
+
+When the server has authorized direct connections (`direct-peers` +
+`expose-endpoints`), this client has `direct-peers` on, and a snapshot carries
+a peer's endpoints (`direct_peers: true` plus that peer's `endpoints`), the
+client creates a direct peer for that peer: the peer's public key, its
+allocated `/32` as `allowed-ips`, and the chosen endpoint candidate. Per peer,
+`advertise-endpoints` must be on for the *target* node as well, or its
+endpoints never reach the snapshot. A client must not use peer endpoints from
+a snapshot whose `direct_peers` authorization is absent or false.
+
+```yaml
+# client (coordinator:)                # server (coord:)
+advertise-endpoints: true              expose-endpoints: true
+direct-peers: true                     direct-peers: true
+```
+
+### Candidate selection
+
+- **Same subnet wins**: a candidate endpoint on the same subnet as this
+  node's LAN address is preferred over candidates on other subnets.
+- Candidates are the target node's advertised interface addresses at its
+  WireGuard listen port, as carried in the snapshot (already filtered to
+  advertiseable unicast addresses); the client picks one candidate and the
+  failure rules below decide how long that pick is kept.
+
+### Failure fallback
+
+A direct peer is kept only while it keeps handshaking. On any of these three
+cases the client **deletes the `/32` direct peer and returns to hub-spoke
+isolation** for that peer:
+
+| Case | Detection | Action |
+| --- | --- | --- |
+| No handshake after creation | 15s without a handshake on the new direct peer | Delete the `/32` peer; 60s cooldown before retrying that peer. |
+| Handshake expires | An established direct peer's handshake goes stale for 30s | Delete the `/32` peer; 60s cooldown before retrying that peer. |
+| Authorization or candidates withdrawn | Snapshot no longer carries `direct_peers: true`, the peer's endpoints disappear, or any of the four switches is turned off | Delete the `/32` peer; no new direct peer until all four switches are on again and the snapshot carries endpoints again. |
+
+Fallback means **isolation, not relay**: deleting the `/32` peer restores the
+hub-spoke shape, so A↔B is unreachable again — traffic is *not* forwarded to B
+through the hub (the server's peer drop rules still reject it). Relaying
+client-to-client traffic via the server would need a separate server switch;
+that is out of scope for this wave.
+
+### Relation to the isolation promise, and no NAT traversal
+
+- **Isolation is the default, direct is the exception.** The server's
+  peer-to-peer drop rules still isolate hub-spoke traffic. A direct peer
+  bypasses those rules by construction: the traffic never crosses the server,
+  so the direct path is **invisible to server-side visibility and isolation
+  auditing** — the server authorized it via the snapshot flag but sees none of
+  the flows, cannot count or drop them, and its isolation rules do not apply
+  to them. Only enable all four switches on networks where that loss of
+  server visibility is acceptable.
+- **No NAT traversal.** There is no hole punching, STUN, or relay: candidates
+  are the nodes' own interface addresses, so this only works where the two
+  nodes can already reach each other directly over UDP (typically the same
+  LAN). Across NATs or the public internet, direct setup simply fails and the
+  fallback above leaves plain hub-spoke isolation.
 
 ## Migrating from static YAML
 
@@ -177,8 +271,11 @@ during migration.
   or IPv6 egress.
 - **No hot route changes**: the tunnel-CIDR route installed at bring-up stays stable;
   snapshots do not add, delete or rewrite per-node routes.
-- **Peer isolation stays**: the server's existing peer-to-peer drop rules still apply;
-  the coordinator does not create a mesh or open peer-to-peer paths.
+- **Peer isolation stays by default**: the server's existing peer-to-peer drop rules
+  still apply to hub-spoke traffic. The only exception is the opt-in LAN direct
+  connections above (all four switches on), which bypass the server entirely;
+  there is no hub relay for client-to-client traffic, and failed direct peers
+  fall back to isolation, not relay.
 - **No ACLs or expiry**: node tokens do not expire and there are no roles or per-node
   access rules; coordinator access is only the bootstrap/node token check.
 - **No public exposure**: binding is limited to the intranet rules above.

@@ -31,6 +31,12 @@ coordinator:
   # last successful snapshot + ETag (0600), applied on cold start while the
   # coordinator is unreachable, then refreshed by the 10s poll.
   cache-file: /etc/woobeat/snapshot.json
+  # Opt-in LAN direct peer-to-peer connections (default off, see
+  # docs/coord.md "Direct connections (LAN)"). Requires all four switches:
+  # this client's advertise-endpoints, the server's coord.expose-endpoints
+  # and coord.direct-peers, and this direct-peers. On failure the /32 direct
+  # peer is deleted and hub-spoke isolation applies again (no hub relay).
+  direct-peers: false
 
 # Optional split-DNS forwarder. The listen address is the local resolver
 # endpoint; tunnel-upstream is the server's tunnel DNS address and
