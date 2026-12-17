@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -48,6 +49,12 @@ func cmdUp(args []string) int {
 	var pollCtx context.Context
 	var pollCancel context.CancelFunc
 	advertiseEndpoints := false
+	directEnabled := false
+	ownPubStr := ""
+	staticPeers := append([]config.Peer(nil), conf.Peers...)
+	var tracker *directTracker
+	var directMu sync.Mutex
+	var directBasePeers []config.Peer
 	if conf.Coordinator != nil {
 		cc := conf.Coordinator
 		advertiseEndpoints = cc.AdvertiseEndpoints
@@ -56,6 +63,7 @@ func cmdUp(args []string) int {
 			fmt.Fprintf(os.Stderr, "labctl: up: coordinator: derive public key: %v\n", err)
 			return 1
 		}
+		ownPubStr = ownPub.String()
 		c, err := coord.NewClient(coord.ClientOptions{
 			BaseURL:            cc.URL,
 			Name:               cc.Name,
@@ -99,6 +107,21 @@ func cmdUp(args []string) int {
 			}
 			activeConf = &confCopy
 			client = c
+			if cc.DirectPeers {
+				directEnabled = true
+				tracker = newDirectTracker()
+				// Base peers reuse the applySnapshotToConfig result (server
+				// peer) plus the static config peers; active direct peers
+				// are merged on top and installed at bring-up so their host
+				// routes exist from the start.
+				directBasePeers = mergePeerLists(activeConf.Peers, staticPeers)
+				var desired []config.Peer
+				if snap.DirectPeers {
+					desired = directPeersFromSnapshot(snap, ownPubStr, localInterfaceAddrs())
+				}
+				tracker.Observe(time.Now(), desired, nil)
+				activeConf.Peers = mergePeerLists(directBasePeers, tracker.ActivePeers())
+			}
 		}
 		pollCtx, pollCancel = context.WithCancel(context.Background())
 		defer pollCancel()
@@ -147,8 +170,22 @@ func cmdUp(args []string) int {
 					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
 					return
 				}
-				if err := tunnel.UpdatePeers([]config.Peer{peer}); err != nil {
-					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+				updateErr := func() error {
+					if !directEnabled {
+						return tunnel.UpdatePeers([]config.Peer{peer})
+					}
+					directMu.Lock()
+					defer directMu.Unlock()
+					directBasePeers = mergePeerLists([]config.Peer{peer}, staticPeers)
+					var desired []config.Peer
+					if s.DirectPeers {
+						desired = directPeersFromSnapshot(s, ownPubStr, localInterfaceAddrs())
+					}
+					tracker.Observe(time.Now(), desired, nil)
+					return tunnel.UpdatePeers(mergePeerLists(directBasePeers, tracker.ActivePeers()))
+				}()
+				if updateErr != nil {
+					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", updateErr)
 					return
 				}
 				if confForPoll.DNS != nil {
@@ -161,6 +198,38 @@ func cmdUp(args []string) int {
 				fmt.Fprintf(os.Stderr, "labctl: coordinator poll: %v\n", err)
 			}
 		}()
+		if directEnabled {
+			go func() {
+				ticker := time.NewTicker(time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-pollCtx.Done():
+						return
+					case now := <-ticker.C:
+						st, err := tunnel.Status()
+						if err != nil {
+							fmt.Fprintf(os.Stderr, "labctl: warning: direct peers status: %v\n", err)
+							continue
+						}
+						handshakes := make(map[string]time.Time, len(st.Peers))
+						for _, ps := range st.Peers {
+							handshakes[ps.PublicKey] = ps.LastHandshake
+						}
+						directMu.Lock()
+						add, remove := tracker.Observe(now, tracker.lastDesired(), handshakes)
+						var updateErr error
+						if len(add) > 0 || len(remove) > 0 {
+							updateErr = tunnel.UpdatePeers(mergePeerLists(directBasePeers, tracker.ActivePeers()))
+						}
+						directMu.Unlock()
+						if updateErr != nil {
+							fmt.Fprintf(os.Stderr, "labctl: warning: direct peers apply: %v\n", updateErr)
+						}
+					}
+				}
+			}()
+		}
 	}
 
 	// Contract line: scripts parse this to learn the interface name.
