@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 
 	"woobeat/internal/config"
@@ -31,6 +32,7 @@ func validateDarwinPolicy(plan rules.CompiledPlan) error {
 func AppCgroupName(app config.ProcessName) string {
 	s := strings.ToLower(strings.TrimSpace(app.String()))
 	var b strings.Builder
+	b.Grow(len("woobeat-app-") + len(s))
 	b.WriteString("woobeat-app-")
 	for _, r := range s {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
@@ -44,7 +46,7 @@ func AppCgroupName(app config.ProcessName) string {
 
 // DomainSetName returns the nftables IPv4 timeout set name for rule idx.
 func DomainSetName(ruleIndex int, action config.RuleAction) string {
-	return fmt.Sprintf("domain_r%d_%s", ruleIndex, action)
+	return "domain_r" + strconv.Itoa(ruleIndex) + "_" + string(action)
 }
 
 // DomainSetName6 returns the IPv6 counterpart of DomainSetName: the same
@@ -72,7 +74,7 @@ func domainSetElems(ips []netip.Addr, secs int) (v4Elems, v6Elems []string) {
 			continue
 		}
 		u := ip.Unmap().WithZone("")
-		elem := fmt.Sprintf("%s timeout %ds", u.String(), secs)
+		elem := u.String() + " timeout " + strconv.Itoa(secs) + "s"
 		switch {
 		case u.Is4():
 			v4Elems = append(v4Elems, elem)
@@ -118,6 +120,38 @@ func NFTDeleteTableArgs() []string {
 	return []string{"nft", "delete", "table", "inet", NFTTableName}
 }
 
+// Pre-rendered firewall-mark literals. FirewallMark* are compile-time
+// constants, so rendering the hex (and the repeated "meta mark set ... ct
+// mark set ..." tail) once at init removes per-rule fmt work from
+// RenderNFTPolicy without changing the emitted text.
+const (
+	markHexDirect    = "0x51820"
+	markHexTunnel    = "0x51821"
+	markHexDNSDirect = "0x51822"
+	markHexDNSTunnel = "0x51823"
+)
+
+var (
+	// markSet{Direct,Tunnel} is the " meta mark set 0xXXXXX ct mark set
+	// 0xXXXXX" fragment appended to every rule expression, built once instead
+	// of formatted per rule.
+	markSetDirect = " meta mark set " + markHexDirect + " ct mark set " + markHexDirect
+	markSetTunnel = " meta mark set " + markHexTunnel + " ct mark set " + markHexTunnel
+
+	// Compile-time guards: the pre-rendered literals must track the
+	// FirewallMark* constants in carrier.go (a changed mark breaks the build).
+	_ [FirewallMarkDirect - 0x51820 + 1]byte
+	_ [FirewallMarkTunnel - 0x51821 + 1]byte
+	_ [FirewallMarkDNSDirect - 0x51822 + 1]byte
+	_ [FirewallMarkDNSTunnel - 0x51823 + 1]byte
+)
+
+// writeUint16 appends p's decimal form to b, avoiding the reflection cost of
+// fmt.Fprintf(&b, "%d", p) on the per-rule hot path.
+func writeUint16(b *strings.Builder, p uint16) {
+	b.WriteString(strconv.Itoa(int(p)))
+}
+
 // RenderNFTPolicy renders a complete atomic nftables ruleset for `table inet woobeat`.
 //
 // Fast-path design:
@@ -131,7 +165,12 @@ func NFTDeleteTableArgs() []string {
 //     the chosen mark into `ct mark`.
 func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dnsCfg *config.DNSConfig) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "table inet %s {\n", NFTTableName)
+	// Pre-size for the static chains plus a per-rule estimate; exact size is
+	// not required, Grow just avoids repeated reallocation at 100+ rules.
+	b.Grow(1024 + len(plan.Rules)*384)
+	b.WriteString("table inet ")
+	b.WriteString(NFTTableName)
+	b.WriteString(" {\n")
 
 	// 1. Dynamic timeout sets for domain rules: an IPv4 set and its IPv6
 	//    counterpart per rule, both populated by the DNS observer.
@@ -139,14 +178,12 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 		if len(r.Domains) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "    set %s {\n", DomainSetName(r.Index, r.Action))
-		b.WriteString("        type ipv4_addr\n")
-		b.WriteString("        flags timeout\n")
-		b.WriteString("    }\n")
-		fmt.Fprintf(&b, "    set %s {\n", DomainSetName6(r.Index, r.Action))
-		b.WriteString("        type ipv6_addr\n")
-		b.WriteString("        flags timeout\n")
-		b.WriteString("    }\n")
+		b.WriteString("    set ")
+		b.WriteString(DomainSetName(r.Index, r.Action))
+		b.WriteString(" {\n        type ipv4_addr\n        flags timeout\n    }\n")
+		b.WriteString("    set ")
+		b.WriteString(DomainSetName6(r.Index, r.Action))
+		b.WriteString(" {\n        type ipv6_addr\n        flags timeout\n    }\n")
 	}
 
 	// 2. Raw hooks: bypass conntrack for WireGuard outer encrypted UDP traffic.
@@ -154,9 +191,13 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	//    have that mark; app flows marked later in mangle (-150) stay tracked for SNAT.
 	b.WriteString("    chain raw_output {\n")
 	b.WriteString("        type filter hook output priority raw; policy accept;\n")
-	fmt.Fprintf(&b, "        meta mark 0x%x notrack\n", FirewallMarkDirect)
+	b.WriteString("        meta mark ")
+	b.WriteString(markHexDirect)
+	b.WriteString(" notrack\n")
 	b.WriteString("    }\n")
 
+	// Pre-rendered mark constants: FirewallMark* are compile-time constants, so
+	// the hex suffix strings are built once per render instead of per rule.
 	var v4Peers, v6Peers []netip.AddrPort
 	for _, ep := range plan.PeerEndpoints {
 		if !ep.IsValid() {
@@ -172,10 +213,18 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 		b.WriteString("    chain raw_prerouting {\n")
 		b.WriteString("        type filter hook prerouting priority raw; policy accept;\n")
 		for _, ep := range v4Peers {
-			fmt.Fprintf(&b, "        ip saddr %s udp sport %d notrack\n", ep.Addr().Unmap().String(), ep.Port())
+			b.WriteString("        ip saddr ")
+			b.WriteString(ep.Addr().Unmap().String())
+			b.WriteString(" udp sport ")
+			writeUint16(&b, ep.Port())
+			b.WriteString(" notrack\n")
 		}
 		for _, ep := range v6Peers {
-			fmt.Fprintf(&b, "        ip6 saddr %s udp sport %d notrack\n", ep.Addr().String(), ep.Port())
+			b.WriteString("        ip6 saddr ")
+			b.WriteString(ep.Addr().String())
+			b.WriteString(" udp sport ")
+			writeUint16(&b, ep.Port())
+			b.WriteString(" notrack\n")
 		}
 		b.WriteString("    }\n")
 	}
@@ -184,8 +233,15 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	//    ordered first-match-wins evaluation on new connections only.
 	b.WriteString("    chain output {\n")
 	b.WriteString("        type route hook output priority mangle; policy accept;\n")
-	fmt.Fprintf(&b, "        meta mark { 0x%x, 0x%x, 0x%x, 0x%x } accept\n",
-		FirewallMarkDirect, FirewallMarkTunnel, FirewallMarkDNSDirect, FirewallMarkDNSTunnel)
+	b.WriteString("        meta mark { ")
+	b.WriteString(markHexDirect)
+	b.WriteString(", ")
+	b.WriteString(markHexTunnel)
+	b.WriteString(", ")
+	b.WriteString(markHexDNSDirect)
+	b.WriteString(", ")
+	b.WriteString(markHexDNSTunnel)
+	b.WriteString(" } accept\n")
 	b.WriteString("        ct state established,related meta mark set ct mark accept\n")
 	b.WriteString("        oifname \"lo\" accept\n")
 
@@ -197,12 +253,17 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	}
 
 	for _, r := range plan.Rules {
-		mark := FirewallMarkDirect
+		// markSuffix carries the constant mark hex for the rule's action so the
+		// per-expression loop only concatenates, never formats.
+		markSuffix := markSetDirect
 		if r.Action == config.ActionTunnel {
-			mark = FirewallMarkTunnel
+			markSuffix = markSetTunnel
 		}
 		for _, expr := range renderRuleExpressions(r) {
-			fmt.Fprintf(&b, "        %s meta mark set 0x%x ct mark set 0x%x counter accept\n", expr, mark, mark)
+			b.WriteString("        ")
+			b.WriteString(expr)
+			b.WriteString(markSuffix)
+			b.WriteString(" counter accept\n")
 		}
 	}
 	b.WriteString("    }\n")
@@ -212,8 +273,16 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	b.WriteString("    chain postrouting {\n")
 	b.WriteString("        type nat hook postrouting priority srcnat; policy accept;\n")
 	if tunIP.IsValid() && tunIP.Is4() {
-		fmt.Fprintf(&b, "        oifname %q ip saddr != %s masquerade\n", iface, tunIP.String())
-		fmt.Fprintf(&b, "        oifname != %q oifname != \"lo\" ip saddr %s masquerade\n", iface, tunIP.String())
+		b.WriteString("        oifname \"")
+		b.WriteString(iface)
+		b.WriteString("\" ip saddr != ")
+		b.WriteString(tunIP.String())
+		b.WriteString(" masquerade\n")
+		b.WriteString("        oifname != \"")
+		b.WriteString(iface)
+		b.WriteString("\" oifname != \"lo\" ip saddr ")
+		b.WriteString(tunIP.String())
+		b.WriteString(" masquerade\n")
 	}
 	b.WriteString("    }\n")
 
@@ -221,14 +290,26 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	if dnsCfg != nil && dnsCfg.Redirect {
 		b.WriteString("    chain dns_redirect {\n")
 		b.WriteString("        type nat hook output priority dstnat; policy accept;\n")
-		fmt.Fprintf(&b, "        meta mark { 0x%x, 0x%x } accept\n", FirewallMarkDNSDirect, FirewallMarkDNSTunnel)
+		b.WriteString("        meta mark { ")
+		b.WriteString(markHexDNSDirect)
+		b.WriteString(", ")
+		b.WriteString(markHexDNSTunnel)
+		b.WriteString(" } accept\n")
 		b.WriteString("        ip daddr 127.0.0.0/8 accept\n")
 		if dnsCfg.Listen.Host == "127.0.0.1" || dnsCfg.Listen.Host == "0.0.0.0" {
-			fmt.Fprintf(&b, "        udp dport 53 redirect to :%d\n", dnsCfg.Listen.Port.Uint16())
-			fmt.Fprintf(&b, "        tcp dport 53 redirect to :%d\n", dnsCfg.Listen.Port.Uint16())
+			b.WriteString("        udp dport 53 redirect to :")
+			writeUint16(&b, dnsCfg.Listen.Port.Uint16())
+			b.WriteString("\n")
+			b.WriteString("        tcp dport 53 redirect to :")
+			writeUint16(&b, dnsCfg.Listen.Port.Uint16())
+			b.WriteString("\n")
 		} else {
-			fmt.Fprintf(&b, "        udp dport 53 dnat ip to %s\n", dnsCfg.Listen.Addr())
-			fmt.Fprintf(&b, "        tcp dport 53 dnat ip to %s\n", dnsCfg.Listen.Addr())
+			b.WriteString("        udp dport 53 dnat ip to ")
+			b.WriteString(dnsCfg.Listen.Addr())
+			b.WriteString("\n")
+			b.WriteString("        tcp dport 53 dnat ip to ")
+			b.WriteString(dnsCfg.Listen.Addr())
+			b.WriteString("\n")
 		}
 		b.WriteString("    }\n")
 	}
@@ -284,15 +365,21 @@ func splitCIDRPrefixes(cidrs []netip.Prefix) (v4, v6 []string) {
 func renderRuleExpressions(r rules.CompiledRule) []string {
 	var suffix string
 	if len(r.Ports) > 0 {
-		ports := make([]string, 0, len(r.Ports))
-		for _, pr := range r.Ports {
-			ports = append(ports, pr.String())
-		}
+		var sb strings.Builder
 		protoPrefix := "th"
 		if r.Protocol != "" {
 			protoPrefix = string(r.Protocol)
 		}
-		suffix = fmt.Sprintf("%s dport { %s }", protoPrefix, strings.Join(ports, ", "))
+		sb.WriteString(protoPrefix)
+		sb.WriteString(" dport { ")
+		for i, pr := range r.Ports {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(pr.String())
+		}
+		sb.WriteString(" }")
+		suffix = sb.String()
 	} else if r.Protocol != "" {
 		suffix = "meta l4proto " + string(r.Protocol)
 	}
