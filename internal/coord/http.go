@@ -213,8 +213,11 @@ type adminNodeView struct {
 	Endpoints []string `json:"endpoints"`
 }
 
+// adminNodesResponse is the GET /v1/nodes payload. Version is the current
+// registry snapshot version, the same value snapshots and DELETE report.
 type adminNodesResponse struct {
-	Nodes []adminNodeView `json:"nodes"`
+	Nodes   []adminNodeView `json:"nodes"`
+	Version int64           `json:"version"`
 }
 
 type adminDeleteResponse struct {
@@ -282,7 +285,7 @@ func (h *handler) handleAdminNodes(w http.ResponseWriter, r *http.Request) {
 		}
 		views = append(views, adminNodeView{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP, Endpoints: eps})
 	}
-	writeJSON(w, http.StatusOK, adminNodesResponse{Nodes: views})
+	writeJSON(w, http.StatusOK, adminNodesResponse{Nodes: views, Version: h.reg.Version()})
 }
 
 func (h *handler) handleAdminDeleteNode(w http.ResponseWriter, r *http.Request) {

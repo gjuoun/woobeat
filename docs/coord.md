@@ -268,7 +268,7 @@ do not authorize these endpoints. A missing or wrong admin token gets `401`
   has reported candidates):
 
 ```json
-{"version":7,"nodes":[{"name":"alice","public_key":"<base64-public-key>","allowed_ip":"10.191.0.2/32","endpoints":["192.168.1.21:51820"]}]}
+{"nodes":[{"name":"alice","public_key":"<base64-public-key>","allowed_ip":"10.191.0.2/32","endpoints":["192.168.1.21:51820"]}],"version":7}
 ```
 
 ### `DELETE /v1/nodes/{name}` — delete a node
