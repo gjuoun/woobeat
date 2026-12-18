@@ -79,6 +79,7 @@ type Device struct {
 		encryption *outboundQueue
 		decryption *inboundQueue
 		handshake  *handshakeQueue
+		workers    sync.WaitGroup // decryption + handshake workers, waited on in Close
 	}
 
 	tun struct {
@@ -311,6 +312,7 @@ func NewDevice(tunDevice tun.Device, bind conn.Bind, logger *Logger) *Device {
 	cpus := runtime.NumCPU()
 	device.state.stopping.Wait()
 	device.queue.encryption.wg.Add(cpus) // One for each RoutineHandshake
+	device.queue.workers.Add(2 * cpus)   // RoutineDecryption + RoutineHandshake
 	for i := 0; i < cpus; i++ {
 		go device.RoutineEncryption(i + 1)
 		go device.RoutineDecryption(i + 1)
@@ -392,6 +394,7 @@ func (device *Device) Close() {
 	device.queue.decryption.wg.Done()
 	device.queue.handshake.wg.Done()
 	device.state.stopping.Wait()
+	device.queue.workers.Wait()
 
 	device.rate.limiter.Close()
 
@@ -516,12 +519,24 @@ func (device *Device) BindUpdate() error {
 	device.peers.RUnlock()
 
 	// start receiving routines
+	var leaseFns []conn.LeaseReceiveFunc
+	if leaseBind, ok := netc.bind.(conn.ReceiveLeaseBind); ok {
+		leaseFns = leaseBind.LeaseReceive(recvFns)
+		if len(leaseFns) != 0 && len(leaseFns) != len(recvFns) {
+			device.log.Errorf("Bind returned %d lease receive functions for %d receive functions; using non-lease path", len(leaseFns), len(recvFns))
+			leaseFns = nil
+		}
+	}
 	device.net.stopping.Add(len(recvFns))
 	device.queue.decryption.wg.Add(len(recvFns)) // each RoutineReceiveIncoming goroutine writes to device.queue.decryption
 	device.queue.handshake.wg.Add(len(recvFns))  // each RoutineReceiveIncoming goroutine writes to device.queue.handshake
 	batchSize := netc.bind.BatchSize()
-	for _, fn := range recvFns {
-		go device.RoutineReceiveIncoming(batchSize, fn)
+	for i, fn := range recvFns {
+		if i < len(leaseFns) && leaseFns[i] != nil {
+			go device.RoutineReceiveIncomingLease(batchSize, leaseFns[i])
+		} else {
+			go device.RoutineReceiveIncoming(batchSize, fn)
+		}
 	}
 
 	device.log.Verbosef("UDP bind has been updated")

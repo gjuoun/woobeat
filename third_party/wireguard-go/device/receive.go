@@ -19,18 +19,23 @@ import (
 )
 
 type QueueHandshakeElement struct {
-	msgType  uint32
-	packet   []byte
-	endpoint conn.Endpoint
-	buffer   *[MaxMessageSize]byte
+	msgType    uint32
+	packet     []byte
+	endpoint   conn.Endpoint
+	buffer     *[MaxMessageSize]byte
+	lease      conn.ReceiveLease
+	leaseIndex int
 }
 
 type QueueInboundElement struct {
-	buffer   *[MaxMessageSize]byte
-	packet   []byte
-	counter  uint64
-	keypair  *Keypair
-	endpoint conn.Endpoint
+	buffer     *[MaxMessageSize]byte
+	packet     []byte
+	counter    uint64
+	keypair    *Keypair
+	endpoint   conn.Endpoint
+	lease      conn.ReceiveLease
+	leaseIndex int
+	view       []byte
 }
 
 type QueueInboundElementsContainer struct {
@@ -47,6 +52,49 @@ func (elem *QueueInboundElement) clearPointers() {
 	elem.packet = nil
 	elem.keypair = nil
 	elem.endpoint = nil
+	elem.lease = nil
+	elem.leaseIndex = 0
+	elem.view = nil
+}
+
+// releaseInboundBuffer returns an element's backing storage to its owner. It
+// must be called exactly once after all reads/writes/transmits of the element's
+// payload have completed and before the element is returned to the pool.
+func (device *Device) releaseInboundBuffer(elem *QueueInboundElement) {
+	if lease := elem.lease; lease != nil {
+		idx := elem.leaseIndex
+		elem.lease = nil
+		elem.leaseIndex = 0
+		elem.view = nil
+		elem.buffer = nil
+		elem.packet = nil
+		lease.ReleaseView(idx)
+		return
+	}
+	if buf := elem.buffer; buf != nil {
+		elem.buffer = nil
+		elem.packet = nil
+		device.PutMessageBuffer(buf)
+	}
+}
+
+// releaseHandshakeBuffer returns a handshake element's backing storage to its
+// owner exactly once after the handler finished inspecting the packet.
+func (device *Device) releaseHandshakeBuffer(elem *QueueHandshakeElement) {
+	if lease := elem.lease; lease != nil {
+		idx := elem.leaseIndex
+		elem.lease = nil
+		elem.leaseIndex = 0
+		elem.buffer = nil
+		elem.packet = nil
+		lease.ReleaseView(idx)
+		return
+	}
+	if buf := elem.buffer; buf != nil {
+		elem.buffer = nil
+		elem.packet = nil
+		device.PutMessageBuffer(buf)
+	}
 }
 
 /* Called when a new authenticated message has been received
@@ -220,12 +268,9 @@ func (device *Device) RoutineReceiveIncoming(maxBatchSize int, recv conn.Receive
 			}
 		}
 		for peer, elemsContainer := range elemsByPeer {
-			if peer.isRunning.Load() {
-				peer.queue.inbound.c <- elemsContainer
-				device.queue.decryption.c <- elemsContainer
-			} else {
+			if !peer.enqueueInbound(elemsContainer) {
 				for _, elem := range elemsContainer.elems {
-					device.PutMessageBuffer(elem.buffer)
+					device.releaseInboundBuffer(elem)
 					device.PutInboundElement(elem)
 				}
 				device.PutInboundElementsContainer(elemsContainer)
@@ -235,10 +280,164 @@ func (device *Device) RoutineReceiveIncoming(maxBatchSize int, recv conn.Receive
 	}
 }
 
+// RoutineReceiveIncomingLease receives packets from a Bind that implements
+// conn.ReceiveLeaseBind. Every view handed out by the Bind is released exactly
+// once: either immediately on a drop, transferred to the handshake queue or an
+// inbound element, and released by that consumer.
+func (device *Device) RoutineReceiveIncomingLease(maxBatchSize int, recv conn.LeaseReceiveFunc) {
+	recvName := recv.PrettyName()
+	defer func() {
+		device.log.Verbosef("Routine: receive incoming lease %s - stopped", recvName)
+		device.queue.decryption.wg.Done()
+		device.queue.handshake.wg.Done()
+		device.net.stopping.Done()
+	}()
+
+	device.log.Verbosef("Routine: receive incoming lease %s - started", recvName)
+
+	var (
+		deathSpiral int
+		elemsByPeer = make(map[*Peer]*QueueInboundElementsContainer, maxBatchSize)
+	)
+
+	for {
+		lease, err := recv()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			device.log.Verbosef("Failed to receive %s packet: %v", recvName, err)
+			if neterr, ok := err.(net.Error); ok && !neterr.Temporary() {
+				return
+			}
+			if deathSpiral < 10 {
+				deathSpiral++
+				time.Sleep(time.Second / 3)
+				continue
+			}
+			return
+		}
+		deathSpiral = 0
+		if lease == nil {
+			continue
+		}
+
+		views := lease.Views()
+		for i := range views {
+			view := &views[i]
+			packet := view.Packet
+			if len(packet) < MinMessageSize {
+				lease.ReleaseView(i)
+				continue
+			}
+			msgType := binary.LittleEndian.Uint32(packet[:4])
+
+			switch msgType {
+			case MessageTransportType:
+				if len(packet) < MessageTransportSize {
+					lease.ReleaseView(i)
+					continue
+				}
+				receiver := binary.LittleEndian.Uint32(
+					packet[MessageTransportOffsetReceiver:MessageTransportOffsetCounter],
+				)
+				value := device.indexTable.Lookup(receiver)
+				keypair := value.keypair
+				if keypair == nil {
+					lease.ReleaseView(i)
+					continue
+				}
+				if keypair.created.Add(RejectAfterTime).Before(time.Now()) {
+					lease.ReleaseView(i)
+					continue
+				}
+				peer := value.peer
+				elem := device.GetInboundElement()
+				elem.buffer = nil
+				elem.packet = packet
+				elem.view = packet
+				elem.lease = lease
+				elem.leaseIndex = i
+				elem.keypair = keypair
+				elem.endpoint = view.Endpoint
+				elem.counter = 0
+
+				elemsForPeer, ok := elemsByPeer[peer]
+				if !ok {
+					elemsForPeer = device.GetInboundElementsContainer()
+					elemsForPeer.Lock()
+					elemsByPeer[peer] = elemsForPeer
+				}
+				elemsForPeer.elems = append(elemsForPeer.elems, elem)
+				continue
+
+			case MessageInitiationType:
+				if len(packet) != MessageInitiationSize {
+					lease.ReleaseView(i)
+					continue
+				}
+
+			case MessageResponseType:
+				if len(packet) != MessageResponseSize {
+					lease.ReleaseView(i)
+					continue
+				}
+
+			case MessageCookieReplyType:
+				if len(packet) != MessageCookieReplySize {
+					lease.ReleaseView(i)
+					continue
+				}
+
+			default:
+				device.log.Verbosef("Received message with unknown type")
+				lease.ReleaseView(i)
+				continue
+			}
+
+			elem := QueueHandshakeElement{
+				msgType:    msgType,
+				packet:     packet,
+				endpoint:   view.Endpoint,
+				lease:      lease,
+				leaseIndex: i,
+			}
+			device.enqueueHandshakeLease(elem)
+		}
+
+		for peer, elemsContainer := range elemsByPeer {
+			if !peer.enqueueInbound(elemsContainer) {
+				for _, elem := range elemsContainer.elems {
+					device.releaseInboundBuffer(elem)
+					device.PutInboundElement(elem)
+				}
+				device.PutInboundElementsContainer(elemsContainer)
+			}
+			delete(elemsByPeer, peer)
+		}
+	}
+}
+
+// enqueueHandshakeLease offers a leased handshake element to the handshake
+// queue without blocking. If the queue is full, it releases the leased view and
+// returns false.
+func (device *Device) enqueueHandshakeLease(elem QueueHandshakeElement) bool {
+	select {
+	case device.queue.handshake.c <- elem:
+		return true
+	default:
+		device.releaseHandshakeBuffer(&elem)
+		return false
+	}
+}
+
 func (device *Device) RoutineDecryption(id int) {
 	var nonce [chacha20poly1305.NonceSize]byte
 
-	defer device.log.Verbosef("Routine: decryption worker %d - stopped", id)
+	defer func() {
+		device.log.Verbosef("Routine: decryption worker %d - stopped", id)
+		device.queue.workers.Done()
+	}()
 	device.log.Verbosef("Routine: decryption worker %d - started", id)
 
 	for elemsContainer := range device.queue.decryption.c {
@@ -272,6 +471,7 @@ func (device *Device) RoutineHandshake(id int) {
 	defer func() {
 		device.log.Verbosef("Routine: handshake worker %d - stopped", id)
 		device.queue.encryption.wg.Done()
+		device.queue.workers.Done()
 	}()
 	device.log.Verbosef("Routine: handshake worker %d - started", id)
 
@@ -422,7 +622,7 @@ func (device *Device) RoutineHandshake(id int) {
 			peer.SendKeepalive()
 		}
 	skip:
-		device.PutMessageBuffer(elem.buffer)
+		device.releaseHandshakeBuffer(&elem)
 	}
 }
 
@@ -507,7 +707,11 @@ func (peer *Peer) RoutineSequentialReceiver(maxBatchSize int) {
 				continue
 			}
 
-			bufs = append(bufs, elem.buffer[:MessageTransportOffsetContent+len(elem.packet)])
+			if elem.lease != nil {
+				bufs = append(bufs, elem.view[:MessageTransportOffsetContent+len(elem.packet)])
+			} else {
+				bufs = append(bufs, elem.buffer[:MessageTransportOffsetContent+len(elem.packet)])
+			}
 		}
 
 		peer.rxBytes.Add(rxBytesLen)
@@ -527,7 +731,7 @@ func (peer *Peer) RoutineSequentialReceiver(maxBatchSize int) {
 			}
 		}
 		for _, elem := range elemsContainer.elems {
-			device.PutMessageBuffer(elem.buffer)
+			device.releaseInboundBuffer(elem)
 			device.PutInboundElement(elem)
 		}
 		bufs = bufs[:0]

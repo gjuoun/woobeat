@@ -64,6 +64,13 @@ type BindSocketToInterface interface {
 	BindSocketToInterface6(interfaceIndex uint32, blackhole bool) error
 }
 
+// EndpointUnregisterer is implemented by Bind objects that track parsed
+// endpoints (for route-change source clearing) and can drop an endpoint that
+// is no longer installed on any peer.
+type EndpointUnregisterer interface {
+	UnregisterEndpoint(Endpoint)
+}
+
 // PeekLookAtSocketFd is implemented by Bind objects that support having their
 // file descriptor peeked at. Used by wireguard-android.
 type PeekLookAtSocketFd interface {
@@ -90,7 +97,11 @@ var (
 )
 
 func (fn ReceiveFunc) PrettyName() string {
-	name := runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()
+	return prettyName(reflect.ValueOf(fn).Pointer())
+}
+
+func prettyName(pc uintptr) string {
+	name := runtime.FuncForPC(pc).Name()
 	// 0. cheese/taco.beansIPv6.func12.func21218-fm
 	name = strings.TrimSuffix(name, "-fm")
 	// 1. cheese/taco.beansIPv6.func12.func21218
@@ -121,7 +132,7 @@ func (fn ReceiveFunc) PrettyName() string {
 		// 5. beansIPv6
 	}
 	if name == "" {
-		return fmt.Sprintf("%p", fn)
+		return fmt.Sprintf("0x%x", pc)
 	}
 	if strings.HasSuffix(name, "IPv4") {
 		return "v4"

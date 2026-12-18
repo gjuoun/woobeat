@@ -82,34 +82,38 @@ func newBind(conf *config.Config) conn.Bind {
 }
 
 type linuxBindState struct {
-	ipv4            *net.UDPConn
-	ipv6            *net.UDPConn
-	ipv4PC          *ipv4.PacketConn
-	ipv6PC          *ipv6.PacketConn
-	ipv4TxOffload   bool
-	ipv6TxOffload   bool
-	blackhole4      bool
-	blackhole6      bool
-	connected4      netip.AddrPort
-	connectDisabled bool
+	ipv4             *net.UDPConn
+	ipv6             *net.UDPConn
+	ipv4PC           *ipv4.PacketConn
+	ipv6PC           *ipv6.PacketConn
+	ipv4TxOffload    bool
+	ipv6TxOffload    bool
+	blackhole4       bool
+	blackhole6       bool
+	connected4       netip.AddrPort
+	connected6       netip.AddrPort
+	connectDisabled  bool
+	connectDisabled6 bool
 }
 
 type linuxBind struct {
 	allowConnect bool
 
-	mu              sync.Mutex
-	ipv4            *net.UDPConn
-	ipv6            *net.UDPConn
-	ipv4PC          *ipv4.PacketConn
-	ipv6PC          *ipv6.PacketConn
-	ipv4TxOffload   bool
-	ipv4RxOffload   bool
-	ipv6TxOffload   bool
-	ipv6RxOffload   bool
-	blackhole4      bool
-	blackhole6      bool
-	connected4      netip.AddrPort
-	connectDisabled bool
+	mu               sync.Mutex
+	ipv4             *net.UDPConn
+	ipv6             *net.UDPConn
+	ipv4PC           *ipv4.PacketConn
+	ipv6PC           *ipv6.PacketConn
+	ipv4TxOffload    bool
+	ipv4RxOffload    bool
+	ipv6TxOffload    bool
+	ipv6RxOffload    bool
+	blackhole4       bool
+	blackhole6       bool
+	connected4       netip.AddrPort
+	connected6       netip.AddrPort
+	connectDisabled  bool
+	connectDisabled6 bool
 
 	state atomic.Pointer[linuxBindState]
 
@@ -202,16 +206,18 @@ func newLinuxBind(allowConnect bool) *linuxBind {
 
 func (b *linuxBind) publishStateLocked() {
 	b.state.Store(&linuxBindState{
-		ipv4:            b.ipv4,
-		ipv6:            b.ipv6,
-		ipv4PC:          b.ipv4PC,
-		ipv6PC:          b.ipv6PC,
-		ipv4TxOffload:   b.ipv4TxOffload,
-		ipv6TxOffload:   b.ipv6TxOffload,
-		blackhole4:      b.blackhole4,
-		blackhole6:      b.blackhole6,
-		connected4:      b.connected4,
-		connectDisabled: b.connectDisabled,
+		ipv4:             b.ipv4,
+		ipv6:             b.ipv6,
+		ipv4PC:           b.ipv4PC,
+		ipv6PC:           b.ipv6PC,
+		ipv4TxOffload:    b.ipv4TxOffload,
+		ipv6TxOffload:    b.ipv6TxOffload,
+		blackhole4:       b.blackhole4,
+		blackhole6:       b.blackhole6,
+		connected4:       b.connected4,
+		connected6:       b.connected6,
+		connectDisabled:  b.connectDisabled,
+		connectDisabled6: b.connectDisabled6,
 	})
 }
 
@@ -401,7 +407,9 @@ again:
 		return nil, 0, syscall.EAFNOSUPPORT
 	}
 	b.connected4 = netip.AddrPort{}
+	b.connected6 = netip.AddrPort{}
 	b.connectDisabled = false
+	b.connectDisabled6 = false
 	b.rxOverflow4.reset()
 	b.rxOverflow6.reset()
 	b.publishStateLocked()
@@ -432,7 +440,9 @@ func (b *linuxBind) Close() error {
 	b.ipv6TxOffload = false
 	b.ipv6RxOffload = false
 	b.connected4 = netip.AddrPort{}
+	b.connected6 = netip.AddrPort{}
 	b.connectDisabled = false
+	b.connectDisabled6 = false
 	b.rxOverflow4.reset()
 	b.rxOverflow6.reset()
 	b.publishStateLocked()
@@ -594,6 +604,26 @@ func (b *linuxBind) RXQueueOverflows() uint64 {
 	return b.rxOverflow4.total.Load() + b.rxOverflow6.total.Load()
 }
 
+// connectUDPConn invokes connect(2) on a UDP socket through its RawConn.
+func connectUDPConn(sc syscall.RawConn, sa unix.Sockaddr) error {
+	var cerr error
+	if err := sc.Control(func(fd uintptr) {
+		cerr = unix.Connect(int(fd), sa)
+	}); err != nil {
+		return err
+	}
+	return cerr
+}
+
+// disconnectUDPConn dissolves a connected UDP socket with connect(AF_UNSPEC).
+func disconnectUDPConn(sc syscall.RawConn) {
+	_ = sc.Control(func(fd uintptr) {
+		var sa unix.RawSockaddrAny
+		sa.Addr.Family = unix.AF_UNSPEC
+		_, _, _ = unix.Syscall(unix.SYS_CONNECT, fd, uintptr(unsafe.Pointer(&sa)), unsafe.Sizeof(sa.Addr))
+	})
+}
+
 // ensureConnected4 connects the IPv4 UDP socket to target on first send so the
 // Linux kernel caches the route on sk_dst_cache. If a different destination is
 // ever passed later, it disconnects the socket via AF_UNSPEC and permanently
@@ -615,11 +645,7 @@ func (b *linuxBind) ensureConnected4(target netip.AddrPort) bool {
 	}
 	if !b.connected4.IsValid() {
 		as4 := target.Addr().As4()
-		var cerr error
-		_ = sc.Control(func(fd uintptr) {
-			cerr = unix.Connect(int(fd), &unix.SockaddrInet4{Addr: as4, Port: int(target.Port())})
-		})
-		if cerr == nil {
+		if connectUDPConn(sc, &unix.SockaddrInet4{Addr: as4, Port: int(target.Port())}) == nil {
 			b.connected4 = target
 			b.publishStateLocked()
 			return true
@@ -629,15 +655,77 @@ func (b *linuxBind) ensureConnected4(target netip.AddrPort) bool {
 		return false
 	}
 	// Destination changed: dissolve connection with AF_UNSPEC (connect(2)).
-	_ = sc.Control(func(fd uintptr) {
-		var sa unix.RawSockaddrAny
-		sa.Addr.Family = unix.AF_UNSPEC
-		_, _, _ = unix.Syscall(unix.SYS_CONNECT, fd, uintptr(unsafe.Pointer(&sa)), unsafe.Sizeof(sa.Addr))
-	})
+	disconnectUDPConn(sc)
 	b.connected4 = netip.AddrPort{}
 	b.connectDisabled = true
 	b.publishStateLocked()
 	return false
+}
+
+// ensureConnected6 is the IPv6 counterpart of ensureConnected4. It only
+// connects native IPv6 destinations; IPv4, IPv4-mapped, and endpoints whose
+// zone cannot be resolved safely fall back to unconnected sends without
+// changing state. A later destination change disconnects via AF_UNSPEC and
+// permanently disables connected mode for IPv6 only, independently of IPv4.
+func (b *linuxBind) ensureConnected6(target netip.AddrPort) bool {
+	if !target.IsValid() {
+		return false
+	}
+	addr := target.Addr()
+	if !addr.Is6() || addr.Is4In6() {
+		return false
+	}
+	scopeID, ok := netipZoneScopeID(addr.Zone())
+	if !ok {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ipv6 == nil || b.connectDisabled6 {
+		return false
+	}
+	if b.connected6 == target {
+		return true
+	}
+	sc, err := b.ipv6.SyscallConn()
+	if err != nil {
+		b.connectDisabled6 = true
+		b.publishStateLocked()
+		return false
+	}
+	if !b.connected6.IsValid() {
+		as16 := addr.As16()
+		if connectUDPConn(sc, &unix.SockaddrInet6{Port: int(target.Port()), ZoneId: scopeID, Addr: as16}) == nil {
+			b.connected6 = target
+			b.publishStateLocked()
+			return true
+		}
+		b.connectDisabled6 = true
+		b.publishStateLocked()
+		return false
+	}
+	// Destination changed: dissolve connection with AF_UNSPEC (connect(2)).
+	disconnectUDPConn(sc)
+	b.connected6 = netip.AddrPort{}
+	b.connectDisabled6 = true
+	b.publishStateLocked()
+	return false
+}
+
+// netipZoneScopeID maps a netip zone (numeric link scope id or interface name)
+// to sockaddr_in6.scope_id. Unresolvable non-empty zones return false.
+func netipZoneScopeID(zone string) (uint32, bool) {
+	if zone == "" {
+		return 0, true
+	}
+	if idx, err := strconv.ParseUint(zone, 10, 32); err == nil {
+		return uint32(idx), true
+	}
+	ifi, err := net.InterfaceByName(zone)
+	if err != nil || ifi == nil || ifi.Index <= 0 {
+		return 0, false
+	}
+	return uint32(ifi.Index), true //nolint:gosec // G115: interface indices are positive Unix ifindex values
 }
 
 // Send writes bufs to endpoint, using GSO when available and the connected UDPv4 fast path when enabled.
@@ -672,11 +760,23 @@ func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 
 	var dstAddr net.Addr
 	useConnected := false
-	if b.allowConnect && !is6 && !st.connectDisabled {
-		if st.connected4 == ep.AddrPort {
-			useConnected = true
-		} else {
-			useConnected = b.ensureConnected4(ep.AddrPort)
+	if b.allowConnect {
+		if is6 {
+			// IPv4-mapped destinations cannot use the IPV6_V6ONLY socket's
+			// connected fast path; ensureConnected6 rejects them as well.
+			if !st.connectDisabled6 && !ep.AddrPort.Addr().Is4In6() {
+				if st.connected6 == ep.AddrPort {
+					useConnected = true
+				} else {
+					useConnected = b.ensureConnected6(ep.AddrPort)
+				}
+			}
+		} else if !st.connectDisabled {
+			if st.connected4 == ep.AddrPort {
+				useConnected = true
+			} else {
+				useConnected = b.ensureConnected4(ep.AddrPort)
+			}
 		}
 	}
 	if !useConnected {
@@ -686,6 +786,8 @@ func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 			as16 := ep.DstIP().As16()
 			copy(ua.IP, as16[:])
 			ua.IP = ua.IP[:16]
+			// Preserve link-local zones on the unconnected fallback path.
+			ua.Zone = ep.DstIP().Zone()
 		} else {
 			as4 := ep.DstIP().As4()
 			copy(ua.IP, as4[:])
@@ -1084,10 +1186,10 @@ type netlinkRouteListener struct {
 	stopW     int
 	done      chan struct{}
 	closeOnce sync.Once
-	clear     func()
+	clear     func(srcClearScope)
 }
 
-func newNetlinkRouteListener(clear func()) (*netlinkRouteListener, error) {
+func newNetlinkRouteListener(clear func(srcClearScope)) (*netlinkRouteListener, error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
 		return nil, err
@@ -1141,8 +1243,13 @@ func (rl *netlinkRouteListener) run() {
 			}
 			return
 		}
-		if n > 0 && rl.clear != nil && netlinkBufferRequiresSrcClear(buf[:n]) {
-			rl.clear()
+		if n > 0 && rl.clear != nil {
+			// Merge all netlink messages in this recv buffer into one
+			// scope so a mixed batch triggers a single clear pass.
+			scope := netlinkBufferSrcClearScope(buf[:n])
+			if scope.requiresClear() {
+				rl.clear(scope)
+			}
 		}
 	}
 }
@@ -1161,7 +1268,7 @@ func (rl *netlinkRouteListener) close() {
 }
 
 func (b *linuxBind) startRouteListener() {
-	rl, err := newNetlinkRouteListener(b.clearRegisteredEndpointSrc)
+	rl, err := newNetlinkRouteListener(b.clearRegisteredEndpointSrcScope)
 	if err != nil {
 		// Best effort, matching upstream sticky sockets: an unprivileged or
 		// restricted netlink socket must not block Open.
@@ -1180,8 +1287,9 @@ func (b *linuxBind) stopRouteListener() {
 
 // registerEndpoint records a peer endpoint so route changes can ClearSrc it.
 // ParseEndpoint performs the wiring available inside the bind; device.go (L3)
-// may call registerEndpoint/unregisterEndpoint when a peer adopts a new
-// endpoint to extend coverage to RX-learned LinuxEndpoint values.
+// may call UnregisterEndpoint (or registerEndpoint/unregisterEndpoint) when a
+// peer adopts a new endpoint to extend coverage to RX-learned LinuxEndpoint
+// values.
 func (b *linuxBind) registerEndpoint(ep *linuxEndpoint) {
 	if ep == nil {
 		return
@@ -1203,14 +1311,132 @@ func (b *linuxBind) unregisterEndpoint(ep *linuxEndpoint) {
 	b.endpointMu.Unlock()
 }
 
-// clearRegisteredEndpointSrc calls ClearSrc on every registered endpoint. It
-// snapshots the map so ClearSrc runs without holding endpointMu and is safe
-// concurrently with Send.
+// unregisterEndpointByAddr removes every registered endpoint with the exact
+// address:port. The map is guarded by endpointMu and safe with concurrent
+// register/clear calls.
+func (b *linuxBind) unregisterEndpointByAddr(ap netip.AddrPort) {
+	b.endpointMu.Lock()
+	for ep := range b.endpoints {
+		if ep.AddrPort == ap {
+			delete(b.endpoints, ep)
+		}
+	}
+	b.endpointMu.Unlock()
+}
+
+// UnregisterEndpoint removes a single peer endpoint from route-change
+// tracking. Passing the *linuxEndpoint held by the device removes exactly that
+// registration; any other conn.Endpoint is matched by its parsed
+// DstToString() address:port (removing matching registrations). Nil or unknown
+// endpoints are ignored idempotently, and ClearSrc is not called.
+func (b *linuxBind) UnregisterEndpoint(ep conn.Endpoint) {
+	if ep == nil {
+		return
+	}
+	if lep, ok := ep.(*linuxEndpoint); ok {
+		b.unregisterEndpoint(lep)
+		return
+	}
+	ap, err := netip.ParseAddrPort(ep.DstToString())
+	if err != nil {
+		return
+	}
+	b.unregisterEndpointByAddr(ap)
+}
+
+// srcClearScope describes which registered endpoints need their cached sticky
+// source address cleared after one batch of netlink messages. Family-wide
+// flags dominate per-prefix entries; an empty prefix list with no family flag
+// means no clear is needed.
+type srcClearScope struct {
+	all4       bool
+	all6       bool
+	v4Prefixes []netip.Prefix
+	v6Prefixes []netip.Prefix
+}
+
+func (s *srcClearScope) clearAll() {
+	s.all4 = true
+	s.all6 = true
+	s.v4Prefixes = nil
+	s.v6Prefixes = nil
+}
+
+func (s *srcClearScope) clearV4() {
+	s.all4 = true
+	s.v4Prefixes = nil
+}
+
+func (s *srcClearScope) clearV6() {
+	s.all6 = true
+	s.v6Prefixes = nil
+}
+
+func (s *srcClearScope) merge(o srcClearScope) {
+	if o.all4 {
+		s.clearV4()
+	} else if !s.all4 {
+		s.v4Prefixes = append(s.v4Prefixes, o.v4Prefixes...)
+	}
+	if o.all6 {
+		s.clearV6()
+	} else if !s.all6 {
+		s.v6Prefixes = append(s.v6Prefixes, o.v6Prefixes...)
+	}
+}
+
+func (s srcClearScope) requiresClear() bool {
+	return s.all4 || s.all6 || len(s.v4Prefixes) > 0 || len(s.v6Prefixes) > 0
+}
+
+// matches reports whether addr belongs to a family/prefix covered by scope.
+// Native IPv4 endpoints match v4 scope; all other valid addresses (matching
+// Send's Is6 routing) match v6 scope, including IPv4-mapped forms.
+func (s srcClearScope) matches(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	if addr.Is4() {
+		if s.all4 {
+			return true
+		}
+		for _, p := range s.v4Prefixes {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	if s.all6 {
+		return true
+	}
+	for _, p := range s.v6Prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// clearRegisteredEndpointSrc calls ClearSrc on every registered endpoint.
 func (b *linuxBind) clearRegisteredEndpointSrc() {
+	b.clearRegisteredEndpointSrcScope(srcClearScope{all4: true, all6: true})
+}
+
+// clearRegisteredEndpointSrcScope calls ClearSrc on registered endpoints
+// selected by scope. It snapshots matching endpoints under endpointMu so
+// ClearSrc runs without holding that lock and is safe with concurrent Send and
+// UnregisterEndpoint.
+func (b *linuxBind) clearRegisteredEndpointSrcScope(scope srcClearScope) {
+	if !scope.requiresClear() {
+		return
+	}
 	b.endpointMu.Lock()
 	eps := make([]*linuxEndpoint, 0, len(b.endpoints))
 	for ep := range b.endpoints {
-		eps = append(eps, ep)
+		if scope.matches(ep.Addr()) {
+			eps = append(eps, ep)
+		}
 	}
 	b.endpointMu.Unlock()
 	for _, ep := range eps {
@@ -1223,21 +1449,145 @@ func (b *linuxBind) clearRegisteredEndpointSrc() {
 // invalidate cached IP_PKTINFO source addresses. Short or malformed trailing
 // messages are ignored without panicking.
 func netlinkBufferRequiresSrcClear(buf []byte) bool {
+	return netlinkBufferSrcClearScope(buf).requiresClear()
+}
+
+// netlinkBufferSrcClearScope parses every netlink message in buf and merges
+// their clear scope. Truncated or malformed relevant payloads are treated
+// conservatively (clear the whole family or both families); malformed message
+// headers stop parsing while preserving anything already accumulated.
+func netlinkBufferSrcClearScope(buf []byte) srcClearScope {
+	var scope srcClearScope
 	for len(buf) >= unix.SizeofNlMsghdr {
 		hdr := *(*unix.NlMsghdr)(unsafe.Pointer(&buf[0]))
 		if uint(hdr.Len) < uint(unix.SizeofNlMsghdr) || uint(hdr.Len) > uint(len(buf)) {
-			return false
+			return scope
 		}
-		if netlinkMessageTypeRequiresSrcClear(hdr.Type) {
-			return true
-		}
+		payload := buf[unix.SizeofNlMsghdr:hdr.Len]
+		scope.merge(netlinkMessageSrcClearScope(hdr.Type, payload))
 		next := (int(hdr.Len) + 3) &^ 3
 		if next > len(buf) {
-			return false
+			return scope
 		}
 		buf = buf[next:]
 	}
-	return false
+	return scope
+}
+
+func netlinkMessageSrcClearScope(typ uint16, payload []byte) srcClearScope {
+	var scope srcClearScope
+	switch typ {
+	case unix.RTM_NEWROUTE, unix.RTM_DELROUTE:
+		if len(payload) < unix.SizeofRtMsg {
+			scope.clearAll()
+			return scope
+		}
+		rt := *(*unix.RtMsg)(unsafe.Pointer(&payload[0]))
+		attrs := payload[unix.SizeofRtMsg:]
+		switch rt.Family {
+		case unix.AF_INET:
+			if rt.Dst_len == 0 || int(rt.Dst_len) > 32 {
+				scope.clearV4()
+				return scope
+			}
+			dst, ok := netlinkRouteDstAttr(attrs, rt.Family, int(rt.Dst_len))
+			if !ok || !dst.Is4() {
+				scope.clearV4()
+				return scope
+			}
+			prefix := netip.PrefixFrom(dst, int(rt.Dst_len)).Masked()
+			if !prefix.IsValid() {
+				scope.clearV4()
+				return scope
+			}
+			scope.v4Prefixes = append(scope.v4Prefixes, prefix)
+		case unix.AF_INET6:
+			if rt.Dst_len == 0 || int(rt.Dst_len) > 128 {
+				scope.clearV6()
+				return scope
+			}
+			dst, ok := netlinkRouteDstAttr(attrs, rt.Family, int(rt.Dst_len))
+			if !ok || !dst.Is6() || dst.Is4In6() {
+				scope.clearV6()
+				return scope
+			}
+			prefix := netip.PrefixFrom(dst, int(rt.Dst_len)).Masked()
+			if !prefix.IsValid() {
+				scope.clearV6()
+				return scope
+			}
+			scope.v6Prefixes = append(scope.v6Prefixes, prefix)
+		default:
+			scope.clearAll()
+		}
+	case unix.RTM_NEWADDR, unix.RTM_DELADDR:
+		if len(payload) < unix.SizeofIfAddrmsg {
+			scope.clearAll()
+			return scope
+		}
+		ifa := *(*unix.IfAddrmsg)(unsafe.Pointer(&payload[0]))
+		switch ifa.Family {
+		case unix.AF_INET:
+			scope.clearV4()
+		case unix.AF_INET6:
+			scope.clearV6()
+		default:
+			scope.clearAll()
+		}
+	case unix.RTM_NEWLINK, unix.RTM_DELLINK:
+		if len(payload) < unix.SizeofIfInfomsg {
+			scope.clearAll()
+			return scope
+		}
+		// Link state changes can alter source selection for either family.
+		scope.clearAll()
+	}
+	return scope
+}
+
+// netlinkRouteDstAttr extracts RTA_DST from a route message's attribute area.
+// It reports false on a missing, truncated, or malformed attribute so callers
+// can conservatively clear the whole family.
+func netlinkRouteDstAttr(attrs []byte, family uint8, dstLen int) (netip.Addr, bool) {
+	var dst []byte
+	found := false
+	for len(attrs) >= unix.SizeofRtAttr {
+		attr := *(*unix.RtAttr)(unsafe.Pointer(&attrs[0]))
+		if attr.Len < unix.SizeofRtAttr || int(attr.Len) > len(attrs) {
+			return netip.Addr{}, false
+		}
+		data := attrs[unix.SizeofRtAttr:attr.Len]
+		if attr.Type == unix.RTA_DST {
+			dst = data
+			found = true
+			break
+		}
+		next := (int(attr.Len) + 3) &^ 3
+		if next > len(attrs) {
+			break
+		}
+		attrs = attrs[next:]
+	}
+	if !found {
+		return netip.Addr{}, false
+	}
+	switch family {
+	case unix.AF_INET:
+		if dstLen > 32 || len(dst) < net.IPv4len {
+			return netip.Addr{}, false
+		}
+		var raw [4]byte
+		copy(raw[:], dst[:net.IPv4len])
+		return netip.AddrFrom4(raw), true
+	case unix.AF_INET6:
+		if dstLen > 128 || len(dst) < net.IPv6len {
+			return netip.Addr{}, false
+		}
+		var raw [16]byte
+		copy(raw[:], dst[:net.IPv6len])
+		return netip.AddrFrom16(raw), true
+	}
+	return netip.Addr{}, false
 }
 
 func netlinkMessageTypeRequiresSrcClear(typ uint16) bool {

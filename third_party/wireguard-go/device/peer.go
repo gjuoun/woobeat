@@ -28,6 +28,7 @@ type Peer struct {
 	endpoint struct {
 		sync.Mutex
 		val            conn.Endpoint
+		valRegistered  bool // val came from Bind.ParseEndpoint and must be unregistered when replaced
 		clearSrcOnTx   bool // signal to val.ClearSrc() prior to next packet transmission
 		disableRoaming bool
 	}
@@ -271,19 +272,51 @@ func (peer *Peer) Stop() {
 	peer.queue.inbound.c <- nil
 	peer.queue.outbound.c <- nil
 	peer.stopping.Wait()
+	peer.device.flushInboundQueue(peer.queue.inbound)
 	peer.device.queue.encryption.wg.Done() // no more writes to encryption queue from us
 
 	peer.ZeroAndFlushAll()
 }
 
+// enqueueInbound hands a received batch to the peer's inbound and decryption
+// queues, or reports false if the peer is not running. It is serialized with
+// Peer.Stop so a batch cannot be queued after the nil stop sentinel (which
+// would leave its leased views stranded until the autodraining finalizer).
+func (peer *Peer) enqueueInbound(elemsContainer *QueueInboundElementsContainer) bool {
+	peer.state.Lock()
+	defer peer.state.Unlock()
+	if !peer.isRunning.Load() {
+		return false
+	}
+	peer.queue.inbound.c <- elemsContainer
+	peer.device.queue.decryption.c <- elemsContainer
+	return true
+}
+
 func (peer *Peer) SetEndpointFromPacket(endpoint conn.Endpoint) {
 	peer.endpoint.Lock()
-	defer peer.endpoint.Unlock()
 	if peer.endpoint.disableRoaming {
+		peer.endpoint.Unlock()
 		return
 	}
+	old := peer.endpoint.val
+	oldRegistered := peer.endpoint.valRegistered
 	peer.endpoint.clearSrcOnTx = false
 	peer.endpoint.val = endpoint
+	peer.endpoint.valRegistered = false
+	peer.endpoint.Unlock()
+	if oldRegistered {
+		peer.unregisterOldEndpoint(old)
+	}
+}
+
+func (peer *Peer) unregisterOldEndpoint(old conn.Endpoint) {
+	if old == nil {
+		return
+	}
+	if unregisterer, ok := peer.device.Bind().(conn.EndpointUnregisterer); ok {
+		unregisterer.UnregisterEndpoint(old)
+	}
 }
 
 func (peer *Peer) markEndpointSrcForClearing() {
