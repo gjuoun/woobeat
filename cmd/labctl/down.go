@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
 	"time"
 
 	"woobeat/internal/wg"
@@ -114,7 +113,7 @@ func loadDownState(kind string, load func() (wg.State, error)) (wg.State, bool, 
 // for it to exit. It reports whether the process exited; on timeout the
 // caller falls back to leftover cleanup anyway.
 func signalAndWait(pid int) bool {
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+	if err := terminateProcess(pid); err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: down: signal %d: %v\n", pid, err)
 		return false
 	}
@@ -127,8 +126,4 @@ func signalAndWait(pid int) bool {
 	}
 	fmt.Fprintf(os.Stderr, "labctl: down: pid %d did not exit, cleaning leftovers anyway\n", pid)
 	return false
-}
-
-func processAlive(pid int) bool {
-	return syscall.Kill(pid, 0) == nil
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl"
@@ -86,11 +85,7 @@ func kernelDeviceStatus(iface string) ([]wg.PeerStats, int, error) {
 
 // pidAlive reports whether pid currently exists.
 func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return processAlive(pid)
 }
 
 // formatStatus renders one block per section. It is pure: live inputs
