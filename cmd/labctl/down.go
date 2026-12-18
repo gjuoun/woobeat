@@ -10,15 +10,39 @@ import (
 	"woobeat/internal/wg"
 )
 
+// downSignalTimeout bounds how long down waits for a live up/srv process
+// to exit after SIGTERM before falling back to leftover cleanup. It is a
+// var so tests can shrink it.
+var downSignalTimeout = 10 * time.Second
+
+// cmdDown tears down the tunnels recorded in the client and server state
+// files. It is idempotent: a missing state file is not an error, and when
+// neither state file exists it reports already cleaned and exits 0. A live
+// up/srv process is asked to shut down via SIGTERM (its Close path removes
+// its own artifacts); afterwards, and whenever no process is alive, down
+// removes leftovers from the state files alone (interface, connected
+// routes, policy route table and fwmark ip rules, nft tables, woobeat-app
+// cgroups, and the recorded ip_forward original for the server) and
+// deletes the state files. Client and server states are handled
+// independently: either may be missing.
 func cmdDown(args []string) int {
 	if len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "labctl: down takes no arguments, got %v\n", args)
 		return 2
 	}
-	state, err := wg.LoadState()
+	clientState, clientFound, err := loadDownState("client", wg.LoadState)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
 		return 1
+	}
+	serverState, serverFound, err := loadDownState("server", wg.LoadServerState)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+		return 1
+	}
+	if !clientFound && !serverFound {
+		fmt.Fprintln(os.Stdout, "labctl: down: already cleaned (no woobeat state found)")
+		return 0
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "labctl: down needs root: removing routes is privileged.")
@@ -26,55 +50,83 @@ func cmdDown(args []string) int {
 		return exitNeedsRoot
 	}
 
-	// The "up" process owns the interface/policy, so the clean teardown is its
-	// signal handler: ask it to shut down and wait for it to exit.
-	if state.PID > 0 && processAlive(state.PID) {
-		if err := syscall.Kill(state.PID, syscall.SIGTERM); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: signal %d: %v\n", state.PID, err)
-			return 1
-		}
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			if !processAlive(state.PID) {
-				fmt.Printf("labctl: interface %s down\n", state.Interface)
-				return 0
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		fmt.Fprintf(os.Stderr, "labctl: down: pid %d did not exit, cleaning leftovers anyway\n", state.PID)
+	status := 0
+	// A live process owns its interface/policy, so the clean teardown is
+	// its signal handler: ask it to shut down and wait for it to exit.
+	// Leftover cleanup below still runs afterwards; every artifact it
+	// removes a second time is already-gone tolerant, and it also removes
+	// the state file if the process exited with a Close error.
+	clientSignaled := false
+	if clientFound && clientState.PID > 0 && processAlive(clientState.PID) {
+		clientSignaled = signalAndWait(clientState.PID)
+	}
+	serverSignaled := false
+	if serverFound && serverState.PID > 0 && processAlive(serverState.PID) {
+		serverSignaled = signalAndWait(serverState.PID)
 	}
 
-	// No live process: clean up platform-specific leftovers.
-	status := 0
-	if err := wg.CleanupLeftovers(state, os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
-		status = 1
+	if clientFound {
+		if err := wg.CleanupLeftovers(clientState, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+			status = 1
+		}
+		if err := wg.RemoveState(); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+			status = 1
+		}
+		if clientSignaled {
+			fmt.Printf("labctl: interface %s down\n", clientState.Interface)
+		} else {
+			fmt.Printf("labctl: interface %s down (leftovers cleaned)\n", clientState.Interface)
+		}
 	}
-	if err := wg.RemoveState(); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
-		status = 1
-	}
-	// A server tunnel may share this host under its own state file; clean it
-	// up too when present. A live srv process handles its own teardown via
-	// the signal path above, so only leftovers are handled here.
-	if serverState, err := wg.LoadServerState(); err == nil {
-		cleanErr := wg.CleanupLeftovers(serverState, os.Stdout)
-		if cleanErr != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", cleanErr)
+	if serverFound {
+		if err := wg.CleanupLeftovers(serverState, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
 			status = 1
 		}
 		if err := wg.RemoveServerState(); err != nil {
 			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
 			status = 1
-		} else if cleanErr == nil {
+		} else if !serverSignaled {
 			fmt.Printf("labctl: removed server leftovers (interface %s)\n", serverState.Interface)
+		} else {
+			fmt.Printf("labctl: interface %s down\n", serverState.Interface)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
-		status = 1
 	}
-	fmt.Printf("labctl: interface %s down (leftovers cleaned)\n", state.Interface)
 	return status
+}
+
+// loadDownState loads one state file for down. A missing file reports
+// found=false (not an error); any other load failure is an error.
+func loadDownState(kind string, load func() (wg.State, error)) (wg.State, bool, error) {
+	state, err := load()
+	if err == nil {
+		return state, true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return wg.State{}, false, nil
+	}
+	return wg.State{}, false, fmt.Errorf("%s state: %w", kind, err)
+}
+
+// signalAndWait sends SIGTERM to pid and waits up to downSignalTimeout
+// for it to exit. It reports whether the process exited; on timeout the
+// caller falls back to leftover cleanup anyway.
+func signalAndWait(pid int) bool {
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: down: signal %d: %v\n", pid, err)
+		return false
+	}
+	deadline := time.Now().Add(downSignalTimeout)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Fprintf(os.Stderr, "labctl: down: pid %d did not exit, cleaning leftovers anyway\n", pid)
+	return false
 }
 
 func processAlive(pid int) bool {

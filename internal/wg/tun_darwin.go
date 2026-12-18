@@ -289,7 +289,7 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 			}
 			continue
 		}
-		if err := runner.DeleteRoute(state.Interface, prefix); err != nil && firstErr == nil {
+		if err := runner.DeleteRoute(state.Interface, prefix); err != nil && firstErr == nil && !isAlreadyGoneErr(err) {
 			firstErr = err
 		}
 	}

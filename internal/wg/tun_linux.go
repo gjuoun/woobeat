@@ -26,7 +26,7 @@ var ErrNeedsRoot = os.ErrPermission
 const (
 	// tunName is the name handed to TUNSETIFF or netlink wireguard LinkAdd.
 	// Keep it under IFNAMSIZ (15 chars).
-	tunName = "woobeat"
+	tunName = clientInterfaceName
 
 	// linuxCoalesceBatchSize bounds how many already-queued TUN packets one
 	// coalesced Read drains. Upstream Linux NativeTun advertises BatchSize=128
@@ -359,25 +359,22 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 	if state.Kind == "server" {
 		return cleanupServerLeftovers(runner, state, writeIPForward, deleteServerLink)
 	}
-	var firstErr error
-	keep := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
 	cleanupPolicyLeftovers(runner, state.RouteTable)
-	for _, route := range state.Routes {
-		prefix, err := netip.ParsePrefix(route)
-		if err != nil {
-			keep(fmt.Errorf("state has a bad route %q: %w", route, err))
-			continue
-		}
-		_ = runner.DeleteIPRoute(state.Interface, prefix)
+	return cleanupClientLeftovers(runner, state, deleteClientLink)
+}
+
+// deleteClientLink deletes the client interface via the ip command,
+// mirroring deleteServerLink but on the command path so the delete is
+// audited. Only the client interface name is deleted; a link that cannot
+// be found is already gone, so it is not an error.
+func deleteClientLink(name string) error {
+	if name != clientInterfaceName {
+		return nil
 	}
-	if state.Interface != "" {
-		_ = runner.DeleteLink(state.Interface)
+	if err := NewRunner(nil).DeleteLink(name); err != nil && !isAlreadyGoneErr(err) {
+		return err
 	}
-	return firstErr
+	return nil
 }
 
 // writeIPForward restores net.ipv4.ip_forward to the value recorded before

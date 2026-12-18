@@ -20,7 +20,9 @@ import (
 	"woobeat/internal/rules"
 )
 
-const cgroupRoot = "/sys/fs/cgroup"
+// cgroupRoot is the cgroupv2 mount. It is a var (not a const) so tests can
+// point leftover cgroup cleanup at a fixture tree, like procRoot below.
+var cgroupRoot = "/sys/fs/cgroup"
 
 // procRoot is the procfs mount the cgroup watcher scans. It is a var (not a
 // const) so tests can point the watcher at a fixture tree without new deps.
@@ -338,25 +340,71 @@ func (lp *linuxPolicy) Close() error {
 	_ = lp.runner.FlushIPRouteTable(PolicyRouteTable)
 
 	for _, dir := range lp.appCgroups {
-		// Move any remaining processes back to root cgroup before rmdir.
-		if data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil {
-			for _, pid := range strings.Fields(string(data)) {
-				_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o644)
-			}
-		}
+		moveCgroupProcsToRoot(dir)
 		_ = os.Remove(dir)
 	}
 	lp.appCgroups = nil
 	return firstErr
 }
 
+// moveCgroupProcsToRoot moves any processes still in dir back to the root
+// cgroup so the directory can be removed. Best effort: a vanished dir or
+// proc is not an error.
+func moveCgroupProcsToRoot(dir string) {
+	data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	if err != nil {
+		return
+	}
+	for _, pid := range strings.Fields(string(data)) {
+		_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o644)
+	}
+}
+
+// cleanupAppCgroupLeftovers removes leftover woobeat-app-* cgroup dirs
+// under cgroupRoot (the dirs setupAppCgroups creates), moving any remaining
+// processes back to the root cgroup first. Only the woobeat-app- prefix is
+// touched; a non-empty dir that cannot be removed is left for the next down.
+func cleanupAppCgroupLeftovers() {
+	entries, err := os.ReadDir(cgroupRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "woobeat-app-") {
+			continue
+		}
+		dir := filepath.Join(cgroupRoot, e.Name())
+		moveCgroupProcsToRoot(dir)
+		_ = os.Remove(dir)
+	}
+}
+
+// cleanupPolicyLeftovers removes the Linux client policy artifacts left by
+// a dead labctl up process, using only state-independent constants because
+// the policy artifacts are fixed by construction: the inet woobeat nft
+// table, the fwmark ip rules at prefs 5180-5185 (BuildIPRuleSpecs), and the
+// routes in table 51820. Each ip rule is deleted with its full creation
+// spec (pref plus fwmark/lookup args), so a foreign rule sharing a pref or
+// a mark but pointing elsewhere is not matched. The table is flushed only
+// when state recorded exactly PolicyRouteTable; routes recorded in state
+// are deleted by the caller. Missing artifacts are not errors, so a
+// repeated down is idempotent. The woobeat-app-* cgroup dirs are removed
+// last, after the nft rules that reference cgroup paths are gone.
 func cleanupPolicyLeftovers(runner *Runner, table int) {
 	delArgs := NFTDeleteTableArgs()
-	_ = exec.Command(delArgs[0], delArgs[1:]...).Run()
-	for _, pref := range []int{5185, 5184, 5183, 5182, 5181, 5180} {
-		_ = exec.Command("ip", "rule", "del", "pref", strconv.Itoa(pref)).Run()
+	if err := runner.exec(delArgs[0], delArgs[1:]...); err != nil && !isMissingNFTTable(err) && !isAlreadyGoneErr(err) {
+		// Best effort: a failed nft delete must not stop the rule/table cleanup.
 	}
-	if table > 0 {
+	specs := BuildIPRuleSpecs(rules.CompiledPlan{FullTunnel: true})
+	for i := len(specs) - 1; i >= 0; i-- {
+		sp := specs[i]
+		args := append([]string{"rule", "del", "pref", strconv.Itoa(sp.Pref)}, sp.Args...)
+		if err := runner.exec("ip", args...); err != nil && !isAlreadyGoneErr(err) {
+			// Best effort per rule; keep deleting the remaining woobeat rules.
+		}
+	}
+	if table == PolicyRouteTable {
 		_ = runner.FlushIPRouteTable(table)
 	}
+	cleanupAppCgroupLeftovers()
 }
