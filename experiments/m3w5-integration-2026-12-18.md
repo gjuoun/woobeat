@@ -20,7 +20,7 @@
 ## 门（W5 验收）
 
 - L4-QPS（dns suite 同轮，run 20261218T185640Z）：**FAIL（harness 负载伪影，见下）**。12 cells：tcp-hit/udp-hit 六格 median delta −0.04% ~ +0.13%（INCONCLUSIVE，均在 AA floor 1% 内）；miss 六格中 udp 三格 ≈0（INCONCLUSIVE）、tcp-miss-r10/r100 ≈0（INCONCLUSIVE）、tcp-miss-r0 −2.71%（FAIL，p95 +11.55%）。
-- 根因：dnsload 以固定速率发压（默认 DNS_QPS=1500），base 与 cand 实际完成量均为 ~1500.0 qps（p50 ~0.14ms，离饱和远），≥5% 改善门在此负载下结构性不可测。改善证据在 bench 层（DNSServerUDPForward allocs 25→6、ns/op −15%；transport 复用消除每查询 dial）。follow-up：把 DNS_QPS 提到饱和点（或加 max-throughput 模式）后重跑 L4，协议层面单独修订，不在本波追 PASS。
+- 根因：dnsload 以固定速率发压（默认 DNS_QPS=1500），base 与 cand 实际完成量均为 ~1500.0 qps（p50 ~0.14ms，离饱和远），≥5% 改善门在此负载下结构性不可测。另注 tcp-miss-r0 后两轮 cand 出现真实劣化（r2/r3 qps 1457.9/1382.6、p50 0.65/0.70ms，base 同轮仍跑满），疑似持续 TCP miss 负载下连接池与上游 stub 的交互（r10/r100 与 udp-miss 未复现），列为 follow-up 调查项，不掩盖。改善证据在 bench 层（DNSServerUDPForward allocs 25→6、ns/op −15%；transport 复用消除每查询 dial）。follow-up：把 DNS_QPS 提到饱和点（或加 max-throughput 模式）后重跑 L4，协议层面单独修订，不在本波追 PASS。
 - 出处注记：该 run 后处理阶段被 SIGTERM（rc=143）打断，raw 数据完整收齐 108/108，summarize 手动补跑生成 summary/REPORT（env.txt 已注记）。
 
 - L5 server-coord（同轮 cand=W5 vs base=W4，run 20261218T192206Z）：L5-THROUGHPUT peers1/10/100 **PASS**（per-round 回归 −4.97…−2.26 / −9.43…+5.66 / −5.08…−0.59，AA floor 1.87 / 1.10 / 3.27，中位均为负即 cand 更快）；L5-COORD-SNAPSHOT blocked-manual（同 W4，TLS bootstrap 超 harness 范围，internal/coord 测试覆盖）。
@@ -36,4 +36,4 @@
 ## 集成备注
 
 - L4 首跑因 harness git_dirty 未守卫秒退（exit 128），修复后重跑；失败 run 目录已删，不算证据。
-- W6 方法论收口（小包/反向/netem 等）见 __W6__。
+- W6 方法论收口见 experiments/m3w6-closeout-2026-12-18.md：小包 64B userspace G-USERS-95 367%（knat 塌陷至 16.23 MiB/s）、512/1400 平价触顶、反向诊断健康（wu 496 vs knat 297 MiB/s）；gated cells 全 PASS 无回归（rounds=2 注记在该报告）。
