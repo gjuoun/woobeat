@@ -18,8 +18,9 @@ coordinator:
   url: https://192.168.1.10:8443
   # stable node name: server peer name and <name>.<dns-suffix> DNS label.
   name: laptop
-  # 64 lowercase hex digits of the certificate DER SHA-256 printed by
-  # `labctl srv` as cert-sha256. The zeros below are a placeholder — replace
+  # 64 lowercase hex digits of the SHA-256 of the certificate's
+  # SubjectPublicKeyInfo (SPKI) DER printed by `labctl srv` as cert-sha256.
+  # The zeros below are a placeholder — replace
   # with that printed value, and update every client when the cert rotates.
   tls-fingerprint: "0000000000000000000000000000000000000000000000000000000000000000"
   # one-time bootstrap token provisioned by the admin (one token per line,

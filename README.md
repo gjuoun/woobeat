@@ -36,7 +36,7 @@ is untouched by construction rather than by policy code.
 
 Layout:
 
-- `cmd/labctl` — CLI: `up`, `down`, `serve`.
+- `cmd/labctl` — CLI: `up`, `down`, `srv`, `serve`, `status` (plus `-h`/`--help`/`help`).
 - `internal/config` — YAML parser: strict types, field-named errors, `allowed-ips` host aliases, `!command` secrets.
 - `internal/wg` — embedded device, UAPI conversion, TUN bring-up (`tun_darwin.go` with
   `ifconfig`/`route`, `tun_linux.go` with `ip`), routes, state file.
@@ -80,12 +80,11 @@ GOOS=linux GOARCH=arm64 go build -o /tmp/labctl-linux-arm64 ./cmd/labctl
 `CAP_NET_ADMIN`), so it prints the sudo line and exits `77`; inside a root container the
 check simply passes.
 
-Limitation this round: the leftovers branch of `labctl down` (no live process to signal)
-still runs macOS `route delete`, so it is not usable on Linux. On Linux, tear a tunnel
-down by sending SIGINT/SIGTERM to the `up` process: `Close()` deletes the routes, stops
-the device and closes the TUN, and the interface disappears with its last fd (so no
-`ip link del` is needed). A Linux `down` that cleans up after a killed process is not
-implemented yet.
+`labctl down` leftovers are implemented on Linux: `wg.CleanupLeftovers`
+(`internal/wg/tun_linux.go`) removes the nft table, ip rules, routes and link recorded in
+the state file (client and server sequences in `internal/wg/state.go`), and `cmd/labctl/down.go`
+signals a live `up`/`srv` process first, then falls back to that cleanup for a killed
+process. See `experiments/wave5-down-audit-2026-12-16.md`.
 
 The control API needs no privileges:
 
@@ -244,18 +243,36 @@ Measured on this machine, never copied from docs:
   reachable public cover site).
 - `experiments/e2e-2026-12-11.md` — the docker WireGuard node provisions and is ready; the
   privileged ping/teardown half is pending with the exact command.
+- `experiments/e2e-linux-2026-12-11.md` — Linux TUN bring-up/handshake/ICMP/teardown
+  verdict clean in an Ubuntu container (root, `/dev/net/tun`, kernel WireGuard).
+- The 2026-12-18 m2 series (`experiments/m2*-2026-12-18.md`, e.g.
+  `experiments/m2w4-e2e-2026-12-18.md`) and the M3 research notes
+  (`experiments/m3-research-go-practice.md`, `experiments/m3-research-perf.md`,
+  `experiments/m3-research-constraints.md`) — current audit/e2e evidence; the gate below
+  describes the automated checks those notes prescribe.
 
-Gate:
+Gate (the fact-standard local check; `just check` is a thin wrapper for it):
 
 ```sh
-go build ./... && go vet ./... && go test ./... && gofmt -l .   # gofmt prints nothing
-GOOS=linux GOARCH=arm64 go build ./... && GOOS=linux GOARCH=arm64 go vet ./...
+bash scripts/check.sh    # or: just check
 ```
+
+`scripts/check.sh` runs, in order: `gofmt -l cmd internal` and `gofmt -l .` (both must
+print nothing, experiments included), host `go vet ./...`, cross `go build ./...` +
+`go vet ./...` for `GOOS=linux/darwin/windows` (`GOARCH=amd64`; vet also checks test
+files, so the windows vet catches files `go build` misses), `go test ./... -count=1`,
+and `bash -n scripts/*.sh`. If `golangci-lint` is installed it also runs
+`golangci-lint run` (config: `.golangci.yml`); otherwise it prints a one-line skip
+note and does not fail. Locally, `check.sh` currently narrows only the known
+`internal/wg/perf_bind_test.go` windows-vet line until its build-tag fix lands; every
+other windows vet error fails the gate. CI (`.github/workflows/ci.yml`) runs the test
+job on `ubuntu-latest`, the GOOS vet/build matrix as a hard gate, golangci-lint, and a
+weekly `govulncheck`.
 
 ## Roadmap
 
-1. Run the privileged steps on a machine where sudo is available (`tun-smoke.sh`, then
-   `e2e-wg.sh`) and fill in the pending numbers.
+1. Run the privileged steps on a root-capable Linux host/container (the
+   `scripts/server-*-e2e-linux.sh` e2e scripts) and fill in the pending numbers.
 2. NSH frontend over the control API in `docs/control-api.md`; decide HTTP vs unix socket
    and land the token check with the first mutating endpoint.
 3. Evaluate boringtun as a Rust data plane if the Go runtime becomes a constraint.

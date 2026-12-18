@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
 	"woobeat/internal/config"
 )
 
@@ -170,7 +169,7 @@ func TestServerNftScriptDefaultRelayOffMatchesLegacyOutput(t *testing.T) {
 	if got := serverNftScript(conf); got != want {
 		t.Errorf("default script changed:\n got:\n%s\nwant:\n%s", got, want)
 	}
-	for _, coord := range []*config.CoordConfig{nil, &config.CoordConfig{}, &config.CoordConfig{RelayPairs: nil}} {
+	for _, coord := range []*config.CoordConfig{nil, {}, {RelayPairs: nil}} {
 		conf.Server.Coord = coord
 		if got := serverNftScript(conf); got != want {
 			t.Errorf("coord=%+v script changed:\n%s", coord, got)
@@ -205,7 +204,7 @@ func TestServerNftScriptRelayWhitelistBidirectionalAndBeforeDrops(t *testing.T) 
 	if iDrop < 0 {
 		t.Fatalf("isolation drop changed or missing\n%s", script)
 	}
-	if !(iAB < iBA && iBA < iDrop) {
+	if iAB >= iBA || iBA >= iDrop {
 		t.Errorf("relay rule order = %d,%d drop=%d, want A->B then B->A before drop\n%s", iAB, iBA, iDrop, script)
 	}
 	if got := countScriptDrops(script); got != 3 {

@@ -37,13 +37,12 @@ import (
 	"sync/atomic"
 	"syscall"
 	"unsafe"
+	"woobeat/internal/config"
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
-
-	"woobeat/internal/config"
 )
 
 const (
@@ -145,10 +144,10 @@ func (t *rxOverflowTracker) observe(raw uint32) {
 	}
 	for {
 		prev := t.last.Load()
-		if uint32(prev) == raw {
+		if uint32(prev) == raw { //nolint:gosec // prev stores a uint32 overflow counter; truncation is the intended comparison
 			return
 		}
-		delta := uint32(raw - uint32(prev))
+		delta := uint32(raw - uint32(prev)) //nolint:gosec // prev stores a uint32 overflow counter; truncation is the intended arithmetic
 		if t.last.CompareAndSwap(prev, uint64(raw)) {
 			t.total.Add(uint64(delta))
 			return
@@ -216,6 +215,7 @@ func (b *linuxBind) publishStateLocked() {
 	})
 }
 
+// ParseEndpoint parses an addr:port string and registers the endpoint for route-change notifications.
 func (b *linuxBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	e, err := netip.ParseAddrPort(s)
 	if err != nil {
@@ -226,6 +226,7 @@ func (b *linuxBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	return ep, nil
 }
 
+// ClearSrc clears the cached sticky source address so the next send re-reads it.
 func (e *linuxEndpoint) ClearSrc() {
 	e.srcMu.Lock()
 	e.clearSrcLocked()
@@ -238,10 +239,16 @@ func (e *linuxEndpoint) clearSrcLocked() {
 	}
 }
 
-func (e *linuxEndpoint) DstIP() netip.Addr   { return e.AddrPort.Addr() }
-func (e *linuxEndpoint) DstToString() string { return e.AddrPort.String() }
-func (e *linuxEndpoint) DstToBytes() []byte  { b, _ := e.AddrPort.MarshalBinary(); return b }
+// DstIP returns the endpoint's destination IP.
+func (e *linuxEndpoint) DstIP() netip.Addr { return e.Addr() }
 
+// DstToString returns the endpoint as host:port.
+func (e *linuxEndpoint) DstToString() string { return e.String() }
+
+// DstToBytes returns the endpoint's binary address and port encoding.
+func (e *linuxEndpoint) DstToBytes() []byte { b, _ := e.MarshalBinary(); return b }
+
+// SrcIP returns the sticky source address learned from the last received packet, or an invalid address.
 func (e *linuxEndpoint) SrcIP() netip.Addr {
 	e.srcMu.RLock()
 	defer e.srcMu.RUnlock()
@@ -256,6 +263,7 @@ func (e *linuxEndpoint) SrcIP() netip.Addr {
 	return netip.Addr{}
 }
 
+// SrcToString returns SrcIP in string form.
 func (e *linuxEndpoint) SrcToString() string { return e.SrcIP().String() }
 
 func (b *linuxBind) listenConfig(groEnabled bool) *net.ListenConfig {
@@ -326,6 +334,7 @@ func probeUDPOffload(c *net.UDPConn) (txOffload, rxOffload bool) {
 	return txOffload, rxOffload
 }
 
+// Open binds UDPv4 and UDPv6 on the same port, enables GRO/GSO when available, and starts route-change tracking.
 func (b *linuxBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -397,9 +406,10 @@ again:
 	b.rxOverflow6.reset()
 	b.publishStateLocked()
 	b.startRouteListener()
-	return fns, uint16(port), nil
+	return fns, uint16(port), nil //nolint:gosec // G115: port comes from the kernel as a 16-bit port
 }
 
+// Close stops route-change tracking, closes both UDP sockets, and resets per-open state.
 func (b *linuxBind) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -432,6 +442,7 @@ func (b *linuxBind) Close() error {
 	return err2
 }
 
+// SetMark sets SO_MARK on the open UDP sockets for the configured firewall mark.
 func (b *linuxBind) SetMark(mark uint32) error {
 	b.mu.Lock()
 	v4, v6 := b.ipv4, b.ipv6
@@ -457,6 +468,7 @@ func (b *linuxBind) SetMark(mark uint32) error {
 	return nil
 }
 
+// BatchSize returns wireguard-go's ideal receive batch size.
 func (b *linuxBind) BatchSize() int { return conn.IdealBatchSize }
 
 type batchReader interface {
@@ -488,10 +500,6 @@ func (b *linuxBind) putSendMessagesUsed(msgs *[]ipv6.Message, used int) {
 	b.msgsPool.Put(msgs)
 }
 
-func (b *linuxBind) putSendMessages(msgs *[]ipv6.Message) {
-	b.putSendMessagesUsed(msgs, len(*msgs))
-}
-
 func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
 	for i := range *msgs {
 		m := &(*msgs)[i]
@@ -501,10 +509,6 @@ func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
 		*m = ipv6.Message{Buffers: bufs, OOB: oob}
 	}
 	b.rxMsgsPool.Put(msgs)
-}
-
-func (b *linuxBind) receiveIP(br batchReader, rxOffload bool, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-	return b.receiveIPWithOverflow(br, rxOffload, nil, bufs, sizes, eps)
 }
 
 func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overflow *rxOverflowTracker, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
@@ -632,6 +636,7 @@ func (b *linuxBind) ensureConnected4(target netip.AddrPort) bool {
 	return false
 }
 
+// Send writes bufs to endpoint, using GSO when available and the connected UDPv4 fast path when enabled.
 func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 	ep, ok := endpoint.(*linuxEndpoint)
 	if !ok {
@@ -809,7 +814,7 @@ func finishGSOBatch(msg *ipv6.Message, gsoSize, dgramCnt int, shortTail, avoidEq
 	if avoidEqualTail && !shortTail {
 		msg.Buffers = append(msg.Buffers, gsoTailSentinel)
 	}
-	setGSOSize(&msg.OOB, uint16(gsoSize))
+	setGSOSize(&msg.OOB, uint16(gsoSize)) //nolint:gosec // G115: gsoSize is bounded by maxPayloadLen (<= 65535)
 }
 
 func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err error) {
@@ -964,7 +969,7 @@ func setSrcControl(control *[]byte, ep *linuxEndpoint) {
 func errShouldDisableUDPGSO(err error) bool {
 	var serr *os.SyscallError
 	if errors.As(err, &serr) {
-		return serr.Err == unix.EIO
+		return errors.Is(serr.Err, unix.EIO)
 	}
 	return false
 }
@@ -1088,8 +1093,8 @@ func (rl *netlinkRouteListener) run() {
 	defer close(rl.done)
 	buf := make([]byte, 1<<16)
 	pfds := []unix.PollFd{
-		{Fd: int32(rl.fd), Events: unix.POLLIN},
-		{Fd: int32(rl.stopR), Events: unix.POLLIN},
+		{Fd: int32(rl.fd), Events: unix.POLLIN},    //nolint:gosec // G115: fd is a small process file descriptor
+		{Fd: int32(rl.stopR), Events: unix.POLLIN}, //nolint:gosec // G115: fd is a small process file descriptor
 	}
 	for {
 		pfds[0].Revents = 0

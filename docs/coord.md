@@ -22,7 +22,7 @@ intranet only (TLS, pinned certificate)                  public WireGuard UDP
                                                                            | egress eth0
 ```
 
-The coordinator allocates one /32 from `coord.pool` per registered node and hands the
+The coordinator allocates one host address from `server.pool` per registered node (`/32` for an IPv4 pool, `/128` for an IPv6 pool) and hands the
 node its WireGuard credentials in the snapshot. The server-side state file keeps only
 token hashes; plaintext tokens exist only in the admin's bootstrap file and the client's
 node-token file.
@@ -44,7 +44,7 @@ node-token file.
 
 - Authenticated with the node token from registration, not with a bootstrap token.
 - Returns the node's current credentials (its allocated `/32`, server public key,
-  `coord.public-endpoint`, tunnel CIDR) with an `ETag` header.
+  `server.public-endpoint`, tunnel CIDR) with an `ETag` header.
 - A conditional request whose `If-None-Match` matches the current ETag gets
   `304 Not Modified` with no body; the client keeps its current config. A changed
   snapshot returns `200` with the new ETag.
@@ -58,10 +58,13 @@ These rules are hard requirements, not deployment advice:
 - `coord.listen` must be a literal IP address of an intranet NIC, written as
   `<ip>:<port>` (for example `192.168.1.10:8443` or a ULA address).
 - Wildcard listeners `0.0.0.0` and `::` are forbidden.
-- Public IP addresses, host names and any listener reachable through NAT or port
-  forwarding are forbidden.
-- Loopback (`127.0.0.1` / `::1`) is accepted only for local debugging on the same
-  host; it is not a production binding and does not serve other nodes.
+- Public/global unicast IP addresses (including IPv4-mapped IPv6 forms), multicast
+  addresses, host names and any listener reachable through NAT or port forwarding
+  are forbidden and rejected at config load.
+- Allowed bind addresses are RFC1918 (`10/8`, `172.16/12`, `192.168/16`), IPv6 ULA
+  (`fc00::/7`), link-local unicast, and loopback. Loopback (`127.0.0.1` / `::1`) is
+  accepted only for local debugging on the same host; it is not a production
+  binding and does not serve other nodes.
 - The coordinator endpoint is TLS-only and separate from the WireGuard UDP port. Do
   not publish it on the public interface.
 
@@ -70,7 +73,7 @@ These rules are hard requirements, not deployment advice:
 The coordinator serves a self-signed certificate; there is no CA enrollment step.
 
 1. At startup `labctl srv` prints the certificate fingerprint as
-   `cert-sha256: <64 lowercase hex digits>` (SHA-256 of the DER certificate).
+   `cert-sha256: <64 lowercase hex digits>` (SHA-256 of the DER-encoded SubjectPublicKeyInfo (SPKI) of the certificate, not of the whole certificate DER).
 2. Put that exact value in the client's `coordinator.tls-fingerprint`. The client
    accepts the TLS connection only when the presented certificate matches this pin;
    system CA trust and hostname validation are not used as a substitute.
@@ -84,17 +87,23 @@ must be replaced with the value `labctl srv` prints.
 
 ## Server configuration
 
-`configs/server.yaml.example` carries the block commented out at the end so the
-server sample keeps its existing shape. Uncomment it to enable the coordinator:
+`configs/server.yaml.example` carries the block commented out inside the
+`server:` section so the server sample keeps its existing shape. Remove the
+leading `# ` from the coord-example lines to enable the coordinator:
 
 ```yaml
-coord:
-  listen: 192.168.1.10:8443
-  bootstrap-tokens-file: /etc/woobeat/bootstrap.tokens
-  state-file: /var/lib/woobeat/coord-state.json
+server:
   public-endpoint: 203.0.113.10:51820
   pool: 10.191.0.0/24
+  coord:
+    listen: 192.168.1.10:8443
+    bootstrap-tokens-file: /etc/woobeat/bootstrap.tokens
+    state-file: /var/lib/woobeat/coord-state.json
 ```
+
+`public-endpoint` and `pool` are `server:` keys (the same level as `egress`);
+the remaining fields live under `server.coord:`. Putting
+`public-endpoint`/`pool` under `coord:` is rejected as an unknown key.
 
 Fields:
 
@@ -102,20 +111,24 @@ Fields:
   to the binding rules above. This is the TLS control endpoint, not the WireGuard UDP
   port.
 - `coord.bootstrap-tokens-file` — path to the pre-provisioned bootstrap tokens, one
-  token per line. The file must be mode `0600`; every token works once and is
-  invalidated after use.
+  token per line. The file must be mode `0600`: `labctl srv` refuses to read a
+  group/other-readable token file (fix with `chmod 600`). Every token works once
+  and is invalidated after use.
 - `coord.state-file` — persistence file for consumed bootstrap token hashes, issued
   node token hashes and name-to-`/32` allocations. It stores hashes only, never
   plaintext tokens, and must be mode `0600`. Keep it across restarts so one-time
   tokens stay spent.
 - `coord.admin-token-file` (`server.coord.admin-token-file`) — path to the operator
-  admin token file (mode `0600`) for the Admin API below. Optional: when unset the
-  Admin API endpoints return `404`.
-- `coord.public-endpoint` — WireGuard `host:port` that registering clients are told
+  admin token file (mode `0600`, enforced on read the same way as the bootstrap
+  tokens file) for the Admin API below. Optional: when unset the Admin API
+  endpoints return `404`.
+- `server.public-endpoint` — WireGuard `host:port` that registering clients are told
   to dial over UDP (usually the server's public address and `interface.listen-port`).
-- `coord.pool` — IPv4 CIDR from which the coordinator allocates one `/32` per node.
-  It must lie inside the tunnel CIDR served by the interface and must not overlap the
-  server's own tunnel address.
+  This is a `server:` key, not a `server.coord:` key.
+- `server.pool` — a single-family IPv4 or IPv6 CIDR from which the coordinator
+  allocates one host address per node (`/32` for IPv4, `/128` for IPv6). It must
+  lie inside the tunnel CIDR served by the interface and must not overlap the
+  server's own tunnel address. This is a `server:` key, not a `server.coord:` key.
 - `coord.expose-endpoints` — when true, stored node endpoint candidates are
   included in snapshots (`false` by default; endpoints stay stored but hidden).
   Required, with `coord.direct-peers`, for direct connections.
@@ -145,11 +158,13 @@ The `coordinator` section has eight fields:
 - `coordinator.tls-fingerprint` — the `cert-sha256` value printed by `labctl srv`
   (64 lowercase hex digits), used for certificate pinning as described above.
 - `coordinator.bootstrap-token-file` — path to the single-use bootstrap token
-  provisioned by the admin (`0600`). It is read only for the first registration and
-  is never rewritten by the client.
+  provisioned by the admin (mode `0600`, enforced on read: the client refuses a
+  group/other-readable file). It is read only for the first registration and is
+  never rewritten by the client.
 - `coordinator.node-token-file` — where the client persists the node token issued by
-  `POST /v1/register` (`0600`, written atomically). It is reused on later starts;
-  the client never logs it. The server stores only its hash.
+  `POST /v1/register` (`0600`, written atomically; the mode is also enforced when
+  the file is read back on later starts). It is reused on later starts; the client
+  never logs it. The server stores only its hash.
 - `coordinator.cache-file` — last successful snapshot plus its ETag (`0600`). Used
   for **cache cold start**: on process start the client applies this cached snapshot
   immediately so a previously registered node can come up while the coordinator is

@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )

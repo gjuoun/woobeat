@@ -86,6 +86,7 @@ func (p *pipeTUN) Close() error             { _ = p.w.Close(); return p.r.Close(
 func (p *pipeTUN) Write(bufs [][]byte, offset int) (int, error) {
 	return len(bufs), nil
 }
+
 func (p *pipeTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	// Fixed 4-byte records so stream pipe behaves like framed datagrams.
 	n, err := p.r.Read(bufs[0][offset : offset+4])

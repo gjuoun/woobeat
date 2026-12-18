@@ -5,10 +5,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"woobeat/internal/config"
 
 	"golang.org/x/net/dns/dnsmessage"
-
-	"woobeat/internal/config"
 )
 
 func parseAuthReply(t *testing.T, reply []byte) ([]netip.Addr, dnsmessage.RCode) {

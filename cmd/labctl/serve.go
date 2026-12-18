@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -10,7 +11,6 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
 	"woobeat/internal/api"
 )
 
@@ -46,7 +46,7 @@ func cmdServe(args []string) int {
 	case sig := <-signals:
 		fmt.Printf("labctl: %s, shutting down\n", sig)
 	case err := <-serveErr:
-		if err != nil && err != http.ErrServerClosed {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(os.Stderr, "labctl: serve: %v\n", err)
 			return 1
 		}

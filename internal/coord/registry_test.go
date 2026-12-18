@@ -517,6 +517,7 @@ func TestRegistryIPv6PoolExhausted(t *testing.T) {
 		t.Fatalf("Register carol err = %v, want ErrPoolExhausted", err)
 	}
 }
+
 func TestStateDirCreated0700(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested", "coord")
 	cfg := RegistryConfig{
@@ -941,13 +942,14 @@ func TestSnapshotObservedEndpointGating(t *testing.T) {
 				t.Fatalf("peers = %+v, want 1", snap.Peers)
 			}
 			got := snap.Peers[0].Endpoints
-			if tt.wantNone {
+			switch {
+			case tt.wantNone:
 				if len(got) != 0 {
 					t.Fatalf("snapshot endpoints = %v, want none", got)
 				}
-			} else if len(got) != len(tt.want) {
+			case len(got) != len(tt.want):
 				t.Fatalf("snapshot endpoints = %v, want %v", got, tt.want)
-			} else {
+			default:
 				for i := range got {
 					if got[i] != tt.want[i] {
 						t.Fatalf("snapshot endpoints = %v, want %v", got, tt.want)

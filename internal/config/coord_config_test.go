@@ -347,6 +347,62 @@ func TestParseYAMLServerCoordRejects(t *testing.T) {
 	}
 }
 
+func TestParseYAMLServerCoordListenAddressPolicy(t *testing.T) {
+	allowed := []struct {
+		name   string
+		listen string
+	}{
+		{"private v4 rfc1918 192.168", "192.168.1.10:8443"},
+		{"private v4 rfc1918 10/8", "10.0.0.5:8443"},
+		{"private v4 rfc1918 172.16/12", "172.31.0.5:8443"},
+		{"ipv6 ula", "\"[fd00::1]:8443\""},
+		{"ipv6 ula fc00", "\"[fc12:3456::1]:8443\""},
+		{"link-local v4", "169.254.1.1:8443"},
+		{"link-local v6", "\"[fe80::1]:8443\""},
+		{"loopback v4 debug", "127.0.0.1:8443"},
+		{"loopback v6 debug", "\"[::1]:8443\""},
+	}
+	for _, tc := range allowed {
+		t.Run("allow "+tc.name, func(t *testing.T) {
+			cfg := mustParseYAML(t, serverCoordYAML(tc.listen, ""))
+			if cfg.Server == nil || cfg.Server.Coord == nil {
+				t.Fatal("Server.Coord = nil")
+			}
+		})
+	}
+
+	rejected := []struct {
+		name     string
+		listen   string
+		wantText string
+	}{
+		{"public v4", "8.8.8.8:8443", "server.coord.listen"},
+		{"public v6", "\"[2001:4860:4860::8888]:8443\"", "server.coord.listen"},
+		{"public v4-mapped v6", "\"[::ffff:8.8.8.8]:8443\"", "server.coord.listen"},
+		{"cgnat shared space", "100.64.0.1:8443", "server.coord.listen"},
+		{"documentation v4", "203.0.113.10:8443", "server.coord.listen"},
+		{"unspecified v4", "0.0.0.0:8443", "intranet"},
+		{"unspecified v6", "\"[::]:8443\"", "intranet"},
+		{"hostname", "coord.internal:8443", "IP literal"},
+		{"multicast v4", "224.0.0.1:8443", "multicast"},
+		{"multicast v6 link-local", "\"[ff02::1]:8443\"", "multicast"},
+	}
+	for _, tc := range rejected {
+		t.Run("reject "+tc.name, func(t *testing.T) {
+			_, err := ParseYAML(strings.NewReader(serverCoordYAML(tc.listen, "")))
+			if err == nil {
+				t.Fatalf("ParseYAML(listen=%s) succeeded, want error containing %q", tc.listen, tc.wantText)
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Errorf("err = %q, want it to contain %q", err.Error(), tc.wantText)
+			}
+			if !strings.Contains(err.Error(), "server.coord.listen") {
+				t.Errorf("err = %q, want field path server.coord.listen", err.Error())
+			}
+		})
+	}
+}
+
 func TestParseYAMLServerWithoutCoordRegression(t *testing.T) {
 	src := "mode: server\n" +
 		"interface:\n" +

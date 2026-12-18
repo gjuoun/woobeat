@@ -6,10 +6,10 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )
@@ -118,6 +118,19 @@ func (s *endpointRefreshState) commit(desired []string) {
 // whitespace, skips blank lines and # comments, and returns sha256 hashes in
 // the form coord.Registry.AddBootstrapHashes expects.
 func loadBootstrapTokenHashes(path string) ([][]byte, error) {
+	// Token files (bootstrap tokens and the admin token, which shares this
+	// reader) must be mode 0600; refuse group/other-readable files instead
+	// of silently trusting them. Windows synthesizes permissive mode bits
+	// in Go, so the check is skipped there.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("read bootstrap tokens %s: %w", path, err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("read bootstrap tokens %s: mode %04o is too permissive: chmod 600 %s", path, info.Mode().Perm(), path)
+		}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read bootstrap tokens %s: %w", path, err)

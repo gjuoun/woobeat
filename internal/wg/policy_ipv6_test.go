@@ -4,7 +4,6 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )
@@ -87,7 +86,7 @@ func TestRenderNFTPolicyIPv6DomainSets(t *testing.T) {
 	idxV4 := strings.Index(script, "ip daddr @domain_r0_tunnel ")
 	idxV6 := strings.Index(script, "ip6 daddr @domain_r0_tunnel6 ")
 	idxApp := strings.Index(script, "woobeat-app-chrome")
-	if !(idxV4 > 0 && idxV6 > idxV4 && idxApp > idxV6) {
+	if idxV4 <= 0 || idxV6 <= idxV4 || idxApp <= idxV6 {
 		t.Errorf("v6 rule order wrong: v4=%d v6=%d app=%d\n%s", idxV4, idxV6, idxApp, script)
 	}
 	if got := DomainSetName6(0, config.ActionTunnel); got != "domain_r0_tunnel6" {

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )
@@ -370,7 +369,7 @@ func (s *Server) serveTCP() {
 			if len(reply) == 0 || len(reply) > 65535 {
 				return
 			}
-			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply)))
+			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply))) //nolint:gosec // G115: len(reply) checked <= 65535 above
 			_, _ = c.Write(lenBuf[:])
 			_, _ = c.Write(reply)
 		}(conn)
@@ -380,11 +379,12 @@ func (s *Server) serveTCP() {
 func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, int) {
 	dec, matched := s.engine.MatchDomain(qname)
 	if !matched {
-		if s.engine.DefaultTunnel() && len(s.cfg.TunnelUpstream) > 0 {
+		switch {
+		case s.engine.DefaultTunnel() && len(s.cfg.TunnelUpstream) > 0:
 			dec = rules.Route
-		} else if len(s.cfg.DirectUpstream) > 0 {
+		case len(s.cfg.DirectUpstream) > 0:
 			dec = rules.Direct
-		} else {
+		default:
 			dec = rules.Route
 		}
 	}
@@ -475,10 +475,6 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 	// Stored after the observer so its pre-reply guarantee is unchanged.
 	s.maybeCacheReply(qname, qtype, reply)
 	return reply
-}
-
-func (s *Server) localZoneReply(req []byte, qname, suffix string, records map[string]netip.Addr) []byte {
-	return s.localZoneReplyInto(req, qname, suffix, records, nil)
 }
 
 func (s *Server) localZoneReplyInto(req []byte, qname, suffix string, records map[string]netip.Addr, dst []byte) []byte {

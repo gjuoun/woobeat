@@ -43,7 +43,7 @@ func SaveState(s State) error {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.WriteFile(StatePath, b, 0o600); err != nil {
+	if err := os.WriteFile(StatePath, b, 0o600); err != nil { //nolint:gosec // G303: StatePath is the fixed, documented 0600 state file
 		return fmt.Errorf("write %s: %w", StatePath, err)
 	}
 	return nil
@@ -69,6 +69,7 @@ func RemoveState() error {
 	}
 	return nil
 }
+
 func saveStateTo(path string, s State) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -80,6 +81,7 @@ func saveStateTo(path string, s State) error {
 	}
 	return nil
 }
+
 func loadStateFrom(path string) (State, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {

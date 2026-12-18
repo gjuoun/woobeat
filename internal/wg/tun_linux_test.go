@@ -7,10 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/conn"
-
-	"woobeat/internal/config"
 )
 
 func TestParseTunDrainEnv(t *testing.T) {

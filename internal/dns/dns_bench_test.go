@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"io"
 	"net"
@@ -9,13 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"crypto/tls"
-
-	"golang.org/x/net/dns/dnsmessage"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // These benchmarks measure the DNS forwarding plane over loopback sockets.

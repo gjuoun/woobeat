@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )
@@ -150,19 +149,6 @@ func orderedDirectEndpoints(advertised, observed []string, localAddrs []netip.Ad
 	out = append(out, observedTier...)
 	out = append(out, rest...)
 	return out
-}
-
-// selectDirectEndpoint picks the head of the ordered candidate queue: the
-// first candidate sharing a subnet with any local address wins, otherwise
-// the sorted-first candidate is the deterministic fallback. It is kept as
-// the single-candidate view of orderedDirectEndpoints for peers without
-// server-observed endpoints.
-func selectDirectEndpoint(sorted []string, localAddrs []netip.Addr) (string, bool) {
-	ordered := orderedDirectEndpoints(sorted, nil, localAddrs)
-	if len(ordered) > 0 {
-		return ordered[0], true
-	}
-	return "", false
 }
 
 // directPeerCandidate is one direct peer plus its ordered endpoint queue

@@ -8,10 +8,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"woobeat/internal/rules"
 
 	"golang.org/x/net/dns/dnsmessage"
-
-	"woobeat/internal/rules"
 )
 
 // fakeClock is a mutex-guarded manually advanced clock for cache tests.
@@ -262,7 +261,6 @@ func TestDNSCacheServFailNotCachedUnit(t *testing.T) {
 	if _, ok := srv.cacheLookup("api.tunnel.example", dnsmessage.TypeA, 0x9999); ok {
 		t.Errorf("SERVFAIL reply was cached, want never cached")
 	}
-
 }
 
 func TestDNSCacheOverflowClearsTable(t *testing.T) {

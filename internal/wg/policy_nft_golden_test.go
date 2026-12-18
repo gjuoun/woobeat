@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )

@@ -570,7 +570,7 @@ func normalizeEndpoints(eps []string) ([]string, error) {
 		}
 		ap, err := netip.ParseAddrPort(s)
 		if err != nil {
-			return nil, fmt.Errorf("coord: invalid endpoint %q: %v", raw, err)
+			return nil, fmt.Errorf("coord: invalid endpoint %q: %w", raw, err)
 		}
 		addr := ap.Addr()
 		if ap.Port() == 0 {

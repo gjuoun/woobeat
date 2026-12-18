@@ -8,13 +8,12 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"woobeat/internal/config"
 
 	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
-
-	"woobeat/internal/config"
 )
 
 // Device is an embedded wireguard-go device bound to a TUN interface.
@@ -148,6 +147,7 @@ func (b *uapiBuilder) prefix(k string, p netip.Prefix) {
 	b.buf = append(b.buf, '\n')
 }
 
+// String returns the accumulated UAPI text.
 func (b *uapiBuilder) String() string { return string(b.buf) }
 
 // UAPIFromConfig renders conf as the UAPI text IpcSet consumes.

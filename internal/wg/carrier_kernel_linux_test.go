@@ -4,7 +4,6 @@ package wg
 
 import (
 	"testing"
-
 	"woobeat/internal/config"
 )
 

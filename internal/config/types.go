@@ -113,7 +113,7 @@ func ParsePort(s string, allowZero bool) (Port, error) {
 	if n < lo || n > 65535 {
 		return 0, fmt.Errorf("%w: %d is outside %d-65535", ErrInvalidPort, n, lo)
 	}
-	return Port(n), nil
+	return Port(n), nil //nolint:gosec // G115: n is range-checked to 0..65535 above
 }
 
 // Uint16 returns p as a plain uint16.
@@ -248,7 +248,7 @@ func NewProcessName(s string) (ProcessName, error) {
 		return "", fmt.Errorf("%w: empty process name", ErrInvalidApp)
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') &&
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') &&
 			r != '.' && r != '_' && r != '-' && r != ' ' {
 			return "", fmt.Errorf("%w: %q has an invalid character %q", ErrInvalidApp, s, r)
 		}
@@ -319,7 +319,7 @@ func normalizePeerName(s string) (string, error) {
 		return "", fmt.Errorf("%w: %q longer than 63", ErrInvalidName, s)
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
 			return "", fmt.Errorf("%w: %q has an invalid character %q", ErrInvalidName, s, r)
 		}
 	}
@@ -346,7 +346,7 @@ func normalizeDNSSuffix(s string) (string, error) {
 			return "", fmt.Errorf("%w: %q label longer than 63", ErrInvalidDomain, s)
 		}
 		for _, r := range label {
-			if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
 				return "", fmt.Errorf("%w: %q has an invalid character %q", ErrInvalidDomain, s, r)
 			}
 		}
@@ -465,7 +465,7 @@ func ParseDomainPattern(s string) (DomainPattern, error) {
 			return DomainPattern{}, fmt.Errorf("%w: %q label longer than 63", ErrInvalidDomain, s)
 		}
 		for _, r := range label {
-			if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
 				return DomainPattern{}, fmt.Errorf("%w: %q has an invalid character %q", ErrInvalidDomain, s, r)
 			}
 		}

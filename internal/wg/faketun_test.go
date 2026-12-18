@@ -127,14 +127,3 @@ func (f *fakeTUN) next(t *testing.T) []byte {
 		return nil
 	}
 }
-
-// drain discards anything already queued (keepalives and the like).
-func (f *fakeTUN) drain() {
-	for {
-		select {
-		case <-f.out:
-		default:
-			return
-		}
-	}
-}

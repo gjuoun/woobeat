@@ -1,4 +1,4 @@
-// Package-level helpers that turn a routing decision into privileged BSD/macOS
+// Package wg routing helpers turn a routing decision into privileged BSD/macOS
 // commands. Every command is printed before it runs, so a bring-up is auditable
 // from the log alone.
 package wg
@@ -113,7 +113,7 @@ func netmaskHex(bits int) string {
 // 255.255.255.0.
 func netmaskDotted(bits int) string {
 	m := mask32(bits)
-	return fmt.Sprintf("%d.%d.%d.%d", byte(m>>24), byte(m>>16), byte(m>>8), byte(m))
+	return fmt.Sprintf("%d.%d.%d.%d", byte(m>>24), byte(m>>16), byte(m>>8), byte(m)) //nolint:gosec // G115: intentional byte split of a 32-bit mask
 }
 
 // isRouteExists reports the "route already installed" case, which route(8)

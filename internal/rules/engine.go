@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-
 	"woobeat/internal/config"
 )
 

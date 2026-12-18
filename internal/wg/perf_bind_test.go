@@ -1,3 +1,5 @@
+//go:build unix
+
 package wg
 
 // Test-only fork Bind for the Step 4 socket-buffer A/B (plan Step 2 verdict:
@@ -36,10 +38,10 @@ type perfEndpoint struct {
 
 func (e *perfEndpoint) ClearSrc()           {}
 func (e *perfEndpoint) SrcToString() string { return "" }
-func (e *perfEndpoint) DstToString() string { return e.AddrPort.String() }
-func (e *perfEndpoint) DstToBytes() []byte  { b, _ := e.AddrPort.MarshalBinary(); return b }
-func (e *perfEndpoint) DstIP() netip.Addr   { return e.AddrPort.Addr() }
-func (e *perfEndpoint) SrcIP() netip.Addr   { return e.AddrPort.Addr() }
+func (e *perfEndpoint) DstToString() string { return e.String() }
+func (e *perfEndpoint) DstToBytes() []byte  { b, _ := e.MarshalBinary(); return b }
+func (e *perfEndpoint) DstIP() netip.Addr   { return e.Addr() }
+func (e *perfEndpoint) SrcIP() netip.Addr   { return e.Addr() }
 
 func newPerfBufBind(size int) *perfBufBind { return &perfBufBind{size: size, effective: -1} }
 

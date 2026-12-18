@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,27 @@ func w3bClientOpts(t *testing.T, baseURL, name, pubkey string) ClientOptions {
 		BootstrapTokenFile: boot,
 		NodeTokenFile:      filepath.Join(dir, "node.token"),
 		CacheFile:          filepath.Join(dir, "snapshot-cache.json"),
+	}
+}
+
+func TestReadTokenFileRejectsPermissiveMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows synthesizes permissive mode bits; 0600 check is unix-only")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "token")
+	w3bWriteToken(t, path, "secret-token")
+	tok, err := readTokenFile(path)
+	if err != nil || tok != "secret-token" {
+		t.Fatalf("readTokenFile(0600) = %q, %v; want secret-token, nil", tok, err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatalf("chmod token: %v", err)
+	}
+	if _, err := readTokenFile(path); err == nil {
+		t.Fatal("readTokenFile succeeded on a 0644 token file, want chmod 600 error")
+	} else if !strings.Contains(err.Error(), "chmod 600") {
+		t.Errorf("error = %v, want chmod 600 guidance", err)
 	}
 }
 

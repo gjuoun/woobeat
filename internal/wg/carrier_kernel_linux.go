@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"syscall"
+	"woobeat/internal/config"
 
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
-
-	"woobeat/internal/config"
 )
 
 // kernelCarrier manages a native Linux wireguard.ko interface via netlink + wgctrl.
@@ -93,9 +92,13 @@ func openKernelCarrier(ifname string, conf *config.Config, fwmark int, audit io.
 	}, nil
 }
 
-func (k *kernelCarrier) Name() string         { return k.name }
+// Name returns the WireGuard interface name.
+func (k *kernelCarrier) Name() string { return k.name }
+
+// Kind reports that this carrier is the Linux kernel WireGuard module.
 func (k *kernelCarrier) Kind() config.Carrier { return config.CarrierKernel }
 
+// Status reads the live listen port, firewall mark, and peer stats from wireguard.ko via wgctrl.
 func (k *kernelCarrier) Status() (CarrierStatus, error) {
 	st := CarrierStatus{
 		Interface:    k.name,
@@ -123,6 +126,7 @@ func (k *kernelCarrier) Status() (CarrierStatus, error) {
 	return st, nil
 }
 
+// UpdatePeers applies peer additions, updates, and removals through wgctrl without replacing existing peers.
 func (k *kernelCarrier) UpdatePeers(peers []config.Peer) error {
 	if k.client == nil {
 		return errors.New("kernel carrier: wgctrl client is closed")
@@ -148,6 +152,7 @@ func (k *kernelCarrier) UpdatePeers(peers []config.Peer) error {
 	return nil
 }
 
+// Close releases the wgctrl client and deletes the WireGuard interface.
 func (k *kernelCarrier) Close() error {
 	var firstErr error
 	if k.client != nil {

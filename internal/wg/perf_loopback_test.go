@@ -1,3 +1,5 @@
+//go:build unix
+
 package wg
 
 // Pipelined loopback perf harness (test-only, env-gated by WOOBEAT_PERF).
@@ -34,12 +36,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
-
-	"woobeat/internal/config"
 )
 
 type perfResult struct {
@@ -220,11 +221,11 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 	if err := server.Up(); err != nil {
 		t.Fatalf("server Up: %v", err)
 	}
-	defer server.Down()
+	defer func() { _ = server.Down() }()
 	if err := client.Up(); err != nil {
 		t.Fatalf("client Up: %v", err)
 	}
-	defer client.Down()
+	defer func() { _ = client.Down() }()
 
 	var mu sync.Mutex
 	sentAt := make(map[uint64]time.Time)

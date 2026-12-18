@@ -72,9 +72,9 @@ func runCommand(cmd, path string, line int) (string, error) {
 			sum = sum[:160] + "..."
 		}
 		if sum == "" {
-			return "", fieldErr(path, line, fmt.Errorf("!command failed: %v (no stderr output)", runErr))
+			return "", fieldErr(path, line, fmt.Errorf("!command failed: %w (no stderr output)", runErr))
 		}
-		return "", fieldErr(path, line, fmt.Errorf("!command failed: %v (stderr: %s)", runErr, sum))
+		return "", fieldErr(path, line, fmt.Errorf("!command failed: %w (stderr: %s)", runErr, sum))
 	}
 	return strings.TrimRight(stdout.String(), " \t\r\n"), nil
 }
@@ -153,7 +153,7 @@ func unresolvedHost(host string, err error) error {
 	if err == nil {
 		return fmt.Errorf("%w %q: the resolver returned no addresses", ErrUnresolvedHost, host)
 	}
-	return fmt.Errorf("%w %q: %v", ErrUnresolvedHost, host, err)
+	return fmt.Errorf("%w %q: %w", ErrUnresolvedHost, host, err)
 }
 
 // rejectCommand reports a !command on a field outside the secret whitelist.
@@ -232,7 +232,7 @@ func ParseYAML(r io.Reader) (*Config, error) {
 			return parseYAMLRules(cfg, val)
 		default:
 			// Keep the client unknown-key wording unchanged.
-			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules, coordinator"))
+			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules, coordinator, mode, server"))
 		}
 		return nil
 	})
@@ -602,7 +602,7 @@ func isHex64(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= '0' && r <= '9') && !(r >= 'a' && r <= 'f') && !(r >= 'A' && r <= 'F') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			return false
 		}
 	}
@@ -626,8 +626,18 @@ func validateServerCoord(srv *ServerConfig) error {
 	if err != nil {
 		return fmt.Errorf("server.coord.listen: %w: %q must be an IP literal (host names are not allowed)", ErrInvalidCoord, host)
 	}
+	addr = addr.Unmap()
 	if addr.IsUnspecified() {
 		return fmt.Errorf("server.coord.listen: %w: coord listen must bind an intranet interface address, not %s", ErrInvalidCoord, host)
+	}
+	if addr.IsMulticast() {
+		return fmt.Errorf("server.coord.listen: %w: coord listen must bind an intranet interface address, not multicast address %s", ErrInvalidCoord, host)
+	}
+	// Intranet only: RFC1918/ULA via IsPrivate, plus link-local and
+	// loopback (loopback is accepted for local debugging only). Public
+	// and other global unicast addresses are rejected.
+	if !addr.IsPrivate() && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() {
+		return fmt.Errorf("server.coord.listen: %w: %s is not an intranet address: coord listen must bind an RFC1918, IPv6 ULA, link-local or loopback (local debugging only) interface address, not a public/global address", ErrInvalidCoord, host)
 	}
 	if _, err := ParsePort(portStr, false); err != nil {
 		return fmt.Errorf("server.coord.listen: %w", err)

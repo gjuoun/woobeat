@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/netip"
 	"testing"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )

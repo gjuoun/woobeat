@@ -28,7 +28,7 @@ func newFilePoller(f *os.File) *filePoller {
 	}
 	p := &filePoller{rc: rc}
 	p.control = func(fd uintptr) {
-		p.fds[0] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
+		p.fds[0] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN} //nolint:gosec // G115: fd is a small process file descriptor
 		n, err := unix.Poll(p.fds[:], 0)
 		p.pollErr = err
 		p.ready = n > 0 && (p.fds[0].Revents&unix.POLLIN) != 0

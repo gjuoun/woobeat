@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
-
 	"woobeat/internal/config"
 )
 
@@ -26,6 +25,7 @@ const (
 	Direct
 )
 
+// String returns "route", "direct", or "unknown" for an out-of-range value.
 func (d Decision) String() string {
 	switch d {
 	case Route:

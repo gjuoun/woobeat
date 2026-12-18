@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
 	"woobeat/internal/config"
 )
 
@@ -118,7 +117,41 @@ func zoneShortName(qname, suffix string) (string, bool) {
 	return "", false
 }
 
-// NewAuthoritativeServer binds UDP and TCP listeners on opts.Listen and starts serving.
+// listenAuthoritativePair binds TCP and UDP listeners on the same port. When
+// addr requests an ephemeral port (port 0), TCP is bound first and its chosen
+// port is reused for UDP; if UDP cannot bind that port, the pair is retried
+// with a fresh TCP port. This keeps both listeners on one port and avoids
+// failing on transient cross-protocol port collisions.
+func listenAuthoritativePair(addr string) (net.Listener, *net.UDPConn, error) {
+	_, port, splitErr := net.SplitHostPort(addr)
+	attempts := 1
+	if splitErr == nil && port == "0" {
+		attempts = 16
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		tcpLn, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("dns authoritative listen tcp %s: %w", addr, err)
+		}
+		tcpAddr := tcpLn.Addr().String()
+		udpPC, err := net.ListenPacket("udp", tcpAddr)
+		if err == nil {
+			udpConn, ok := udpPC.(*net.UDPConn)
+			if !ok {
+				_ = udpPC.Close()
+				_ = tcpLn.Close()
+				return nil, nil, fmt.Errorf("dns authoritative listen udp %s: unsupported connection type %T", tcpAddr, udpPC)
+			}
+			return tcpLn, udpConn, nil
+		}
+		_ = tcpLn.Close()
+		lastErr = fmt.Errorf("dns authoritative listen udp %s: %w", tcpAddr, err)
+	}
+	return nil, nil, lastErr
+}
+
+// NewAuthoritativeServer binds TCP and UDP listeners on the same port of opts.Listen and starts serving.
 func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, error) {
 	if strings.TrimSpace(opts.Listen) == "" {
 		return nil, errors.New("dns: authoritative server: empty listen address")
@@ -128,21 +161,9 @@ func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, er
 		timeout = 3 * time.Second
 	}
 	suffix := normalizeSuffix(opts.Suffix)
-	udpPC, err := net.ListenPacket("udp", opts.Listen)
+	tcpLn, udpConn, err := listenAuthoritativePair(opts.Listen)
 	if err != nil {
-		return nil, fmt.Errorf("dns authoritative listen udp %s: %w", opts.Listen, err)
-	}
-	udpConn, ok := udpPC.(*net.UDPConn)
-	if !ok {
-		_ = udpPC.Close()
-		return nil, fmt.Errorf("dns authoritative listen udp %s: unsupported connection type %T", opts.Listen, udpPC)
-	}
-	// Bind TCP on the exact port UDP bound (important when port 0 is used in tests).
-	tcpAddr := udpConn.LocalAddr().String()
-	tcpLn, err := net.Listen("tcp", tcpAddr)
-	if err != nil {
-		_ = udpConn.Close()
-		return nil, fmt.Errorf("dns authoritative listen tcp %s: %w", tcpAddr, err)
+		return nil, err
 	}
 	var allowed []netip.Prefix
 	if len(opts.AllowedSources) > 0 {
@@ -331,7 +352,7 @@ func (s *AuthoritativeServer) serveTCP() {
 			if len(reply) == 0 || len(reply) > 65535 {
 				return
 			}
-			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply)))
+			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply))) //nolint:gosec // G115: len(reply) checked <= 65535 above
 			_, _ = c.Write(lenBuf[:])
 			_, _ = c.Write(reply)
 		}(conn)
@@ -365,10 +386,6 @@ func sourceAllowed(src netip.Addr, prefixes []netip.Prefix) bool {
 		}
 	}
 	return false
-}
-
-func (s *AuthoritativeServer) servFail(req []byte) []byte {
-	return s.servFailInto(req, nil)
 }
 
 func (s *AuthoritativeServer) servFailInto(req, dst []byte) []byte {
@@ -456,7 +473,7 @@ func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream stri
 	_ = conn.SetDeadline(time.Now().Add(s.timeout))
 	if network == "tcp" {
 		var lenBuf [2]byte
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req)))
+		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req))) //nolint:gosec // G115: len(req) came from a 2-byte TCP length prefix (<= 65535)
 		if _, err := conn.Write(lenBuf[:]); err != nil {
 			return nil, err
 		}
