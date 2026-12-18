@@ -117,3 +117,195 @@ func TestDomainSetElemsIPv6(t *testing.T) {
 		t.Errorf("nft add args = %q, want %q", joined, want)
 	}
 }
+
+func TestBuildIPRuleSpecsFamily(t *testing.T) {
+	plan := rules.CompiledPlan{FullTunnel: true}
+	v4 := BuildIPRuleSpecs(plan)
+	if len(v4) != 6 {
+		t.Fatalf("v4 BuildIPRuleSpecs len = %d, want 6", len(v4))
+	}
+	for i, sp := range v4 {
+		if sp.Family != IPFamily4 {
+			t.Errorf("v4 spec[%d].Family = %d, want %d", i, sp.Family, IPFamily4)
+		}
+		if got := strings.Join(ipRuleArgs(sp, "add"), " "); strings.HasPrefix(got, "-6") {
+			t.Errorf("v4 spec[%d] argv has -6: %q", i, got)
+		}
+	}
+	if got := "ip " + strings.Join(ipRuleArgs(v4[0], "add"), " "); got != "ip rule add pref 5180 fwmark 0x51820 lookup main" {
+		t.Errorf("first v4 argv = %q", got)
+	}
+	if got := "ip " + strings.Join(ipRuleArgs(v4[5], "add"), " "); got != "ip rule add pref 5185 lookup 51820" {
+		t.Errorf("last v4 argv = %q", got)
+	}
+
+	both := BuildIPRuleSpecs(plan, true)
+	if len(both) != 12 {
+		t.Fatalf("dual-family BuildIPRuleSpecs len = %d, want 12", len(both))
+	}
+	for i := 0; i < 6; i++ {
+		if both[i].Family != IPFamily4 || both[i].Pref != v4[i].Pref || strings.Join(both[i].Args, " ") != strings.Join(v4[i].Args, " ") {
+			t.Errorf("v4 half changed at %d: %+v vs %+v", i, both[i], v4[i])
+		}
+	}
+	for i := 6; i < 12; i++ {
+		if both[i].Family != IPFamily6 {
+			t.Errorf("v6 spec[%d].Family = %d, want %d", i, both[i].Family, IPFamily6)
+		}
+		got := strings.Join(ipRuleArgs(both[i], "add"), " ")
+		if !strings.HasPrefix(got, "-6 rule add pref ") {
+			t.Errorf("v6 spec[%d] argv = %q, want -6 rule add", i, got)
+		}
+	}
+	wantV6 := []string{
+		"-6 rule add pref 5180 fwmark 0x51820 lookup main",
+		"-6 rule add pref 5181 fwmark 0x51821 lookup 51820",
+		"-6 rule add pref 5182 fwmark 0x51822 lookup main",
+		"-6 rule add pref 5183 fwmark 0x51823 lookup 51820",
+		"-6 rule add pref 5184 lookup main suppress_prefixlength 0",
+		"-6 rule add pref 5185 lookup 51820",
+	}
+	for i, want := range wantV6 {
+		if got := strings.Join(ipRuleArgs(both[6+i], "add"), " "); got != want {
+			t.Errorf("v6 spec[%d] = %q, want %q", i, got, want)
+		}
+	}
+	// Non-FullTunnel emits four v4 specs and four mirrored v6 specs.
+	partial := BuildIPRuleSpecs(rules.CompiledPlan{}, true)
+	if len(partial) != 8 {
+		t.Errorf("partial dual-family len = %d, want 8", len(partial))
+	}
+}
+
+func TestRenderNFTPolicyIPv6Masquerade(t *testing.T) {
+	v6Plan := rules.CompiledPlan{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("::/0")}, FullTunnel: true}
+	script := RenderNFTPolicy("woobeat", netip.MustParseAddr("fd00::2"), v6Plan, nil)
+	for _, want := range []string{
+		"oifname \"woobeat\" ip6 saddr != fd00::2 masquerade",
+		"oifname != \"woobeat\" oifname != \"lo\" ip6 saddr fd00::2 masquerade",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("v6 tunIP script missing %q\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, " ip saddr ") {
+		t.Errorf("v6 tunIP script unexpectedly emitted v4 masquerade\n%s", script)
+	}
+
+	// v4 tunIP but a v6 prefix routed via the tunnel still renders ip6 rules.
+	dualPlan := rules.CompiledPlan{
+		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("fd00:191::/64")},
+		FullTunnel: true,
+	}
+	script = RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), dualPlan, nil)
+	for _, want := range []string{
+		"oifname \"woobeat\" ip saddr != 10.191.0.2 masquerade",
+		"oifname \"woobeat\" ip6 saddr != { fd00:191::/64 } masquerade",
+		"oifname != \"woobeat\" oifname != \"lo\" ip6 saddr { fd00:191::/64 } masquerade",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("v4-tunIP + v6 allowed-ips script missing %q\n%s", want, script)
+		}
+	}
+
+	// v4-only output keeps no ip6 SNAT rules.
+	v4Only := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"),
+		rules.CompiledPlan{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, FullTunnel: true}, nil)
+	if strings.Contains(v4Only, "ip6 saddr") {
+		t.Errorf("v4-only script emitted ip6 postrouting\n%s", v4Only)
+	}
+
+	// With the full config, a secondary tunnel IPv6 address renders SNAT too.
+	cfg := &config.Config{Addresses: config.PrefixList{
+		netip.MustParsePrefix("10.191.0.2/24"),
+		netip.MustParsePrefix("fd00::2/64"),
+	}}
+	script = renderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), cfg, dualPlan, nil)
+	for _, want := range []string{
+		"oifname \"woobeat\" ip saddr != 10.191.0.2 masquerade",
+		"oifname \"woobeat\" ip6 saddr != fd00::2 masquerade",
+		"oifname != \"woobeat\" oifname != \"lo\" ip6 saddr fd00::2 masquerade",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("dual-address config script missing %q\n%s", want, script)
+		}
+	}
+
+	// Multiple tunnel v6 addresses render as a set.
+	cfgMulti := &config.Config{Addresses: config.PrefixList{
+		netip.MustParsePrefix("fd00::2/64"),
+		netip.MustParsePrefix("fd00::3/64"),
+	}}
+	script = renderNFTPolicy("woobeat", netip.MustParseAddr("fd00::2"), cfgMulti, v6Plan, nil)
+	if !strings.Contains(script, "ip6 saddr != { fd00::2, fd00::3 } masquerade") {
+		t.Errorf("multi v6 address set missing\n%s", script)
+	}
+}
+
+func TestRenderNFTPolicyDNSRedirectFamilies(t *testing.T) {
+	plan := rules.CompiledPlan{FullTunnel: true}
+
+	v4Cfg := &config.DNSConfig{
+		Listen:   config.Endpoint{Host: "127.0.0.53", Port: config.Port(5353)},
+		Redirect: true,
+	}
+	v4Script := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), plan, v4Cfg)
+	for _, want := range []string{
+		"ip daddr 127.0.0.0/8 accept",
+		"udp dport 53 dnat ip to 127.0.0.53:5353",
+		"tcp dport 53 dnat ip to 127.0.0.53:5353",
+	} {
+		if !strings.Contains(v4Script, want) {
+			t.Errorf("v4 redirect script missing %q\n%s", want, v4Script)
+		}
+	}
+	for _, forbid := range []string{"ip6 daddr ::1", "dnat ip6 to"} {
+		if strings.Contains(v4Script, forbid) {
+			t.Errorf("v4 listen emitted v6 redirect %q\n%s", forbid, v4Script)
+		}
+	}
+
+	v6Cfg := &config.DNSConfig{
+		Listen:   config.Endpoint{Host: "::1", Port: config.Port(53)},
+		Redirect: true,
+	}
+	v6Script := RenderNFTPolicy("woobeat", netip.MustParseAddr("fd00::2"), plan, v6Cfg)
+	for _, want := range []string{
+		"ip6 daddr ::1 udp dport 53 accept",
+		"ip6 daddr ::1 tcp dport 53 accept",
+		"udp dport 53 dnat ip6 to [::1]:53",
+		"tcp dport 53 dnat ip6 to [::1]:53",
+	} {
+		if !strings.Contains(v6Script, want) {
+			t.Errorf("v6 redirect script missing %q\n%s", want, v6Script)
+		}
+	}
+	for _, forbid := range []string{"ip daddr 127.0.0.0/8", "dnat ip to"} {
+		if strings.Contains(v6Script, forbid) {
+			t.Errorf("v6 listen emitted v4 redirect %q\n%s", forbid, v6Script)
+		}
+	}
+
+	dualCfg := &config.DNSConfig{
+		Listen:   config.Endpoint{Host: "localhost", Port: config.Port(53)},
+		Redirect: true,
+	}
+	dualScript := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), plan, dualCfg)
+	for _, want := range []string{
+		"ip daddr 127.0.0.0/8 accept",
+		"ip6 daddr ::1 udp dport 53 accept",
+		"dnat ip to localhost:53",
+		"dnat ip6 to localhost:53",
+	} {
+		if !strings.Contains(dualScript, want) {
+			t.Errorf("dual-family redirect script missing %q\n%s", want, dualScript)
+		}
+	}
+
+	if dnsListenNeedsRouteLocalnet(v6Cfg) {
+		t.Error("v6 DNS listen requested v4 route_localnet")
+	}
+	if !dnsListenNeedsRouteLocalnet(v4Cfg) {
+		t.Error("127.0.0.53 DNS listen should enable v4 route_localnet")
+	}
+}

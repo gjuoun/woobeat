@@ -18,6 +18,7 @@ func TestCleanupServerLeftovers(t *testing.T) {
 	rec := newRecorder()
 	orig := 0
 	var restored *int
+	var restoredIPv6 *int
 	var deleted string
 	state := State{
 		Interface:     "woobeat-srv",
@@ -28,6 +29,7 @@ func TestCleanupServerLeftovers(t *testing.T) {
 	}
 	err := cleanupServerLeftovers(rec.runner(), state,
 		func(value int) error { restored = &value; return nil },
+		func(value int) error { restoredIPv6 = &value; return nil },
 		func(name string) error { deleted = name; return nil })
 	if err != nil {
 		t.Fatalf("cleanupServerLeftovers: %v", err)
@@ -39,6 +41,9 @@ func TestCleanupServerLeftovers(t *testing.T) {
 	if restored == nil || *restored != 0 {
 		t.Errorf("restored ip_forward = %v, want 0", restored)
 	}
+	if restoredIPv6 != nil {
+		t.Errorf("restored ipv6_forward = %v, want none when unrecorded", *restoredIPv6)
+	}
 	if deleted != "woobeat-srv" {
 		t.Errorf("deleted interface = %q, want woobeat-srv", deleted)
 	}
@@ -49,10 +54,12 @@ func TestCleanupServerLeftovers(t *testing.T) {
 func TestCleanupServerLeftoversDefaults(t *testing.T) {
 	rec := newRecorder()
 	restored := false
+	restoredIPv6 := false
 	var deleted string
 	state := State{Interface: "woobeat0", Kind: "server"}
 	err := cleanupServerLeftovers(rec.runner(), state,
 		func(int) error { restored = true; return nil },
+		func(int) error { restoredIPv6 = true; return nil },
 		func(name string) error { deleted = name; return nil })
 	if err != nil {
 		t.Fatalf("cleanupServerLeftovers: %v", err)
@@ -63,6 +70,9 @@ func TestCleanupServerLeftoversDefaults(t *testing.T) {
 	}
 	if restored {
 		t.Error("ip_forward restored despite nil IPForwardOrig")
+	}
+	if restoredIPv6 {
+		t.Error("ipv6_forward restored despite nil IPv6ForwardOrig")
 	}
 	if deleted != "" {
 		t.Errorf("deleted interface = %q, want none (woobeat0 is not the server interface)", deleted)
@@ -84,6 +94,7 @@ func TestCleanupServerLeftoversToleratesMissingTable(t *testing.T) {
 	}
 	err := cleanupServerLeftovers(rec.runner(), state,
 		func(value int) error { restored = &value; return nil },
+		nil,
 		func(name string) error { deleted = name; return nil })
 	if err != nil {
 		t.Fatalf("cleanupServerLeftovers: %v, want missing-table tolerance", err)
@@ -123,7 +134,7 @@ func TestClientStateJSONOmitsServerFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	for _, key := range []string{"\"kind\"", "\"egress\"", "\"ip_forward_orig\"", "\"route_localnet_orig\"", "\"nat_table\"", "\"listen_port\""} {
+	for _, key := range []string{"\"kind\"", "\"egress\"", "\"ip_forward_orig\"", "\"ipv6_forward_orig\"", "\"route_localnet_orig\"", "\"nat_table\"", "\"listen_port\""} {
 		if strings.Contains(string(b), key) {
 			t.Errorf("client state JSON contains %s: %s", key, b)
 		}
@@ -139,16 +150,20 @@ func TestClientStateJSONOmitsServerFields(t *testing.T) {
 func TestCleanupServerLeftoversIgnoresForeignArtifacts(t *testing.T) {
 	rec := newRecorder()
 	orig := 1
+	orig6 := 1
 	restored := false
+	restoredIPv6 := false
 	deleted := false
 	state := State{
-		Interface:     "eth0",
-		Kind:          "server",
-		NATTable:      "other_srv",
-		IPForwardOrig: &orig,
+		Interface:       "eth0",
+		Kind:            "server",
+		NATTable:        "other_srv",
+		IPForwardOrig:   &orig,
+		IPv6ForwardOrig: &orig6,
 	}
 	err := cleanupServerLeftovers(rec.runner(), state,
 		func(int) error { restored = true; return nil },
+		func(int) error { restoredIPv6 = true; return nil },
 		func(string) error { deleted = true; return nil })
 	if err != nil {
 		t.Fatalf("cleanupServerLeftovers: %v", err)
@@ -158,6 +173,9 @@ func TestCleanupServerLeftoversIgnoresForeignArtifacts(t *testing.T) {
 	}
 	if restored {
 		t.Error("ip_forward restored despite orig=1 (only orig=0 is restored)")
+	}
+	if restoredIPv6 {
+		t.Error("ipv6_forward restored despite orig=1 (only orig=0 is restored)")
 	}
 	if deleted {
 		t.Error("foreign interface eth0 was deleted")
@@ -178,6 +196,7 @@ func TestCleanupServerLeftoversIdempotent(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		err := cleanupServerLeftovers(rec.runner(), state,
+			func(int) error { return nil },
 			func(int) error { return nil },
 			func(string) error { return errors.New("link not found: no such device") })
 		if err != nil {
@@ -275,12 +294,12 @@ func TestStateJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &gotClient); err != nil {
 		t.Fatalf("Unmarshal client: %v", err)
 	}
-	if gotClient.RouteTable != 51820 || gotClient.IPForwardOrig != nil || gotClient.Kind != "" {
+	if gotClient.RouteTable != 51820 || gotClient.IPForwardOrig != nil || gotClient.IPv6ForwardOrig != nil || gotClient.Kind != "" {
 		t.Errorf("client round trip = %+v, want route_table 51820 and no server fields", gotClient)
 	}
 	server := State{
 		Interface: "woobeat-srv", Kind: "server", NATTable: "woobeat_srv",
-		IPForwardOrig: &orig, ListenPort: 51820, PID: 7,
+		IPForwardOrig: &orig, IPv6ForwardOrig: &orig, ListenPort: 51820, PID: 7,
 	}
 	b, err = json.Marshal(server)
 	if err != nil {
@@ -293,8 +312,14 @@ func TestStateJSONRoundTrip(t *testing.T) {
 	if gotServer.IPForwardOrig == nil || *gotServer.IPForwardOrig != 0 {
 		t.Errorf("server ip_forward_orig = %v, want non-nil 0", gotServer.IPForwardOrig)
 	}
+	if gotServer.IPv6ForwardOrig == nil || *gotServer.IPv6ForwardOrig != 0 {
+		t.Errorf("server ipv6_forward_orig = %v, want non-nil 0", gotServer.IPv6ForwardOrig)
+	}
 	if !strings.Contains(string(b), "\"ip_forward_orig\":0") {
 		t.Errorf("server JSON missing ip_forward_orig:0: %s", b)
+	}
+	if !strings.Contains(string(b), "\"ipv6_forward_orig\":0") {
+		t.Errorf("server JSON missing ipv6_forward_orig:0: %s", b)
 	}
 }
 
@@ -373,5 +398,78 @@ func TestCleanupClientLeftoversRouteLocalnetErrorContinues(t *testing.T) {
 	}
 	if deleted != "woobeat" {
 		t.Errorf("deleted interface = %q, want woobeat", deleted)
+	}
+}
+
+// TestCleanupServerLeftoversRestoresIPv6Forward pins that a recorded
+// ipv6_forward_orig=0 is restored alongside ip_forward and before the link is
+// deleted.
+func TestCleanupServerLeftoversRestoresIPv6Forward(t *testing.T) {
+	rec := newRecorder()
+	orig6 := 0
+	var restoredIPv6 *int
+	deleted := ""
+	state := State{
+		Interface:       "woobeat-srv",
+		Kind:            "server",
+		IPv6ForwardOrig: &orig6,
+	}
+	err := cleanupServerLeftovers(rec.runner(), state,
+		nil,
+		func(value int) error { restoredIPv6 = &value; return nil },
+		func(name string) error { deleted = name; return nil })
+	if err != nil {
+		t.Fatalf("cleanupServerLeftovers: %v", err)
+	}
+	if restoredIPv6 == nil || *restoredIPv6 != 0 {
+		t.Errorf("restored ipv6_forward = %v, want 0", restoredIPv6)
+	}
+	if deleted != "woobeat-srv" {
+		t.Errorf("deleted interface = %q, want woobeat-srv", deleted)
+	}
+}
+
+// TestCleanupServerLeftoversIPv6ForwardErrorContinues pins that a failed
+// ipv6_forward restore is reported but does not block the interface delete.
+func TestCleanupServerLeftoversIPv6ForwardErrorContinues(t *testing.T) {
+	rec := newRecorder()
+	orig := 0
+	orig6 := 0
+	deleted := ""
+	state := State{
+		Interface:       "woobeat-srv",
+		Kind:            "server",
+		IPForwardOrig:   &orig,
+		IPv6ForwardOrig: &orig6,
+	}
+	err := cleanupServerLeftovers(rec.runner(), state,
+		func(int) error { return nil },
+		func(int) error { return errors.New("sysctl write denied") },
+		func(name string) error { deleted = name; return nil })
+	if err == nil || !strings.Contains(err.Error(), "ipv6_forward") {
+		t.Fatalf("cleanupServerLeftovers = %v, want ipv6_forward restore error", err)
+	}
+	if deleted != "woobeat-srv" {
+		t.Errorf("deleted interface = %q, want woobeat-srv", deleted)
+	}
+}
+
+// TestCleanupClientLeftoversIPv6Routes pins that v6 routes recorded in state
+// are deleted with ip -6 route del (the v4 path stays unchanged).
+func TestCleanupClientLeftoversIPv6Routes(t *testing.T) {
+	rec := newRecorder()
+	state := State{
+		Interface: "woobeat",
+		Routes:    []string{"203.0.113.0/24", "fd00:191::/64"},
+	}
+	if err := cleanupClientLeftovers(rec.runner(), state, nil, func(string) error { return nil }); err != nil {
+		t.Fatalf("cleanupClientLeftovers: %v", err)
+	}
+	want := [][]string{
+		{"ip", "route", "del", "203.0.113.0/24", "dev", "woobeat"},
+		{"ip", "-6", "route", "del", "fd00:191::/64", "dev", "woobeat"},
+	}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
 	}
 }

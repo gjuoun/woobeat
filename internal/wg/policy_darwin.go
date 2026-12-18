@@ -53,7 +53,7 @@ func startDarwinPolicy(iface string, conf *config.Config, runner *Runner, audit 
 		}
 		dp.dnsSrv = srv
 		if audit != nil {
-			fmt.Fprintf(audit, "dns: listening on %s (darwin dynamic /32 routes)\n", srv.ListenAddr())
+			fmt.Fprintf(audit, "dns: listening on %s (darwin dynamic /32 and /128 routes)\n", srv.ListenAddr())
 		}
 	}
 	return dp, nil
@@ -66,10 +66,11 @@ func (dp *darwinPolicy) onDNSResolve(_ string, dec rules.Decision, ips []netip.A
 	dp.mu.Lock()
 	defer dp.mu.Unlock()
 	for _, ip := range ips {
-		if !ip.Is4() {
+		ip = ip.Unmap().WithZone("")
+		if !ip.IsValid() {
 			continue
 		}
-		p := netip.PrefixFrom(ip, 32)
+		p := netip.PrefixFrom(ip, ip.BitLen())
 		if _, exists := dp.dynHost[p]; exists {
 			continue
 		}
@@ -90,7 +91,7 @@ func (dp *darwinPolicy) Close() error {
 	dp.mu.Lock()
 	defer dp.mu.Unlock()
 	for p := range dp.dynHost {
-		if err := dp.runner.DeleteRoute(dp.iface, p); err != nil && firstErr == nil {
+		if err := dp.runner.DeleteRoute(dp.iface, p); err != nil && !isAlreadyGoneErr(err) && firstErr == nil {
 			firstErr = err
 		}
 	}

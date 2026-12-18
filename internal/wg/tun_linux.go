@@ -147,10 +147,10 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		t.policy = lp
 		t.routeTable = PolicyRouteTable
 		if !plan.FullTunnel {
-			local := conf.Addresses[0].Masked()
+			locals := localPrefixes(conf)
 			for _, prefix := range AllowedIPs(conf) {
 				p := prefix.Masked()
-				if prefixWithin(p, local) || p.Bits() == 0 {
+				if prefixWithinAny(p, locals) || p.Bits() == 0 {
 					continue
 				}
 				if err := t.runner.AddIPRoute(t.iface, p); err != nil {
@@ -167,10 +167,10 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		}
 	} else {
 		// Simple CIDR-only path (no rules / no DNS / no full-tunnel policy): zero nft overhead.
-		local := conf.Addresses[0].Masked()
+		locals := localPrefixes(conf)
 		for _, prefix := range AllowedIPs(conf) {
 			p := prefix.Masked()
-			if prefixWithin(p, local) {
+			if prefixWithinAny(p, locals) {
 				continue
 			}
 			if err := t.runner.AddIPRoute(t.iface, p); err != nil {
@@ -189,6 +189,44 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	return t, nil
 }
 
+// localPrefixes returns the masked interface subnets for every configured
+// [Interface] Address. The first address remains the primary address for
+// single-address consumers (policy tunIP, DNS listen, state); route filtering
+// must exclude prefixes inside any of them because the kernel installs a
+// connected route for each configured address.
+func localPrefixes(conf *config.Config) []netip.Prefix {
+	if conf == nil {
+		return nil
+	}
+	out := make([]netip.Prefix, 0, len(conf.Addresses))
+	for _, addr := range conf.Addresses {
+		out = append(out, addr.Masked())
+	}
+	return out
+}
+
+func prefixWithinAny(p netip.Prefix, locals []netip.Prefix) bool {
+	for _, local := range locals {
+		if prefixWithin(p, local) {
+			return true
+		}
+	}
+	return false
+}
+
+// excludeLocalPrefixes drops prefixes covered by any configured interface
+// subnet, mirroring excludeLocalPrefix for multi-address configs.
+func excludeLocalPrefixes(in []netip.Prefix, locals []netip.Prefix) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(in))
+	for _, p := range in {
+		if prefixWithinAny(p, locals) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 func openUserspaceLinux(conf *config.Config, runner *Runner) (*userspaceCarrier, error) {
 	tdev, err := tun.CreateTUN(tunName, conf.MTU.Int())
 	if err != nil {
@@ -203,9 +241,11 @@ func openUserspaceLinux(conf *config.Config, runner *Runner) (*userspaceCarrier,
 		tdev.Close()
 		return nil, fmt.Errorf("tun name: %w", err)
 	}
-	if err := runner.SetIPAddress(name, conf.Addresses[0]); err != nil {
-		tdev.Close()
-		return nil, err
+	for _, addr := range conf.Addresses.Prefixes() {
+		if err := runner.SetIPAddress(name, addr); err != nil {
+			tdev.Close()
+			return nil, err
+		}
 	}
 	if err := runner.LinkUp(name); err != nil {
 		tdev.Close()
@@ -307,10 +347,10 @@ func (t *Tunnel) RouteCount() int { return len(t.routes) }
 func (t *Tunnel) UpdatePeers(peers []config.Peer) error {
 	current := canonicalPrefixes(t.routes)
 	desired := peerAllowedIPs(peers)
-	if t.conf != nil && len(t.conf.Addresses) > 0 {
-		local := t.conf.Addresses[0].Masked()
-		current = excludeLocalPrefix(current, local)
-		desired = excludeLocalPrefix(desired, local)
+	if t.conf != nil {
+		locals := localPrefixes(t.conf)
+		current = excludeLocalPrefixes(current, locals)
+		desired = excludeLocalPrefixes(desired, locals)
 	}
 	if !samePrefixSet(current, desired) {
 		return fmt.Errorf("peer allowed-ips changed (%v -> %v); restart required", current, desired)
@@ -387,7 +427,7 @@ func (t *Tunnel) Close() error {
 func CleanupLeftovers(state State, audit io.Writer) error {
 	runner := NewRunner(audit)
 	if state.Kind == "server" {
-		return cleanupServerLeftovers(runner, state, writeIPForward, deleteServerLink)
+		return cleanupServerLeftovers(runner, state, writeIPForward, writeIPv6Forward, deleteServerLink)
 	}
 	cleanupPolicyLeftovers(runner, state.RouteTable)
 	return cleanupClientLeftovers(runner, state, writeRouteLocalnet, deleteClientLink)
@@ -412,6 +452,13 @@ func deleteClientLink(name string) error {
 // following the commandTimeout seam in internal/config.
 var writeIPForward = func(value int) error {
 	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(strconv.Itoa(value)+"\n"), 0o644)
+}
+
+// writeIPv6Forward restores net.ipv6.conf.all.forwarding to the value
+// recorded before server bring-up. It is a package var for the same test
+// seam as writeIPForward.
+var writeIPv6Forward = func(value int) error {
+	return os.WriteFile(ipv6ForwardPath, []byte(strconv.Itoa(value)+"\n"), 0o644)
 }
 
 // deleteServerLink deletes an interface via netlink. A link that cannot be

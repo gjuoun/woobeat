@@ -3,6 +3,9 @@
 package wg
 
 import (
+	"net/netip"
+	"reflect"
+	"strings"
 	"testing"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -133,5 +136,105 @@ func TestUserspaceCarrierStatusRXOverflows(t *testing.T) {
 	}
 	if st.RXOverflows != 77 {
 		t.Fatalf("Status.RXOverflows = %d, want 77", st.RXOverflows)
+	}
+}
+
+func TestLocalPrefixesMultiAddress(t *testing.T) {
+	conf := &config.Config{Addresses: mustAddressList(t, "10.191.0.2/24", "fd00:191::2/64")}
+	got := localPrefixes(conf)
+	want := []netip.Prefix{
+		netip.MustParsePrefix("10.191.0.0/24"),
+		netip.MustParsePrefix("fd00:191::/64"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("localPrefixes = %v, want %v", got, want)
+	}
+	if localPrefixes(nil) != nil {
+		t.Errorf("localPrefixes(nil) = %v, want nil", localPrefixes(nil))
+	}
+}
+
+func TestExcludeLocalPrefixesDualStack(t *testing.T) {
+	locals := localPrefixes(&config.Config{Addresses: mustAddressList(t, "10.191.0.2/24", "fd00:191::2/64")})
+	in := []netip.Prefix{
+		netip.MustParsePrefix("10.191.0.3/32"),
+		netip.MustParsePrefix("fd00:191::3/128"),
+		netip.MustParsePrefix("10.192.0.0/24"),
+		netip.MustParsePrefix("fd00:192::/64"),
+	}
+	want := []netip.Prefix{
+		netip.MustParsePrefix("10.192.0.0/24"),
+		netip.MustParsePrefix("fd00:192::/64"),
+	}
+	if got := excludeLocalPrefixes(in, locals); !reflect.DeepEqual(got, want) {
+		t.Errorf("excludeLocalPrefixes = %v, want %v", got, want)
+	}
+}
+
+func TestTunnelUpdatePeersMultiAddressLocalSubnets(t *testing.T) {
+	_, serverPub := genKey(t)
+	_, bobPub := genKey(t)
+	_, carolPub := genKey(t)
+
+	serverPeer := config.Peer{PublicKey: serverPub, AllowedIPs: mustPrefixListMulti(t, "10.191.0.0/24", "fd00:191::/64")}
+	conf := &config.Config{
+		Addresses:  mustAddressList(t, "10.191.0.2/24", "fd00:191::2/64"),
+		PrivateKey: serverPub,
+		Peers:      []config.Peer{serverPeer},
+	}
+	fake := &recordingCarrier{name: "woobeat"}
+	tun := &Tunnel{
+		iface:   "woobeat",
+		conf:    conf,
+		carrier: fake,
+		routes:  nil,
+	}
+	if err := tun.UpdatePeers([]config.Peer{serverPeer}); err != nil {
+		t.Fatalf("UpdatePeers with both local subnets: %v", err)
+	}
+
+	// A /128 inside the second (IPv6) interface subnet hot-updates freely.
+	bobPeer := config.Peer{PublicKey: bobPub, AllowedIPs: mustPrefixListMulti(t, "fd00:191::3/128")}
+	if err := tun.UpdatePeers([]config.Peer{serverPeer, bobPeer}); err != nil {
+		t.Errorf("UpdatePeers with in-subnet IPv6 /128 = %v, want nil", err)
+	}
+
+	// A v6 prefix outside every local subnet is still a route change.
+	carolPeer := config.Peer{PublicKey: carolPub, AllowedIPs: mustPrefixListMulti(t, "fd00:192::3/128")}
+	if err := tun.UpdatePeers([]config.Peer{serverPeer, carolPeer}); err == nil || !strings.Contains(err.Error(), "restart required") {
+		t.Errorf("UpdatePeers with out-of-subnet IPv6 /128 = %v, want restart required", err)
+	}
+}
+
+func TestServerDNSListenAddrBrackets(t *testing.T) {
+	v4 := &config.Config{Addresses: mustAddressList(t, "10.191.0.1/24")}
+	if got := serverDNSListenAddr(v4); got != "10.191.0.1:53" {
+		t.Errorf("serverDNSListenAddr(v4) = %q, want 10.191.0.1:53", got)
+	}
+	v6 := &config.Config{Addresses: mustAddressList(t, "fd00::1/64")}
+	if got := serverDNSListenAddr(v6); got != "[fd00::1]:53" {
+		t.Errorf("serverDNSListenAddr(v6) = %q, want [fd00::1]:53", got)
+	}
+}
+
+func TestRestoreIPv6Forward(t *testing.T) {
+	orig := writeIPv6Forward
+	t.Cleanup(func() { writeIPv6Forward = orig })
+	var wrote *int
+	writeIPv6Forward = func(value int) error {
+		wrote = &value
+		return nil
+	}
+	if err := restoreIPv6Forward(nil); err != nil {
+		t.Fatalf("restoreIPv6Forward(nil): %v", err)
+	}
+	if wrote != nil {
+		t.Errorf("restoreIPv6Forward(nil) wrote %d, want no write", *wrote)
+	}
+	if err := restoreIPv6Forward(intPtr(0)); err != nil {
+		t.Fatalf("restoreIPv6Forward(0): %v", err)
+	}
+	if wrote == nil || *wrote != 0 {
+		t.Errorf("restoreIPv6Forward(0) wrote %v, want 0", wrote)
 	}
 }

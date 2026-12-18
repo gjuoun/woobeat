@@ -382,6 +382,59 @@ func TestServerDecideIPForward(t *testing.T) {
 	}
 }
 
+func TestServerDecideIPv6Forward(t *testing.T) {
+	cases := []struct {
+		current    int
+		wantWrite  *int
+		wantRecord *int
+	}{
+		{current: 0, wantWrite: intPtr(1), wantRecord: intPtr(0)},
+		{current: 1, wantWrite: nil, wantRecord: nil},
+		{current: 2, wantWrite: nil, wantRecord: nil},
+		{current: -1, wantWrite: nil, wantRecord: nil},
+	}
+	for _, tc := range cases {
+		write, record := decideIPv6Forward(tc.current)
+		if !sameIntPtr(write, tc.wantWrite) || !sameIntPtr(record, tc.wantRecord) {
+			t.Errorf("decideIPv6Forward(%d) = (%v, %v), want (%v, %v)",
+				tc.current, intPtrString(write), intPtrString(record), intPtrString(tc.wantWrite), intPtrString(tc.wantRecord))
+		}
+	}
+}
+
+func TestServerConfHasIPv6Address(t *testing.T) {
+	if confHasIPv6Address(nil) {
+		t.Error("confHasIPv6Address(nil) = true, want false")
+	}
+	if confHasIPv6Address(&config.Config{}) {
+		t.Error("confHasIPv6Address(empty) = true, want false")
+	}
+	v4 := &config.Config{Addresses: mustAddressList(t, "10.191.0.1/24")}
+	if confHasIPv6Address(v4) {
+		t.Error("confHasIPv6Address(v4-only) = true, want false")
+	}
+	v6 := &config.Config{Addresses: mustAddressList(t, "fd00::1/64")}
+	if !confHasIPv6Address(v6) {
+		t.Error("confHasIPv6Address(v6) = false, want true")
+	}
+	dual := &config.Config{Addresses: mustAddressList(t, "10.191.0.1/24", "fd00::1/64")}
+	if !confHasIPv6Address(dual) {
+		t.Error("confHasIPv6Address(dual-stack) = false, want true")
+	}
+}
+
+func TestServerStateIncludesIPv6ForwardOrig(t *testing.T) {
+	orig := 0
+	tun := &ServerTunnel{
+		conf:            serverTestConfig(t, "eth0", "10.191.0.2/32"),
+		origIPv6Forward: &orig,
+	}
+	st := tun.State("/tmp/server.yaml")
+	if st.IPv6ForwardOrig == nil || *st.IPv6ForwardOrig != 0 {
+		t.Errorf("State().IPv6ForwardOrig = %v, want non-nil 0", st.IPv6ForwardOrig)
+	}
+}
+
 func TestServerBringUpServerStubOnNonLinux(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		t.Skip("server_other stub applies only on non-linux")

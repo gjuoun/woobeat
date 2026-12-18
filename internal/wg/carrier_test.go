@@ -68,6 +68,21 @@ func TestWgctrlConfigFromConfig(t *testing.T) {
 	}
 }
 
+func TestCanonicalPrefixesNormalizes4In6(t *testing.T) {
+	got := canonicalPrefixes([]netip.Prefix{
+		netip.MustParsePrefix("::ffff:10.0.0.0/120"),
+		netip.MustParsePrefix("10.0.0.0/24"),
+		netip.MustParsePrefix("::ffff:10.0.0.0/95"),
+	})
+	if want := netip.MustParsePrefix("10.0.0.0/24"); len(got) != 1 || got[0] != want {
+		t.Errorf("canonicalPrefixes = %v, want [%v]", got, want)
+	}
+	nets := prefixesToIPNets([]netip.Prefix{netip.MustParsePrefix("::ffff:10.0.0.0/120")})
+	if len(nets) != 1 || nets[0].String() != "10.0.0.0/24" {
+		t.Errorf("prefixesToIPNets = %v, want [10.0.0.0/24]", nets)
+	}
+}
+
 func TestDarwinRejectsKernelCarrier(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin-only check")

@@ -59,19 +59,69 @@ func TestIPRouteCommands(t *testing.T) {
 	}
 }
 
-// TestIPHelpersRejectIPv6 keeps the Linux layer on the same IPv4-only footing
-// as SetAddress this round: nothing is run when the address is not IPv4.
-func TestIPHelpersRejectIPv6(t *testing.T) {
+// TestIPHelpersIPv6Commands pins the v6 argv shapes: `ip -6 addr add` and
+// `ip -6 route add/del`, with route prefixes masked and dev preserved.
+func TestIPHelpersIPv6Commands(t *testing.T) {
 	rec := newRecorder()
 	r := rec.runner()
-	if err := r.SetIPAddress("woobeat", netip.MustParsePrefix("fd00::2/64")); err == nil {
-		t.Error("SetIPAddress(fd00::2/64) = nil, want an error this round")
+	if err := r.SetIPAddress("woobeat", netip.MustParsePrefix("fd00::2/64")); err != nil {
+		t.Fatalf("SetIPAddress(fd00::2/64): %v", err)
 	}
-	if err := r.AddIPRoute("woobeat", netip.MustParsePrefix("fd00:191::/64")); err == nil {
-		t.Error("AddIPRoute(fd00:191::/64) = nil, want an error this round")
+	if err := r.AddIPRoute("woobeat", netip.MustParsePrefix("fd00:191::9/64")); err != nil {
+		t.Fatalf("AddIPRoute(fd00:191::9/64): %v", err)
 	}
-	if len(rec.cmds) != 0 {
-		t.Errorf("ran %v despite rejecting IPv6", rec.cmds)
+	if err := r.DeleteIPRoute("woobeat", netip.MustParsePrefix("fd00:191::/64")); err != nil {
+		t.Fatalf("DeleteIPRoute(fd00:191::/64): %v", err)
+	}
+	want := [][]string{
+		{"ip", "-6", "addr", "add", "fd00::2/64", "dev", "woobeat"},
+		{"ip", "-6", "route", "add", "fd00:191::/64", "dev", "woobeat"},
+		{"ip", "-6", "route", "del", "fd00:191::/64", "dev", "woobeat"},
+	}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
+	}
+	for _, line := range []string{
+		"run: ip -6 addr add fd00::2/64 dev woobeat",
+		"run: ip -6 route add fd00:191::/64 dev woobeat",
+		"run: ip -6 route del fd00:191::/64 dev woobeat",
+	} {
+		if !strings.Contains(rec.out.String(), line) {
+			t.Errorf("audit log %q does not contain %q", rec.out.String(), line)
+		}
+	}
+}
+
+// TestFlushIPRouteTableBothFamilies pins that a numbered table flush covers
+// both the v4 and v6 route tables with the same table number.
+func TestFlushIPRouteTableBothFamilies(t *testing.T) {
+	rec := newRecorder()
+	if err := rec.runner().FlushIPRouteTable(51820); err != nil {
+		t.Fatalf("FlushIPRouteTable: %v", err)
+	}
+	want := [][]string{
+		{"ip", "route", "flush", "table", "51820"},
+		{"ip", "-6", "route", "flush", "table", "51820"},
+	}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
+	}
+}
+
+// TestFlushIPRouteTableAttemptsBothFamiliesOnError proves a v4 flush failure
+// does not skip the v6 flush, and the failure is still reported.
+func TestFlushIPRouteTableAttemptsBothFamiliesOnError(t *testing.T) {
+	rec := newRecorder()
+	rec.err = errors.New("exit status 2")
+	err := rec.runner().FlushIPRouteTable(51820)
+	if err == nil {
+		t.Fatal("FlushIPRouteTable = nil, want the wrapped failure")
+	}
+	if !strings.Contains(err.Error(), "ip -6 route flush") {
+		t.Errorf("error = %q, want it to name the v6 command", err)
+	}
+	if len(rec.cmds) != 2 {
+		t.Errorf("ran %v, want both v4 and v6 flush commands", rec.cmds)
 	}
 }
 
