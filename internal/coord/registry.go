@@ -48,6 +48,7 @@ type Registry struct {
 	serverInfo      ServerInfo
 	version         int64
 	nextIP          netip.Addr
+	reserved        []netip.Addr // pool addresses never allocated; fixed after NewRegistry
 	nodes           []nodeRecord
 	bootstrapHashes [][]byte
 	creds           map[string][]byte // normalized node name -> sha256(credential)
@@ -61,24 +62,39 @@ type Registry struct {
 }
 
 // NewRegistry validates cfg and loads persisted state if StatePath exists.
+//
+// The registry is single-family: Pool is either an IPv4 or an IPv6 prefix, and
+// ServerAddr must be of the same family (and inside the pool). Mixed-family
+// configuration is rejected here so that every allocated address, every
+// persisted next_ip/allowed_ip and every snapshot entry share one family.
+// Dual-stack (two pools) is not supported.
 func NewRegistry(cfg RegistryConfig) (*Registry, error) {
-	if !cfg.Pool.IsValid() || !cfg.Pool.Addr().Is4() {
-		return nil, fmt.Errorf("coord: pool %q must be a valid IPv4 prefix", cfg.Pool)
+	if !cfg.Pool.IsValid() {
+		return nil, fmt.Errorf("coord: pool %q must be a valid IP prefix", cfg.Pool)
+	}
+	if cfg.Pool.Addr().Is4In6() {
+		return nil, fmt.Errorf("coord: pool %q must be an IPv4 or IPv6 prefix, not IPv4-mapped IPv6", cfg.Pool)
 	}
 	if cfg.Pool != cfg.Pool.Masked() {
 		return nil, fmt.Errorf("coord: pool %q must be masked", cfg.Pool)
 	}
-	if !cfg.ServerAddr.IsValid() || !cfg.ServerAddr.Is4() {
-		return nil, fmt.Errorf("coord: server address %q must be IPv4", cfg.ServerAddr)
+	if !cfg.ServerAddr.IsValid() || cfg.ServerAddr.Is4In6() {
+		return nil, fmt.Errorf("coord: server address %q must be an IPv4 or IPv6 address", cfg.ServerAddr)
 	}
-	network := cfg.Pool.Addr()
-	broadcast := broadcastAddr(cfg.Pool)
+	if !sameFamily(cfg.ServerAddr, cfg.Pool.Addr()) {
+		return nil, fmt.Errorf("coord: server address %s is IPv%d but pool %s is IPv%d: mixed-family pools are not supported",
+			cfg.ServerAddr, familyBits(cfg.ServerAddr), cfg.Pool, familyBits(cfg.Pool.Addr()))
+	}
 	if !cfg.Pool.Contains(cfg.ServerAddr) {
 		return nil, fmt.Errorf("coord: server address %s is outside pool %s", cfg.ServerAddr, cfg.Pool)
 	}
-	if cfg.ServerAddr == network || cfg.ServerAddr == broadcast {
-		return nil, fmt.Errorf("coord: server address %s is a reserved pool address", cfg.ServerAddr)
+	if cfg.ServerAddr == cfg.Pool.Addr() {
+		return nil, fmt.Errorf("coord: server address %s must not be the pool network address %s", cfg.ServerAddr, cfg.Pool)
 	}
+	if cfg.Pool.Addr().Is4() && cfg.ServerAddr == broadcastAddr(cfg.Pool) {
+		return nil, fmt.Errorf("coord: server address %s must not be the pool broadcast address %s", cfg.ServerAddr, cfg.Pool)
+	}
+	reserved := reservedAddrs(cfg.Pool, cfg.ServerAddr)
 	if cfg.StatePath == "" {
 		return nil, errors.New("coord: state path is required")
 	}
@@ -96,10 +112,11 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 			Pool:       cfg.Pool.String(),
 			DNSSuffix:  cfg.DNSSuffix,
 		},
-		version: 0,
-		nextIP:  cfg.Pool.Addr().Next(),
-		nodes:   []nodeRecord{},
-		creds:   map[string][]byte{},
+		reserved: reserved,
+		version:  0,
+		nextIP:   cfg.Pool.Addr().Next(),
+		nodes:    []nodeRecord{},
+		creds:    map[string][]byte{},
 	}
 
 	data, err := os.ReadFile(cfg.StatePath)
@@ -132,12 +149,10 @@ func (r *Registry) loadState(data []byte) error {
 		return corrupt("missing next_ip")
 	}
 	nextIP, err := netip.ParseAddr(st.NextIP)
-	if err != nil || !nextIP.Is4() || !r.cfg.Pool.Contains(nextIP) {
+	if err != nil || !nextIP.IsValid() || nextIP.Is4In6() || !sameFamily(nextIP, r.cfg.Pool.Addr()) || !r.cfg.Pool.Contains(nextIP) {
 		return corrupt("invalid next_ip %q", st.NextIP)
 	}
 
-	network := r.cfg.Pool.Addr()
-	broadcast := broadcastAddr(r.cfg.Pool)
 	names := make(map[string]bool, len(st.Nodes))
 	pubkeys := make(map[string]bool, len(st.Nodes))
 	ips := make(map[netip.Addr]bool, len(st.Nodes))
@@ -157,10 +172,10 @@ func (r *Registry) loadState(data []byte) error {
 			return corrupt("duplicate public key for node %q", n.Name)
 		}
 		addr, err := netip.ParseAddr(n.AllowedIP)
-		if err != nil || !addr.Is4() || !r.cfg.Pool.Contains(addr) {
+		if err != nil || !addr.IsValid() || addr.Is4In6() || !sameFamily(addr, r.cfg.Pool.Addr()) || !r.cfg.Pool.Contains(addr) {
 			return corrupt("node %q has invalid allowed_ip %q", n.Name, n.AllowedIP)
 		}
-		if addr == network || addr == broadcast || addr == r.cfg.ServerAddr {
+		if isReservedAddr(r.reserved, addr) {
 			return corrupt("node %q has reserved allowed_ip %q", n.Name, n.AllowedIP)
 		}
 		if ips[addr] {
@@ -365,12 +380,10 @@ func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
 	if pubkey == "" {
 		return errors.New("coord: empty public key")
 	}
-	if !addr.IsValid() || !addr.Is4() || !r.cfg.Pool.Contains(addr) {
+	if !addr.IsValid() || addr.Is4In6() || !sameFamily(addr, r.cfg.Pool.Addr()) || !r.cfg.Pool.Contains(addr) {
 		return fmt.Errorf("coord: address %s is outside pool %s", addr, r.cfg.Pool)
 	}
-	network := r.cfg.Pool.Addr()
-	broadcast := broadcastAddr(r.cfg.Pool)
-	if addr == network || addr == broadcast || addr == r.cfg.ServerAddr {
+	if isReservedAddr(r.reserved, addr) {
 		return fmt.Errorf("coord: address %s is reserved", addr)
 	}
 	for _, n := range r.nodes {
@@ -507,8 +520,6 @@ func (r *Registry) availableNameLocked(base string) (string, error) {
 }
 
 func (r *Registry) allocateIPLocked() (netip.Addr, netip.Addr, error) {
-	network := r.cfg.Pool.Addr()
-	broadcast := broadcastAddr(r.cfg.Pool)
 	used := make(map[netip.Addr]bool, len(r.nodes))
 	for _, n := range r.nodes {
 		if a, err := netip.ParseAddr(n.AllowedIP); err == nil {
@@ -517,7 +528,7 @@ func (r *Registry) allocateIPLocked() (netip.Addr, netip.Addr, error) {
 	}
 	candidate := r.nextIP
 	for candidate.IsValid() && r.cfg.Pool.Contains(candidate) {
-		if candidate != network && candidate != broadcast && candidate != r.cfg.ServerAddr && !used[candidate] {
+		if !isReservedAddr(r.reserved, candidate) && !used[candidate] {
 			return candidate, candidate.Next(), nil
 		}
 		candidate = candidate.Next()
@@ -870,7 +881,47 @@ func cloneCreds(creds map[string][]byte) map[string][]byte {
 	return out
 }
 
+// familyBits returns 32 for IPv4 addresses and 128 for IPv6 addresses.
+func familyBits(a netip.Addr) int {
+	if a.Is4() {
+		return 32
+	}
+	return 128
+}
+
+// sameFamily reports whether a and b are both valid non-4in6 addresses of
+// the same address family.
+func sameFamily(a, b netip.Addr) bool {
+	return a.IsValid() && b.IsValid() && !a.Is4In6() && !b.Is4In6() && a.Is4() == b.Is4()
+}
+
+// reservedAddrs lists pool addresses that must never be allocated: the
+// network address, the server address, and (IPv4 only) the broadcast
+// address.
+func reservedAddrs(pool netip.Prefix, server netip.Addr) []netip.Addr {
+	out := []netip.Addr{pool.Addr()}
+	if server != pool.Addr() {
+		out = append(out, server)
+	}
+	if pool.Addr().Is4() {
+		out = append(out, broadcastAddr(pool))
+	}
+	return out
+}
+
+func isReservedAddr(reserved []netip.Addr, a netip.Addr) bool {
+	for _, r := range reserved {
+		if r == a {
+			return true
+		}
+	}
+	return false
+}
+
 func broadcastAddr(pool netip.Prefix) netip.Addr {
+	if !pool.Addr().Is4() {
+		return netip.Addr{}
+	}
 	addr := pool.Addr().As4()
 	bits := pool.Bits()
 	ip := binary.BigEndian.Uint32(addr[:])

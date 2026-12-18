@@ -439,9 +439,9 @@ func TestNewRegistryValidation(t *testing.T) {
 		name   string
 		update func(*RegistryConfig)
 	}{
-		{"ipv6 pool", func(c *RegistryConfig) {
+		{"mixed family server", func(c *RegistryConfig) {
 			c.Pool = netip.MustParsePrefix("fd00::/64")
-			c.ServerAddr = netip.MustParseAddr("fd00::1")
+			c.ServerAddr = netip.MustParseAddr("10.0.0.1")
 		}},
 		{"unmasked pool", func(c *RegistryConfig) { c.Pool = netip.MustParsePrefix("10.0.0.1/24") }},
 		{"server outside pool", func(c *RegistryConfig) { c.ServerAddr = netip.MustParseAddr("10.0.1.1") }},
@@ -458,6 +458,64 @@ func TestNewRegistryValidation(t *testing.T) {
 	}
 }
 
+func TestRegistryIPv6PoolAllocateSnapshotReload(t *testing.T) {
+	cfg := testConfig(t, "fd00:191::/120", "fd00:191::1")
+	r := newTestRegistry(t, cfg)
+	h1, h2 := hashOf("boot-1"), hashOf("boot-2")
+	if err := r.AddBootstrapHashes([][]byte{h1, h2}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
+	resp, err := r.Register("alice", "pub-a", h1)
+	if err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	if resp.AllowedIP != "fd00:191::2" {
+		t.Fatalf("alice AllowedIP = %q, want fd00:191::2", resp.AllowedIP)
+	}
+	resp, err = r.Register("bob", "pub-b", h2)
+	if err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
+	if resp.AllowedIP != "fd00:191::3" {
+		t.Fatalf("bob AllowedIP = %q, want fd00:191::3", resp.AllowedIP)
+	}
+	if err := r.ImportNode("mallory", "pub-m", netip.MustParseAddr("fd00:191::")); err == nil {
+		t.Fatal("ImportNode at pool network address: expected error")
+	}
+	if err := r.ImportNode("mallory2", "pub-m2", netip.MustParseAddr("fd00:191::1")); err == nil {
+		t.Fatal("ImportNode at server address: expected error")
+	}
+	snap := r.Snapshot()
+	if len(snap.Peers) != 2 || snap.Peers[0].AllowedIP != "fd00:191::2" || snap.Peers[1].AllowedIP != "fd00:191::3" {
+		t.Fatalf("snapshot peers = %+v", snap.Peers)
+	}
+	if snap.Server.Pool != "fd00:191::/120" {
+		t.Fatalf("snapshot pool = %q", snap.Server.Pool)
+	}
+	r2 := newTestRegistry(t, cfg)
+	snap2 := r2.Snapshot()
+	if len(snap2.Peers) != 2 || snap2.Version != snap.Version {
+		t.Fatalf("reloaded snapshot peers=%+v version=%d, want 2 peers version %d", snap2.Peers, snap2.Version, snap.Version)
+	}
+}
+
+func TestRegistryIPv6PoolExhausted(t *testing.T) {
+	cfg := testConfig(t, "fd00:191::/126", "fd00:191::1")
+	r := newTestRegistry(t, cfg)
+	h1, h2, h3 := hashOf("boot-1"), hashOf("boot-2"), hashOf("boot-3")
+	if err := r.AddBootstrapHashes([][]byte{h1, h2, h3}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
+	if _, err := r.Register("alice", "pub-a", h1); err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	if _, err := r.Register("bob", "pub-b", h2); err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
+	if _, err := r.Register("carol", "pub-c", h3); !errors.Is(err, ErrPoolExhausted) {
+		t.Fatalf("Register carol err = %v, want ErrPoolExhausted", err)
+	}
+}
 func TestStateDirCreated0700(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested", "coord")
 	cfg := RegistryConfig{

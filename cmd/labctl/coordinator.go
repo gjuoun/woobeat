@@ -142,7 +142,7 @@ func serverPeerFromSnapshot(snap coord.Snapshot) (config.Peer, error) {
 }
 
 // peersFromSnapshot converts every node in the coordinator snapshot into a
-// server peer with a host route (/32 for IPv4). Entries with malformed keys
+// server peer with a host route (/32 for IPv4, /128 for IPv6). Entries with malformed keys
 // or addresses are skipped so one bad record cannot block the rest of the
 // peer set from being applied.
 func peersFromSnapshot(snap coord.Snapshot) []config.Peer {

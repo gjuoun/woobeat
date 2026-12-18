@@ -78,6 +78,45 @@ func TestPrefixListMasksAndDedups(t *testing.T) {
 	}
 }
 
+func TestPrefixListNormalizes4In6(t *testing.T) {
+	list, err := NewPrefixList([]netip.Prefix{netip.MustParsePrefix("::ffff:10.0.0.0/120")})
+	if err != nil {
+		t.Fatalf("NewPrefixList: %v", err)
+	}
+	if want := netip.MustParsePrefix("10.0.0.0/24"); list.Len() != 1 || list.Prefixes()[0] != want {
+		t.Errorf("list = %v, want [%v]", list.Prefixes(), want)
+	}
+	for _, bad := range []string{"::ffff:10.0.0.0/95", "::ffff:10.0.0.0/64"} {
+		if _, err := NewPrefixList([]netip.Prefix{netip.MustParsePrefix(bad)}); !errors.Is(err, ErrInvalidPrefix) {
+			t.Errorf("NewPrefixList(%s) err = %v, want wrap ErrInvalidPrefix", bad, err)
+		}
+	}
+}
+
+func TestAddressListNormalizes4In6(t *testing.T) {
+	list, err := NewAddressList([]netip.Prefix{
+		netip.MustParsePrefix("::ffff:10.0.0.0/120"),
+		netip.MustParsePrefix("::ffff:10.0.0.2/128"),
+	})
+	if err != nil {
+		t.Fatalf("NewAddressList: %v", err)
+	}
+	if list.Len() != 2 {
+		t.Fatalf("list = %v, want 2 entries", list.Prefixes())
+	}
+	if got, want := list.Prefixes()[0], netip.MustParsePrefix("10.0.0.0/24"); got != want {
+		t.Errorf("address[0] = %v, want %v", got, want)
+	}
+	if got, want := list.Prefixes()[1], netip.MustParsePrefix("10.0.0.2/32"); got != want {
+		t.Errorf("address[1] = %v, want %v", got, want)
+	}
+	for _, bad := range []string{"::ffff:10.0.0.0/95"} {
+		if _, err := NewAddressList([]netip.Prefix{netip.MustParsePrefix(bad)}); !errors.Is(err, ErrInvalidPrefix) {
+			t.Errorf("NewAddressList(%s) err = %v, want wrap ErrInvalidPrefix", bad, err)
+		}
+	}
+}
+
 func TestAddressListKeepsHostBits(t *testing.T) {
 	list, err := NewAddressList([]netip.Prefix{netip.MustParsePrefix("10.191.0.2/24")})
 	if err != nil {
