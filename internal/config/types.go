@@ -391,6 +391,10 @@ type CoordConfig struct {
 	Listen              string
 	BootstrapTokensFile string
 	StateFile           string
+	// AdminTokenFile optionally points at a file holding administrator
+	// tokens (one per line) for the coordinator management endpoints.
+	// Empty disables those endpoints (they respond 404).
+	AdminTokenFile string
 	// ExposeEndpoints opts in to including stored node endpoints in snapshots.
 	ExposeEndpoints bool
 	// DirectPeers authorizes clients to establish direct connections;

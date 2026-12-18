@@ -454,6 +454,12 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 				return err
 			}
 			cc.StateFile = strings.TrimSpace(s)
+		case "admin-token-file":
+			s, err := yamlStr(val, path)
+			if err != nil {
+				return err
+			}
+			cc.AdminTokenFile = strings.TrimSpace(s)
 		case "expose-endpoints":
 			if err := rejectCommand(val, path); err != nil {
 				return err
@@ -471,7 +477,7 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 			}
 			cc.DirectPeers = strings.EqualFold(val.Value, "true")
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, expose-endpoints, direct-peers"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, admin-token-file, expose-endpoints, direct-peers"))
 		}
 		return nil
 	})
@@ -573,6 +579,7 @@ func validateServerCoord(srv *ServerConfig) error {
 		return fmt.Errorf("server.coord.state-file: %w: required", ErrInvalidCoord)
 	}
 	cc.StateFile = strings.TrimSpace(cc.StateFile)
+	cc.AdminTokenFile = strings.TrimSpace(cc.AdminTokenFile)
 	pe := strings.TrimSpace(srv.PublicEndpoint)
 	if pe == "" {
 		return fmt.Errorf("server.public-endpoint: %w: required when server.coord is set", ErrInvalidEndpoint)

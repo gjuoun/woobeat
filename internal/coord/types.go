@@ -13,6 +13,7 @@ var (
 	ErrUnauthorized  = errors.New("coord: unauthorized")
 	ErrCorruptState  = errors.New("coord: corrupt state")
 	ErrInvalidName   = errors.New("coord: invalid name")
+	ErrNodeNotFound  = errors.New("coord: node not found")
 )
 
 // Node is a registered peer in the coordination snapshot.

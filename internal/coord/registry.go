@@ -744,6 +744,40 @@ func (r *Registry) Version() int64 {
 	return r.version
 }
 
+// Nodes returns every registered node with its stored endpoints, sorted
+// by AllowedIP like a snapshot. Unlike Snapshot, stored endpoints are
+// included regardless of ExposeEndpoints; this is the administrator view.
+func (r *Registry) Nodes() []Node {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	type sortableNode struct {
+		node Node
+		addr netip.Addr
+		ok   bool
+	}
+	entries := make([]sortableNode, len(r.nodes))
+	for i, n := range r.nodes {
+		nd := Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
+		if len(n.Endpoints) > 0 {
+			nd.Endpoints = append([]string(nil), n.Endpoints...)
+		}
+		addr, err := netip.ParseAddr(n.AllowedIP)
+		entries[i] = sortableNode{node: nd, addr: addr, ok: err == nil}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ok && entries[j].ok {
+			return entries[i].addr.Less(entries[j].addr)
+		}
+		return entries[i].node.AllowedIP < entries[j].node.AllowedIP
+	})
+	out := make([]Node, len(entries))
+	for i := range entries {
+		out[i] = entries[i].node
+	}
+	return out
+}
+
 // Remove deletes a node and its credential, bumping the version. Removing a
 // missing node returns an error. The IP allocation cursor never moves back.
 func (r *Registry) Remove(name string) error {
@@ -762,7 +796,7 @@ func (r *Registry) Remove(name string) error {
 		}
 	}
 	if idx < 0 {
-		return fmt.Errorf("coord: node %q not found", norm)
+		return fmt.Errorf("%w: node %q not found", ErrNodeNotFound, norm)
 	}
 	nextNodes := make([]nodeRecord, 0, len(r.nodes)-1)
 	nextNodes = append(nextNodes, cloneNodes(r.nodes[:idx])...)

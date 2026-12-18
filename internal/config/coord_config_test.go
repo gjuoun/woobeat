@@ -446,3 +446,32 @@ func TestParseYAMLEndpointOptInRejectsNonBool(t *testing.T) {
 		}
 	}
 }
+
+func TestParseYAMLServerCoordAdminTokenFile(t *testing.T) {
+	// Default: empty (admin endpoints disabled).
+	cfg := mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", ""))
+	if cfg.Server == nil || cfg.Server.Coord == nil {
+		t.Fatal("Server.Coord = nil")
+	}
+	if cfg.Server.Coord.AdminTokenFile != "" {
+		t.Errorf("AdminTokenFile = %q, want empty by default", cfg.Server.Coord.AdminTokenFile)
+	}
+
+	// Explicit path.
+	cfg = mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", "    admin-token-file: /etc/woobeat/admin.token\n"))
+	if cfg.Server.Coord.AdminTokenFile != "/etc/woobeat/admin.token" {
+		t.Errorf("AdminTokenFile = %q, want /etc/woobeat/admin.token", cfg.Server.Coord.AdminTokenFile)
+	}
+}
+
+func TestParseYAMLServerCoordAdminTokenFileRejectsNonString(t *testing.T) {
+	for _, extra := range []string{
+		"    admin-token-file: [a, b]\n",
+		"    admin-token-file:\n      nested: map\n",
+	} {
+		src := serverCoordYAML("192.168.1.10:8443", extra)
+		if _, err := ParseYAML(strings.NewReader(src)); err == nil {
+			t.Errorf("ParseYAML accepted non-string admin-token-file %q", extra)
+		}
+	}
+}
