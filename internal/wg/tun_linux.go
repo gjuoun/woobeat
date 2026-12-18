@@ -11,12 +11,11 @@ import (
 	"os"
 	"strconv"
 	"time"
+	"woobeat/internal/config"
+	"woobeat/internal/rules"
 
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/tun"
-
-	"woobeat/internal/config"
-	"woobeat/internal/rules"
 )
 
 // ErrNeedsRoot is returned when an operation needs privileges it does not have.
@@ -111,10 +110,11 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		t.iface = kc.Name()
 	case config.CarrierAuto:
 		kc, err := openKernelCarrier(tunName, conf, FirewallMarkDirect, audit)
-		if err == nil {
+		switch {
+		case err == nil:
 			t.carrier = kc
 			t.iface = kc.Name()
-		} else if errors.Is(err, ErrUnsupportedCarrier) {
+		case errors.Is(err, ErrUnsupportedCarrier):
 			if audit != nil {
 				fmt.Fprintf(audit, "carrier auto: kernel unavailable (%v), falling back to userspace\n", err)
 			}
@@ -124,7 +124,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 			}
 			t.carrier = uc
 			t.iface = uc.Name()
-		} else {
+		default:
 			return nil, err
 		}
 	case config.CarrierUserspace:
@@ -451,14 +451,14 @@ func deleteClientLink(name string) error {
 // server bring-up. It is a package var so tests can substitute a fake,
 // following the commandTimeout seam in internal/config.
 var writeIPForward = func(value int) error {
-	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(strconv.Itoa(value)+"\n"), 0o644)
+	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(strconv.Itoa(value)+"\n"), 0o644) //nolint:gosec // G306: procfs sysctl; the mode is ignored by the kernel
 }
 
 // writeIPv6Forward restores net.ipv6.conf.all.forwarding to the value
 // recorded before server bring-up. It is a package var for the same test
 // seam as writeIPForward.
 var writeIPv6Forward = func(value int) error {
-	return os.WriteFile(ipv6ForwardPath, []byte(strconv.Itoa(value)+"\n"), 0o644)
+	return os.WriteFile(ipv6ForwardPath, []byte(strconv.Itoa(value)+"\n"), 0o644) //nolint:gosec // G306: procfs sysctl; the mode is ignored by the kernel
 }
 
 // deleteServerLink deletes an interface via netlink. A link that cannot be
@@ -466,7 +466,7 @@ var writeIPv6Forward = func(value int) error {
 func deleteServerLink(name string) error {
 	l, err := netlink.LinkByName(name)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // link already absent is not an error
 	}
 	return netlink.LinkDel(l)
 }

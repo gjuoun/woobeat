@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 	"woobeat/internal/config"
 )
 
@@ -63,8 +62,8 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 	if err := client.Up(); err != nil {
 		t.Fatalf("client Up: %v", err)
 	}
-	defer client.Down()
-	defer server.Down()
+	defer func() { _ = client.Down() }()
+	defer func() { _ = server.Down() }()
 
 	// The "server stack": every packet that surfaces on the server tun is echoed
 	// back as an ICMP reply, which is what a real peer's kernel would do.

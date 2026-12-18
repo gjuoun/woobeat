@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )

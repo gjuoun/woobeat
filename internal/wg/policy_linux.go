@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
 	"woobeat/internal/rules"
@@ -49,7 +48,7 @@ var readRouteLocalnet = func() (int, error) {
 }
 
 var writeRouteLocalnet = func(value int) error {
-	return os.WriteFile(routeLocalnetPath, []byte(strconv.Itoa(value)+"\n"), 0o644)
+	return os.WriteFile(routeLocalnetPath, []byte(strconv.Itoa(value)+"\n"), 0o644) //nolint:gosec // G306: procfs sysctl; the mode is ignored by the kernel
 }
 
 // procWatcherPollInterval is how often the watcher checks for new processes.
@@ -372,7 +371,7 @@ func (lp *linuxPolicy) scanProcCgroups() {
 		}
 		comm := strings.ToLower(strings.TrimSpace(string(commBytes)))
 		if dir, ok := lp.appCgroups[comm]; ok {
-			_ = os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(pid+"\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(pid+"\n"), 0o644) //nolint:gosec // G306: cgroupfs pseudo-file; the mode is ignored by the kernel
 		}
 	}
 }
@@ -395,7 +394,7 @@ var applyNFTPolicy = func(script string) error {
 // deleteNFTPolicyTable removes the loaded table through the test seam.
 var deleteNFTPolicyTable = func() error {
 	delArgs := NFTDeleteTableArgs()
-	return exec.Command(delArgs[0], delArgs[1:]...).Run()
+	return exec.Command(delArgs[0], delArgs[1:]...).Run() //nolint:gosec // G204: fixed nft binary and constant args
 }
 
 func (lp *linuxPolicy) applyNFT(script string) error {
@@ -494,7 +493,7 @@ func moveCgroupProcsToRoot(dir string) {
 		return
 	}
 	for _, pid := range strings.Fields(string(data)) {
-		_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o644) //nolint:gosec // G306: cgroupfs pseudo-file; the mode is ignored by the kernel
 	}
 }
 
@@ -530,15 +529,13 @@ func cleanupAppCgroupLeftovers() {
 // last, after the nft rules that reference cgroup paths are gone.
 func cleanupPolicyLeftovers(runner *Runner, table int) {
 	delArgs := NFTDeleteTableArgs()
-	if err := runner.exec(delArgs[0], delArgs[1:]...); err != nil && !isMissingNFTTable(err) && !isAlreadyGoneErr(err) {
-		// Best effort: a failed nft delete must not stop the rule/table cleanup.
-	}
+	// Best effort: a failed nft delete must not stop the rule/table cleanup.
+	_ = runner.exec(delArgs[0], delArgs[1:]...)
 	specs := BuildIPRuleSpecs(rules.CompiledPlan{FullTunnel: true}, true)
 	for i := len(specs) - 1; i >= 0; i-- {
 		sp := specs[i]
-		if err := runner.exec("ip", ipRuleArgs(sp, "del")...); err != nil && !isAlreadyGoneErr(err) {
-			// Best effort per rule; keep deleting the remaining woobeat rules.
-		}
+		// Best effort per rule; keep deleting the remaining woobeat rules.
+		_ = runner.exec("ip", ipRuleArgs(sp, "del")...)
 	}
 	if table == PolicyRouteTable {
 		_ = runner.FlushIPRouteTable(table)

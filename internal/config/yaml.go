@@ -153,7 +153,7 @@ func unresolvedHost(host string, err error) error {
 	if err == nil {
 		return fmt.Errorf("%w %q: the resolver returned no addresses", ErrUnresolvedHost, host)
 	}
-	return fmt.Errorf("%w %q: %v", ErrUnresolvedHost, host, err)
+	return fmt.Errorf("%w %q: %w", ErrUnresolvedHost, host, err)
 }
 
 // rejectCommand reports a !command on a field outside the secret whitelist.
@@ -602,7 +602,7 @@ func isHex64(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= '0' && r <= '9') && !(r >= 'a' && r <= 'f') && !(r >= 'A' && r <= 'F') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			return false
 		}
 	}

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )
@@ -136,9 +135,11 @@ func TestOrderedDirectEndpointsTiers(t *testing.T) {
 func TestDirectCandidatesFromSnapshotObservedRanking(t *testing.T) {
 	snap := coord.Snapshot{
 		Peers: []coord.Node{
-			{Name: "bob", PublicKey: testPubKey(4), AllowedIP: "10.191.0.3",
+			{
+				Name: "bob", PublicKey: testPubKey(4), AllowedIP: "10.191.0.3",
 				Endpoints:         []string{"198.51.100.5:51820", "203.0.113.5:51820", "192.168.7.9:51820"},
-				ObservedEndpoints: []string{"203.0.113.5:51820"}},
+				ObservedEndpoints: []string{"203.0.113.5:51820"},
+			},
 		},
 	}
 	local := []netip.Addr{mustAddr(t, "192.168.7.20")}

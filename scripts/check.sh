@@ -45,6 +45,7 @@ done
 echo "== golangci-lint =="
 if command -v golangci-lint >/dev/null 2>&1; then
   golangci-lint run
+  GOOS=linux golangci-lint run
 else
   echo "note: golangci-lint not installed; skipped lint"
 fi

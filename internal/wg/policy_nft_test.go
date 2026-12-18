@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )
@@ -84,7 +83,7 @@ func TestRenderNFTPolicy(t *testing.T) {
 	idxDomain := strings.Index(script, "@domain_r0_tunnel")
 	idxApp := strings.Index(script, "woobeat-app-chrome")
 	idxL4 := strings.Index(script, "198.18.77.0/24")
-	if !(idxMarkBypass > 0 && idxCTFast > idxMarkBypass && idxDomain > idxCTFast && idxApp > idxDomain && idxL4 > idxApp) {
+	if idxMarkBypass <= 0 || idxCTFast <= idxMarkBypass || idxDomain <= idxCTFast || idxApp <= idxDomain || idxL4 <= idxApp {
 		t.Errorf("rule order wrong: mark=%d ct=%d domain=%d app=%d l4=%d", idxMarkBypass, idxCTFast, idxDomain, idxApp, idxL4)
 	}
 

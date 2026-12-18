@@ -37,13 +37,12 @@ import (
 	"sync/atomic"
 	"syscall"
 	"unsafe"
+	"woobeat/internal/config"
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
-
-	"woobeat/internal/config"
 )
 
 const (
@@ -145,10 +144,10 @@ func (t *rxOverflowTracker) observe(raw uint32) {
 	}
 	for {
 		prev := t.last.Load()
-		if uint32(prev) == raw {
+		if uint32(prev) == raw { //nolint:gosec // prev stores a uint32 overflow counter; truncation is the intended comparison
 			return
 		}
-		delta := uint32(raw - uint32(prev))
+		delta := uint32(raw - uint32(prev)) //nolint:gosec // prev stores a uint32 overflow counter; truncation is the intended arithmetic
 		if t.last.CompareAndSwap(prev, uint64(raw)) {
 			t.total.Add(uint64(delta))
 			return
@@ -241,13 +240,13 @@ func (e *linuxEndpoint) clearSrcLocked() {
 }
 
 // DstIP returns the endpoint's destination IP.
-func (e *linuxEndpoint) DstIP() netip.Addr { return e.AddrPort.Addr() }
+func (e *linuxEndpoint) DstIP() netip.Addr { return e.Addr() }
 
 // DstToString returns the endpoint as host:port.
-func (e *linuxEndpoint) DstToString() string { return e.AddrPort.String() }
+func (e *linuxEndpoint) DstToString() string { return e.String() }
 
 // DstToBytes returns the endpoint's binary address and port encoding.
-func (e *linuxEndpoint) DstToBytes() []byte { b, _ := e.AddrPort.MarshalBinary(); return b }
+func (e *linuxEndpoint) DstToBytes() []byte { b, _ := e.MarshalBinary(); return b }
 
 // SrcIP returns the sticky source address learned from the last received packet, or an invalid address.
 func (e *linuxEndpoint) SrcIP() netip.Addr {
@@ -407,7 +406,7 @@ again:
 	b.rxOverflow6.reset()
 	b.publishStateLocked()
 	b.startRouteListener()
-	return fns, uint16(port), nil
+	return fns, uint16(port), nil //nolint:gosec // G115: port comes from the kernel as a 16-bit port
 }
 
 // Close stops route-change tracking, closes both UDP sockets, and resets per-open state.
@@ -499,10 +498,6 @@ func (b *linuxBind) putSendMessagesUsed(msgs *[]ipv6.Message, used int) {
 		*m = ipv6.Message{Buffers: bufs, OOB: oob}
 	}
 	b.msgsPool.Put(msgs)
-}
-
-func (b *linuxBind) putSendMessages(msgs *[]ipv6.Message) {
-	b.putSendMessagesUsed(msgs, len(*msgs))
 }
 
 func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
@@ -819,7 +814,7 @@ func finishGSOBatch(msg *ipv6.Message, gsoSize, dgramCnt int, shortTail, avoidEq
 	if avoidEqualTail && !shortTail {
 		msg.Buffers = append(msg.Buffers, gsoTailSentinel)
 	}
-	setGSOSize(&msg.OOB, uint16(gsoSize))
+	setGSOSize(&msg.OOB, uint16(gsoSize)) //nolint:gosec // G115: gsoSize is bounded by maxPayloadLen (<= 65535)
 }
 
 func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err error) {
@@ -974,7 +969,7 @@ func setSrcControl(control *[]byte, ep *linuxEndpoint) {
 func errShouldDisableUDPGSO(err error) bool {
 	var serr *os.SyscallError
 	if errors.As(err, &serr) {
-		return serr.Err == unix.EIO
+		return errors.Is(serr.Err, unix.EIO)
 	}
 	return false
 }
@@ -1098,8 +1093,8 @@ func (rl *netlinkRouteListener) run() {
 	defer close(rl.done)
 	buf := make([]byte, 1<<16)
 	pfds := []unix.PollFd{
-		{Fd: int32(rl.fd), Events: unix.POLLIN},
-		{Fd: int32(rl.stopR), Events: unix.POLLIN},
+		{Fd: int32(rl.fd), Events: unix.POLLIN},    //nolint:gosec // G115: fd is a small process file descriptor
+		{Fd: int32(rl.stopR), Events: unix.POLLIN}, //nolint:gosec // G115: fd is a small process file descriptor
 	}
 	for {
 		pfds[0].Revents = 0

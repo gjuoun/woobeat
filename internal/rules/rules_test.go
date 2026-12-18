@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
-
 	"woobeat/internal/config"
 )
 

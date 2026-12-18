@@ -6,11 +6,10 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"golang.zx2c4.com/wireguard/wgctrl"
-
 	"woobeat/internal/config"
 	"woobeat/internal/wg"
+
+	"golang.zx2c4.com/wireguard/wgctrl"
 )
 
 // statusSection is one tunnel's status inputs: the persisted state plus,
@@ -131,11 +130,12 @@ func formatStatus(sections []statusSection, now time.Time, alive func(int) bool)
 		fmt.Fprintf(&b, "  listen-port: %s\n", portStr)
 		switch st.Carrier {
 		case string(config.CarrierKernel):
-			if sec.PeerErr != nil {
+			switch {
+			case sec.PeerErr != nil:
 				fmt.Fprintf(&b, "  peers: unavailable (%v)\n", sec.PeerErr)
-			} else if len(sec.Peers) == 0 {
+			case len(sec.Peers) == 0:
 				fmt.Fprintf(&b, "  peers: none\n")
-			} else {
+			default:
 				for _, p := range sec.Peers {
 					fmt.Fprintf(&b, "  peer %s: handshake %s, tx %d B, rx %d B\n", p.PublicKey, handshakeAge(now, p.LastHandshake), p.TransmitBytes, p.ReceiveBytes)
 				}

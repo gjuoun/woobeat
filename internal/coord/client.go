@@ -77,7 +77,7 @@ func NewClient(opts ClientOptions) (*Client, error) {
 			// Pinning replaces CA verification: InsecureSkipVerify disables the
 			// system trust store, and VerifyConnection performs the sole check
 			// against the pinned SHA-256 of the server certificate SPKI.
-			InsecureSkipVerify: true,
+			InsecureSkipVerify: true, //nolint:gosec // G402: SPKI pinning in VerifyConnection replaces CA/hostname verification
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				if len(cs.PeerCertificates) == 0 {
 					return errors.New("coord: server presented no TLS certificate")
@@ -322,7 +322,7 @@ func (c *Client) Poll(ctx context.Context, onChange func(Snapshot)) error {
 			continue
 		}
 		if ctx.Err() != nil {
-			return nil
+			return nil //nolint:nilerr // Poll treats context cancellation as a clean stop
 		}
 		if !sleepContext(ctx, backoff) {
 			return nil

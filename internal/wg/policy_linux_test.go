@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )

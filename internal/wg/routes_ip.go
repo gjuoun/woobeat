@@ -1,4 +1,4 @@
-// Linux (iproute2) counterparts of the ifconfig/route helpers above.
+// Package wg routing helpers: Linux (iproute2) counterparts of the ifconfig/route helpers above.
 //
 // These carry no build tag on purpose: the argv shape is platform independent
 // (ip is only ever handed strings), and the recorder tests have to run under

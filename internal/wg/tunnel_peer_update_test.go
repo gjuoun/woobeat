@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
-
 	"woobeat/internal/config"
 )
 
@@ -22,6 +21,7 @@ func (c *recordingCarrier) Kind() config.Carrier { return config.CarrierUserspac
 func (c *recordingCarrier) Status() (CarrierStatus, error) {
 	return CarrierStatus{Interface: c.name, Carrier: config.CarrierUserspace}, nil
 }
+
 func (c *recordingCarrier) UpdatePeers(peers []config.Peer) error {
 	c.updates = append(c.updates, peers)
 	return c.fail

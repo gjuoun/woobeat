@@ -5,10 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
-
-	"woobeat/internal/config"
 )
 
 func mustWgKey(t *testing.T, k config.Key) wgtypes.Key {

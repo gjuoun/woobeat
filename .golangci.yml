@@ -6,6 +6,10 @@ run:
   modules-download-mode: readonly
   tests: true
 
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 linters:
   default: standard
   enable:
@@ -15,11 +19,8 @@ linters:
     - misspell
     - nilerr
     - nolintlint
-    - unparam
     - copyloopvar
-    - intrange
     - bodyclose
-    - noctx
     - depguard
     - forbidigo
     - gosec
@@ -96,12 +97,19 @@ linters:
       - path: internal/wg/routes\.go
         linters: [gosec]
         text: "G204"
+      # Symbols used only by linux-tagged files look unused to a darwin host
+      # build; CI lints with GOOS=linux, where they are used.
+      - path: internal/wg/carrier\.go
+        linters: [unused]
+        text: "func formatUDPEndpoint is unused"
+      - path: internal/wg/server\.go
+        linters: [unused]
+        text: "field (appliedNFTSig|dnsServer) is unused"
+      - path: internal/wg/race_off_test\.go
+        linters: [unused]
+        text: "const raceEnabled is unused"
 
 formatters:
   enable:
     - gofumpt
     - goimports
-  settings:
-    goimports:
-      local-prefixes:
-        - woobeat

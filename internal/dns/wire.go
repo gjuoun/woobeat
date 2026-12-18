@@ -4,6 +4,7 @@
 package dns
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -45,7 +46,7 @@ func ExtractAnswerIPs(pkt []byte) ([]netip.Addr, uint32, error) {
 	)
 	for {
 		hdr, err := p.AnswerHeader()
-		if err == dnsmessage.ErrSectionDone {
+		if errors.Is(err, dnsmessage.ErrSectionDone) {
 			break
 		}
 		if err != nil {

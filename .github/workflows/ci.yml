@@ -1,6 +1,7 @@
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: "23 3 * * 1"
@@ -51,7 +52,7 @@ jobs:
           cache: true
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.1.0
+          version: v2.16.0
 
   govulncheck:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

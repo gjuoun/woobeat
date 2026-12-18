@@ -9,11 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/net/dns/dnsmessage"
-
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 type stubDNS struct {

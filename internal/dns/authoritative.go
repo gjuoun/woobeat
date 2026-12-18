@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
 	"woobeat/internal/config"
 )
 
@@ -353,7 +352,7 @@ func (s *AuthoritativeServer) serveTCP() {
 			if len(reply) == 0 || len(reply) > 65535 {
 				return
 			}
-			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply)))
+			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply))) //nolint:gosec // G115: len(reply) checked <= 65535 above
 			_, _ = c.Write(lenBuf[:])
 			_, _ = c.Write(reply)
 		}(conn)
@@ -474,7 +473,7 @@ func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream stri
 	_ = conn.SetDeadline(time.Now().Add(s.timeout))
 	if network == "tcp" {
 		var lenBuf [2]byte
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req)))
+		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req))) //nolint:gosec // G115: len(req) came from a 2-byte TCP length prefix (<= 65535)
 		if _, err := conn.Write(lenBuf[:]); err != nil {
 			return nil, err
 		}

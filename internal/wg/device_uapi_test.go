@@ -2,11 +2,9 @@ package wg
 
 import (
 	"encoding/hex"
+	"net/netip"
 	"strings"
 	"testing"
-
-	"net/netip"
-
 	"woobeat/internal/config"
 )
 

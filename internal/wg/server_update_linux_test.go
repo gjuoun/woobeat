@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
 )

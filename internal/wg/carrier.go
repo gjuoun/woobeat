@@ -7,10 +7,9 @@ import (
 	"net/netip"
 	"sort"
 	"time"
+	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
-
-	"woobeat/internal/config"
 )
 
 // Linux policy-routing marks and table IDs shared by the kernel carrier,
@@ -278,25 +277,6 @@ func prefixWithin(p, local netip.Prefix) bool {
 		return false
 	}
 	return p.Bits() >= local.Bits() && local.Contains(p.Addr())
-}
-
-// excludeLocalPrefix drops the interface's own subnet and any prefix
-// inside it from a canonical set. Prefixes inside the local subnet need
-// no route of their own: the connected route covers them and cryptokey
-// routing decides delivery (this is what lets direct-peer /32s hot-update
-// without a restart).
-// Bring-up never adds that route to Tunnel.routes: the kernel installs it when
-// the address is assigned. UpdatePeers must compare against the same set.
-func excludeLocalPrefix(in []netip.Prefix, local netip.Prefix) []netip.Prefix {
-	local = local.Masked()
-	out := make([]netip.Prefix, 0, len(in))
-	for _, p := range in {
-		if prefixWithin(p, local) {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
 }
 
 func peerAllowedIPs(peers []config.Peer) []netip.Prefix {

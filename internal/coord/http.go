@@ -320,6 +320,7 @@ func (h *handler) handleAdminDeleteNode(w http.ResponseWriter, r *http.Request) 
 		h.opts.OnChange(h.reg.Snapshot())
 	}
 }
+
 func bearerToken(header string) (string, bool) {
 	parts := strings.Fields(header)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {

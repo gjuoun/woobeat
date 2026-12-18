@@ -20,10 +20,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"woobeat/internal/config"
 
 	"golang.org/x/net/dns/dnsmessage"
-
-	"woobeat/internal/config"
 )
 
 const (

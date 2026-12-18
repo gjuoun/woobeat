@@ -4,6 +4,7 @@ package wg
 
 import (
 	"bytes"
+	"errors"
 	"net"
 	"net/netip"
 	"testing"
@@ -76,7 +77,7 @@ func TestLinuxBindOpenSendReceiveAndFallback(t *testing.T) {
 			if err != nil {
 				t.Fatalf("srv1.Open: %v", err)
 			}
-			if _, _, err := srv1.Open(0); err != conn.ErrBindAlreadyOpen {
+			if _, _, err := srv1.Open(0); !errors.Is(err, conn.ErrBindAlreadyOpen) {
 				t.Fatalf("second Open err = %v, want ErrBindAlreadyOpen", err)
 			}
 
@@ -126,7 +127,11 @@ func TestLinuxBindOpenSendReceiveAndFallback(t *testing.T) {
 			}
 
 			p1 := make([]byte, 128)
-			p2 := make([]byte, 128)
+			// Different sizes avoid the equal-tail GSO sentinel: on kernels
+			// with UDP_SEGMENT the sender coalesces two equal-size datagrams
+			// into a super-packet and appends a 1-byte sentinel datagram,
+			// which would show up as a third packet on the receiving bind.
+			p2 := make([]byte, 127)
 			copy(p1, "hello-batch-1")
 			copy(p2, "hello-batch-2")
 
