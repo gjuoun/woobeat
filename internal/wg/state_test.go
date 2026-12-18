@@ -123,7 +123,7 @@ func TestClientStateJSONOmitsServerFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	for _, key := range []string{"\"kind\"", "\"egress\"", "\"ip_forward_orig\"", "\"nat_table\"", "\"listen_port\""} {
+	for _, key := range []string{"\"kind\"", "\"egress\"", "\"ip_forward_orig\"", "\"route_localnet_orig\"", "\"nat_table\"", "\"listen_port\""} {
 		if strings.Contains(string(b), key) {
 			t.Errorf("client state JSON contains %s: %s", key, b)
 		}
@@ -198,6 +198,7 @@ func TestCleanupClientLeftovers(t *testing.T) {
 		Routes:    []string{"203.0.113.0/24", "198.51.100.0/24"},
 	}
 	err := cleanupClientLeftovers(rec.runner(), state,
+		nil,
 		func(name string) error { deleted = name; return nil })
 	if err != nil {
 		t.Fatalf("cleanupClientLeftovers: %v", err)
@@ -222,6 +223,7 @@ func TestCleanupClientLeftoversForeignInterface(t *testing.T) {
 	deleted := false
 	state := State{Interface: "eth0", Routes: []string{"203.0.113.0/24"}}
 	err := cleanupClientLeftovers(rec.runner(), state,
+		nil,
 		func(string) error { deleted = true; return nil })
 	if err != nil {
 		t.Fatalf("cleanupClientLeftovers: %v", err)
@@ -242,12 +244,14 @@ func TestCleanupClientLeftoversIdempotentAndBadRoute(t *testing.T) {
 	rec.err = errors.New("exit status 2: RTNETLINK answers: No such process")
 	state := State{Interface: "woobeat", Routes: []string{"203.0.113.0/24"}}
 	err := cleanupClientLeftovers(rec.runner(), state,
+		nil,
 		func(string) error { return errors.New("Cannot find device") })
 	if err != nil {
 		t.Fatalf("cleanupClientLeftovers: %v, want idempotent", err)
 	}
 	bad := State{Interface: "woobeat", Routes: []string{"not-a-prefix"}}
 	if err := cleanupClientLeftovers(rec.runner(), bad,
+		nil,
 		func(string) error { return nil }); err == nil {
 		t.Error("cleanupClientLeftovers(bad route) = nil, want an error")
 	}
@@ -291,5 +295,83 @@ func TestStateJSONRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "\"ip_forward_orig\":0") {
 		t.Errorf("server JSON missing ip_forward_orig:0: %s", b)
+	}
+}
+
+// TestStateJSONRoundTripRouteLocalnetOrig pins that a recorded
+// route_localnet_orig=0 survives a JSON round trip as a non-nil pointer and
+// that an unrecorded value stays omitted.
+func TestStateJSONRoundTripRouteLocalnetOrig(t *testing.T) {
+	orig := 0
+	s := State{Interface: "woobeat", RouteLocalnetOrig: &orig}
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if !strings.Contains(string(b), "\"route_localnet_orig\":0") {
+		t.Errorf("state JSON missing route_localnet_orig:0: %s", b)
+	}
+	var got State
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got.RouteLocalnetOrig == nil || *got.RouteLocalnetOrig != 0 {
+		t.Errorf("route_localnet_orig = %v, want non-nil 0", got.RouteLocalnetOrig)
+	}
+	empty, err := json.Marshal(State{Interface: "woobeat"})
+	if err != nil {
+		t.Fatalf("Marshal empty: %v", err)
+	}
+	if strings.Contains(string(empty), "route_localnet_orig") {
+		t.Errorf("nil RouteLocalnetOrig was not omitted: %s", empty)
+	}
+}
+
+// TestCleanupClientLeftoversRestoresRouteLocalnet pins that leftover cleanup
+// writes the recorded route_localnet original back.
+func TestCleanupClientLeftoversRestoresRouteLocalnet(t *testing.T) {
+	rec := newRecorder()
+	orig := 0
+	var restored *int
+	deleted := ""
+	state := State{Interface: "woobeat", RouteLocalnetOrig: &orig}
+	err := cleanupClientLeftovers(rec.runner(), state,
+		func(value int) error { restored = &value; return nil },
+		func(name string) error { deleted = name; return nil })
+	if err != nil {
+		t.Fatalf("cleanupClientLeftovers: %v", err)
+	}
+	if restored == nil || *restored != 0 {
+		t.Errorf("restored route_localnet = %v, want 0", restored)
+	}
+	if deleted != "woobeat" {
+		t.Errorf("deleted interface = %q, want woobeat", deleted)
+	}
+}
+
+// TestCleanupClientLeftoversRouteLocalnetErrorContinues pins that a failed
+// route_localnet restore is reported but does not stop the remaining client
+// cleanup.
+func TestCleanupClientLeftoversRouteLocalnetErrorContinues(t *testing.T) {
+	rec := newRecorder()
+	orig := 0
+	deleted := ""
+	state := State{
+		Interface:         "woobeat",
+		Routes:            []string{"203.0.113.0/24"},
+		RouteLocalnetOrig: &orig,
+	}
+	err := cleanupClientLeftovers(rec.runner(), state,
+		func(int) error { return errors.New("sysctl write denied") },
+		func(name string) error { deleted = name; return nil })
+	if err == nil || !strings.Contains(err.Error(), "route_localnet") {
+		t.Fatalf("cleanupClientLeftovers = %v, want route_localnet restore error", err)
+	}
+	want := [][]string{{"ip", "route", "del", "203.0.113.0/24", "dev", "woobeat"}}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
+	}
+	if deleted != "woobeat" {
+		t.Errorf("deleted interface = %q, want woobeat", deleted)
 	}
 }

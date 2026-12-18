@@ -19,19 +19,20 @@ const ServerStatePath = "/tmp/woobeat-server-state.json"
 
 // State is the on-disk record of a live tunnel.
 type State struct {
-	Interface     string    `json:"interface"`
-	Address       string    `json:"address"`
-	Carrier       string    `json:"carrier,omitempty"`
-	RouteTable    int       `json:"route_table,omitempty"`
-	Routes        []string  `json:"routes"`
-	Config        string    `json:"config"`
-	PID           int       `json:"pid"`
-	StartedAt     time.Time `json:"started_at"`
-	Kind          string    `json:"kind,omitempty"`
-	Egress        string    `json:"egress,omitempty"`
-	IPForwardOrig *int      `json:"ip_forward_orig,omitempty"`
-	NATTable      string    `json:"nat_table,omitempty"`
-	ListenPort    int       `json:"listen_port,omitempty"`
+	Interface         string    `json:"interface"`
+	Address           string    `json:"address"`
+	Carrier           string    `json:"carrier,omitempty"`
+	RouteTable        int       `json:"route_table,omitempty"`
+	Routes            []string  `json:"routes"`
+	Config            string    `json:"config"`
+	PID               int       `json:"pid"`
+	StartedAt         time.Time `json:"started_at"`
+	Kind              string    `json:"kind,omitempty"`
+	Egress            string    `json:"egress,omitempty"`
+	IPForwardOrig     *int      `json:"ip_forward_orig,omitempty"`
+	RouteLocalnetOrig *int      `json:"route_localnet_orig,omitempty"`
+	NATTable          string    `json:"nat_table,omitempty"`
+	ListenPort        int       `json:"listen_port,omitempty"`
 }
 
 // SaveState writes s to StatePath with 0600 permissions.
@@ -165,13 +166,15 @@ func isAlreadyGoneErr(err error) bool {
 
 // cleanupClientLeftovers is the Linux client leftover sequence apart from
 // the policy artifacts, which the caller handles: delete each connected
-// route recorded in state through the recorded interface, then delete the
-// interface itself. Route/link deletes for artifacts that are already gone
-// are not errors (idempotent re-down). Only woobeat own interface
-// (tunName) is deleted; a foreign interface name in a state file is left
-// alone. A malformed recorded route is a real error: it means the state
-// file is corrupt, and silently dropping it would hide a leftover.
-func cleanupClientLeftovers(runner *Runner, state State, deleteLink func(string) error) error {
+// route recorded in state through the recorded interface, restore the
+// recorded route_localnet original, then delete the interface itself.
+// Route/link deletes for artifacts that are already gone are not errors
+// (idempotent re-down). Only woobeat own interface (tunName) is deleted; a
+// foreign interface name in a state file is left alone. A malformed
+// recorded route is a real error: it means the state file is corrupt, and
+// silently dropping it would hide a leftover. restoreRouteLocalnet and
+// deleteLink are injected so tests can record the sequence without root.
+func cleanupClientLeftovers(runner *Runner, state State, restoreRouteLocalnet func(int) error, deleteLink func(string) error) error {
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
@@ -186,6 +189,11 @@ func cleanupClientLeftovers(runner *Runner, state State, deleteLink func(string)
 		}
 		if err := runner.DeleteIPRoute(state.Interface, prefix); err != nil && !isAlreadyGoneErr(err) {
 			keep(err)
+		}
+	}
+	if state.RouteLocalnetOrig != nil && restoreRouteLocalnet != nil {
+		if err := restoreRouteLocalnet(*state.RouteLocalnetOrig); err != nil {
+			keep(fmt.Errorf("restore route_localnet to %d: %w", *state.RouteLocalnetOrig, err))
 		}
 	}
 	if state.Interface == clientInterfaceName && deleteLink != nil {

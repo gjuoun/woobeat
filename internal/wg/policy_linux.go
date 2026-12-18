@@ -28,6 +28,30 @@ var cgroupRoot = "/sys/fs/cgroup"
 // const) so tests can point the watcher at a fixture tree without new deps.
 var procRoot = "/proc"
 
+// routeLocalnetPath is the global route_localnet sysctl (conf/all). It is a
+// package var so tests can point it at a temp file without root.
+var routeLocalnetPath = "/proc/sys/net/ipv4/conf/all/route_localnet"
+
+// readRouteLocalnet and writeRouteLocalnet are package vars so tests can
+// substitute fakes without root, following the writeIPForward seam in
+// tun_linux.go.
+var readRouteLocalnet = func() (int, error) {
+	b, err := os.ReadFile(routeLocalnetPath)
+	if err != nil {
+		return 0, err
+	}
+	s := strings.TrimSpace(string(b))
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("parse %s %q: %w", routeLocalnetPath, s, err)
+	}
+	return v, nil
+}
+
+var writeRouteLocalnet = func(value int) error {
+	return os.WriteFile(routeLocalnetPath, []byte(strconv.Itoa(value)+"\n"), 0o644)
+}
+
 // procWatcherPollInterval is how often the watcher checks for new processes.
 // Each poll is one small /proc/loadavg read; the full /proc scan only runs
 // when the kernel's last_pid counter moved (or the force-rescan cap fired).
@@ -40,18 +64,20 @@ const procWatcherPollInterval = 250 * time.Millisecond
 const procWatcherMaxIdlePolls = 8
 
 type linuxPolicy struct {
-	iface      string
-	engine     *rules.Engine
-	plan       rules.CompiledPlan
-	dnsCfg     *config.DNSConfig
-	dnsSrv     *dns.Server
-	runner     *Runner
-	audit      io.Writer
-	ipRules    []IPRuleSpec
-	appCgroups map[string]string // lower(appName) -> cgroup dir path
-	nftLoaded  bool
-	stopCh     chan struct{}
-	wg         sync.WaitGroup
+	iface             string
+	engine            *rules.Engine
+	plan              rules.CompiledPlan
+	dnsCfg            *config.DNSConfig
+	dnsSrv            *dns.Server
+	runner            *Runner
+	audit             io.Writer
+	ipRules           []IPRuleSpec
+	appCgroups        map[string]string // lower(appName) -> cgroup dir path
+	nftLoaded         bool
+	routeLocalnetOrig *int
+	routeLocalnetSet  bool
+	stopCh            chan struct{}
+	wg                sync.WaitGroup
 }
 
 func needsLinuxPolicy(conf *config.Config, plan rules.CompiledPlan) bool {
@@ -96,8 +122,9 @@ func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engin
 	}
 
 	// 4. Enable route_localnet when DNS redirect uses a non-127.0.0.1 loopback (e.g. 127.0.0.53).
+	// Record the original value first so Close can restore it.
 	if conf.DNS != nil && conf.DNS.Redirect && conf.DNS.Listen.Host != "127.0.0.1" && conf.DNS.Listen.Host != "0.0.0.0" {
-		_ = os.WriteFile("/proc/sys/net/ipv4/conf/all/route_localnet", []byte("1\n"), 0o644)
+		lp.enableRouteLocalnet()
 	}
 
 	// 5. Load atomic nftables policy table.
@@ -137,6 +164,41 @@ func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engin
 	}
 
 	return lp, nil
+}
+
+// enableRouteLocalnet records the global route_localnet value before
+// switching it to 1, so Close can restore it. An already-enabled sysctl is
+// left untouched (nothing to change or restore). If the original cannot be
+// read, fall back to the old best-effort enable without a restore record.
+func (lp *linuxPolicy) enableRouteLocalnet() {
+	orig, err := readRouteLocalnet()
+	if err != nil {
+		_ = writeRouteLocalnet(1)
+		return
+	}
+	if orig == 1 {
+		return
+	}
+	if err := writeRouteLocalnet(1); err != nil {
+		return
+	}
+	lp.routeLocalnetOrig = &orig
+	lp.routeLocalnetSet = true
+}
+
+// restoreRouteLocalnet writes the recorded original back when
+// enableRouteLocalnet changed the sysctl. It is a no-op otherwise.
+func (lp *linuxPolicy) restoreRouteLocalnet() error {
+	if !lp.routeLocalnetSet || lp.routeLocalnetOrig == nil {
+		return nil
+	}
+	orig := *lp.routeLocalnetOrig
+	if err := writeRouteLocalnet(orig); err != nil {
+		return fmt.Errorf("restore route_localnet to %d: %w", orig, err)
+	}
+	lp.routeLocalnetOrig = nil
+	lp.routeLocalnetSet = false
+	return nil
 }
 
 func (lp *linuxPolicy) setupAppCgroups() error {
@@ -344,6 +406,7 @@ func (lp *linuxPolicy) Close() error {
 		_ = os.Remove(dir)
 	}
 	lp.appCgroups = nil
+	keep(lp.restoreRouteLocalnet())
 	return firstErr
 }
 
