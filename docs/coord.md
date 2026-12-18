@@ -108,6 +108,9 @@ Fields:
   node token hashes and name-to-`/32` allocations. It stores hashes only, never
   plaintext tokens, and must be mode `0600`. Keep it across restarts so one-time
   tokens stay spent.
+- `coord.admin-token-file` (`server.coord.admin-token-file`) — path to the operator
+  admin token file (mode `0600`) for the Admin API below. Optional: when unset the
+  Admin API endpoints return `404`.
 - `coord.public-endpoint` — WireGuard `host:port` that registering clients are told
   to dial over UDP (usually the server's public address and `interface.listen-port`).
 - `coord.pool` — IPv4 CIDR from which the coordinator allocates one `/32` per node.
@@ -246,6 +249,62 @@ that is out of scope for this wave.
   nodes can already reach each other directly over UDP (typically the same
   LAN). Across NATs or the public internet, direct setup simply fails and the
   fallback above leaves plain hub-spoke isolation.
+
+## Admin API (operator)
+
+Two endpoints on the same TLS listener let the operator list and remove registered
+nodes. They are **disabled unless `server.coord.admin-token-file` is configured** —
+with no admin token file set, both return `404`. With it set, requests authenticate
+with the admin token as `Authorization: Bearer <token>`. The admin token is a
+separate credential: it is not a bootstrap or node token, and bootstrap/node tokens
+do not authorize these endpoints. A missing or wrong admin token gets `401`
+`{"error":"unauthorized"}`. Full request/response shapes are in `docs/control-api.md`.
+
+### `GET /v1/nodes` — list nodes
+
+- Auth: admin token (Bearer). No request body.
+- Response `200` carries the current snapshot `version` and the registered nodes
+  (name, public key, allocated `/32` as `allowed_ip`, and `endpoints` when the node
+  has reported candidates):
+
+```json
+{"version":7,"nodes":[{"name":"alice","public_key":"<base64-public-key>","allowed_ip":"10.191.0.2/32","endpoints":["192.168.1.21:51820"]}]}
+```
+
+### `DELETE /v1/nodes/{name}` — delete a node
+
+- Auth: admin token (Bearer). No request body; `{name}` is the registered node name.
+- Deletes the node from the persisted registry (`coord.state-file`) and **advances
+  the snapshot version**, so the next snapshot ETag differs and polling clients
+  converge on the reduced peer set; the deleted node's token stops authenticating.
+  Unknown name → `404` `{"error":"not found"}`.
+- Response `200`:
+
+```json
+{"removed":true,"version":8}
+```
+
+This is the operator-side counterpart to registration: clients join with
+`POST /v1/register` (`Protocol endpoints` above) and leave either by explicit
+deletion here or by never returning — there is no self-deregister endpoint.
+
+## Local status: `labctl status`
+
+`labctl status` reports the tunnel recorded in the local state file (`labctl up`
+writes `/tmp/woobeat-state.json`; `labctl srv` writes the server state) without
+contacting the coordinator or the `serve` listener. It prints the mode, interface,
+carrier, pid and listen port from state, plus per-peer WireGuard state where the
+carrier exposes it:
+
+- **kernel carrier** — peer handshake age and transfer counters (bytes received /
+  sent) from the device.
+- **userspace carrier** — handshake counters are not available from the device, so
+  the handshake field is printed as `unavailable` instead of a fabricated value.
+
+This complements the Admin API above: `GET /v1/nodes` answers "who is registered,
+according to the coordinator", while `labctl status` answers "what is running on
+this host, according to local state" — including while the coordinator is
+unreachable. See `docs/control-api.md` for the full status output description.
 
 ## Migrating from static YAML
 

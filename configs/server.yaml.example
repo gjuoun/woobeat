@@ -50,6 +50,7 @@ peers:
 #   listen: 192.168.1.10:8443 # intranet NIC IP literal + port (TLS coordinator endpoint)
 #   bootstrap-tokens-file: /etc/woobeat/bootstrap.tokens # one single-use bootstrap token per line, mode 0600
 #   state-file: /var/lib/woobeat/coord-state.json # consumed/issued token hashes + name -> /32 allocations only, mode 0600
+#   admin-token-file: /etc/woobeat/admin.token # operator admin token (Bearer) for GET/DELETE /v1/nodes; omit to disable the Admin API (endpoints return 404), file mode 0600
 #   public-endpoint: 203.0.113.10:51820 # WireGuard UDP host:port announced to registering clients
 #   pool: 10.191.0.0/24 # IPv4 tunnel-address pool; one /32 per node, excludes the server's own tunnel address
 #   direct-peers: false # authorize LAN direct connections when true; copied to snapshots as direct_peers. Requires expose-endpoints: true and both clients' switches (see docs/coord.md "Direct connections (LAN)")
