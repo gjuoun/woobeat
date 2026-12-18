@@ -12,6 +12,14 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// parsedQuery is the normalised result of ParseQuery, carried from the UDP
+// fast path to the worker so a forwarded query is parsed once.
+type parsedQuery struct {
+	qname string
+	qtype dnsmessage.Type
+	qid   uint16
+}
+
 // ParseQuery parses a DNS query wire packet and returns the normalised
 // lowercase QNAME (without trailing dot), QTYPE, and message ID.
 func ParseQuery(pkt []byte) (qname string, qtype dnsmessage.Type, id uint16, err error) {
@@ -31,63 +39,71 @@ func ParseQuery(pkt []byte) (qname string, qtype dnsmessage.Type, id uint16, err
 // ExtractAnswerIPs parses a DNS response wire packet and returns all unique
 // A/AAAA answer addresses together with the minimum answer TTL in seconds.
 func ExtractAnswerIPs(pkt []byte) ([]netip.Addr, uint32, error) {
+	_, ips, minTTL, err := extractAnswerIPs(pkt)
+	return ips, minTTL, err
+}
+
+// extractAnswerIPs is ExtractAnswerIPs also returning the reply header RCode so
+// the split-DNS miss path can share one parse between the observer and the
+// cache decision instead of unpacking the reply twice.
+func extractAnswerIPs(pkt []byte) (rcode dnsmessage.RCode, ips []netip.Addr, minTTL uint32, err error) {
 	var p dnsmessage.Parser
-	if _, err := p.Start(pkt); err != nil {
-		return nil, 0, fmt.Errorf("dns reply header: %w", err)
+	hdr, err := p.Start(pkt)
+	if err != nil {
+		return 0, nil, 0, fmt.Errorf("dns reply header: %w", err)
 	}
+	rcode = hdr.RCode
 	if err := p.SkipAllQuestions(); err != nil {
-		return nil, 0, fmt.Errorf("dns reply questions: %w", err)
+		return rcode, nil, 0, fmt.Errorf("dns reply questions: %w", err)
 	}
 	var (
-		ips    []netip.Addr
 		seen   = make(map[netip.Addr]struct{})
-		minTTL uint32
 		hasTTL bool
 	)
 	for {
-		hdr, err := p.AnswerHeader()
+		ahdr, err := p.AnswerHeader()
 		if errors.Is(err, dnsmessage.ErrSectionDone) {
 			break
 		}
 		if err != nil {
-			return ips, minTTL, fmt.Errorf("dns answer header: %w", err)
+			return rcode, ips, minTTL, fmt.Errorf("dns answer header: %w", err)
 		}
-		switch hdr.Type {
+		switch ahdr.Type {
 		case dnsmessage.TypeA:
 			r, err := p.AResource()
 			if err != nil {
-				return ips, minTTL, fmt.Errorf("dns A record: %w", err)
+				return rcode, ips, minTTL, fmt.Errorf("dns A record: %w", err)
 			}
 			addr := netip.AddrFrom4(r.A)
 			if _, dup := seen[addr]; !dup {
 				seen[addr] = struct{}{}
 				ips = append(ips, addr)
 			}
-			if !hasTTL || hdr.TTL < minTTL {
-				minTTL = hdr.TTL
+			if !hasTTL || ahdr.TTL < minTTL {
+				minTTL = ahdr.TTL
 				hasTTL = true
 			}
 		case dnsmessage.TypeAAAA:
 			r, err := p.AAAAResource()
 			if err != nil {
-				return ips, minTTL, fmt.Errorf("dns AAAA record: %w", err)
+				return rcode, ips, minTTL, fmt.Errorf("dns AAAA record: %w", err)
 			}
 			addr := netip.AddrFrom16(r.AAAA).Unmap()
 			if _, dup := seen[addr]; !dup {
 				seen[addr] = struct{}{}
 				ips = append(ips, addr)
 			}
-			if !hasTTL || hdr.TTL < minTTL {
-				minTTL = hdr.TTL
+			if !hasTTL || ahdr.TTL < minTTL {
+				minTTL = ahdr.TTL
 				hasTTL = true
 			}
 		default:
 			if err := p.SkipAnswer(); err != nil {
-				return ips, minTTL, fmt.Errorf("dns skip answer: %w", err)
+				return rcode, ips, minTTL, fmt.Errorf("dns skip answer: %w", err)
 			}
 		}
 	}
-	return ips, minTTL, nil
+	return rcode, ips, minTTL, nil
 }
 
 // isTruncated reports whether a DNS response carries the TC truncation bit.

@@ -102,6 +102,7 @@ type udpJob struct {
 	buf  *[udpMaxPacket]byte
 	n    int
 	peer netip.AddrPort
+	pq   parsedQuery
 }
 
 // Server is a local UDP+TCP split-DNS forwarder.
@@ -117,9 +118,10 @@ type Server struct {
 	localSuffix  string
 	localRecords map[string]netip.Addr
 
-	cache   map[cacheKey]cacheEntry
-	cacheMu sync.RWMutex
-	nowFn   func() time.Time
+	cache    map[cacheKey]*cacheEntry
+	cacheMu  sync.RWMutex
+	cacheSeq atomic.Uint64
+	nowFn    func() time.Time
 
 	udpConn *net.UDPConn
 	tcpLn   net.Listener
@@ -128,8 +130,13 @@ type Server struct {
 	udpReqPool sync.Pool
 	stopCh     chan struct{}
 
+	plainPool plainConnPool
+
 	dotMu    sync.Mutex
-	dotConns map[string]*dotUpstreamConn
+	dotConns map[upstreamKey]*dotUpstreamPool
+
+	dohMu         sync.Mutex
+	dohTransports map[upstreamKey]*dohUpstream
 
 	tunnelQueries atomic.Uint64
 	directQueries atomic.Uint64
@@ -186,7 +193,7 @@ func NewServer(opts Options) (*Server, error) {
 		timeout:      timeout,
 		localSuffix:  localSuffix,
 		localRecords: localRecords,
-		cache:        make(map[cacheKey]cacheEntry),
+		cache:        make(map[cacheKey]*cacheEntry),
 		nowFn:        time.Now,
 		udpConn:      udpConn,
 		tcpLn:        tcpLn,
@@ -245,6 +252,8 @@ func (s *Server) Close() error {
 		err2 := s.tcpLn.Close()
 		s.wg.Wait()
 		s.closeDotConns()
+		s.closeDoHTransports()
+		s.plainPool.closeAll()
 		if err1 != nil {
 			err = err1
 		} else {
@@ -272,14 +281,14 @@ func (s *Server) serveUDP() {
 		// hit bypasses observer, error counters). Queries that need upstream
 		// I/O are copied to the bounded worker pool instead of spawning an
 		// unbounded goroutine per datagram.
-		reply, handled := s.tryFastQuery(readBuf[:n], &scratch)
+		reply, pq, handled := s.tryFastQueryParsed(readBuf[:n], &scratch)
 		if handled {
 			if len(reply) > 0 {
 				_, _ = s.udpConn.WriteToUDPAddrPort(reply, peer)
 			}
 			continue
 		}
-		s.dispatchUDP(readBuf[:n], peer)
+		s.dispatchUDP(readBuf[:n], peer, pq)
 	}
 }
 
@@ -288,12 +297,20 @@ func (s *Server) serveUDP() {
 // must be forwarded by a worker (which re-runs handleQueryBuf from the top,
 // preserving all ordering rules).
 func (s *Server) tryFastQuery(req []byte, sc *queryScratch) ([]byte, bool) {
+	reply, _, handled := s.tryFastQueryParsed(req, sc)
+	return reply, handled
+}
+
+// tryFastQueryParsed is tryFastQuery carrying the parsed query through to the
+// worker on a miss so the full path does not parse the same packet twice.
+func (s *Server) tryFastQueryParsed(req []byte, sc *queryScratch) ([]byte, parsedQuery, bool) {
 	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
 		sf, _ := buildServFailInto(req, sc.replyBuf())
-		return sc.setReply(sf), true
+		return sc.setReply(sf), parsedQuery{}, true
 	}
+	pq := parsedQuery{qname: qname, qtype: qtype, qid: qid}
 	s.localMu.RLock()
 	localSuffix := s.localSuffix
 	localRecords := s.localRecords
@@ -301,20 +318,20 @@ func (s *Server) tryFastQuery(req []byte, sc *queryScratch) ([]byte, bool) {
 	if localSuffix != "" {
 		if _, ok := zoneShortName(qname, localSuffix); ok {
 			s.tunnelQueries.Add(1)
-			return sc.setReply(s.localZoneReplyInto(req, qname, localSuffix, localRecords, sc.replyBuf())), true
+			return sc.setReply(s.localZoneReplyInto(req, qname, localSuffix, localRecords, sc.replyBuf())), pq, true
 		}
 	}
-	if reply, ok := s.cacheLookupInto(qname, qtype, qid, sc.replyBuf()); ok {
+	if reply, ok := s.cacheLookupNormalized(qname, qtype, qid, sc.replyBuf()); ok {
 		s.cacheHits.Add(1)
-		return sc.setReply(reply), true
+		return sc.setReply(reply), pq, true
 	}
-	return nil, false
+	return nil, pq, false
 }
 
-func (s *Server) dispatchUDP(req []byte, peer netip.AddrPort) {
+func (s *Server) dispatchUDP(req []byte, peer netip.AddrPort, pq parsedQuery) {
 	buf := s.udpReqPool.Get().(*[udpMaxPacket]byte)
 	n := copy(buf[:], req)
-	job := udpJob{buf: buf, n: n, peer: peer}
+	job := udpJob{buf: buf, n: n, peer: peer, pq: pq}
 	select {
 	case s.udpJobs <- job:
 	case <-s.stopCh:
@@ -334,7 +351,7 @@ func (s *Server) udpWorker() {
 			return
 		case job := <-s.udpJobs:
 			req := job.buf[:job.n]
-			reply := s.handleQueryBuf(req, "udp", &scratch)
+			reply := s.handleParsedQueryBuf(req, "udp", &scratch, job.pq)
 			s.udpReqPool.Put(job.buf)
 			if len(reply) > 0 {
 				_, _ = s.udpConn.WriteToUDPAddrPort(reply, job.peer)
@@ -419,6 +436,14 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 		sf, _ := buildServFailInto(req, sc.replyBuf())
 		return sc.setReply(sf)
 	}
+	return s.handleParsedQueryBuf(req, network, sc, parsedQuery{qname: qname, qtype: qtype, qid: qid})
+}
+
+// handleParsedQueryBuf is handleQueryBuf with the query already parsed. UDP
+// workers receive the parsed form from the read-loop fast path so a miss is
+// parsed once instead of twice; TCP and direct callers parse in handleQueryBuf.
+func (s *Server) handleParsedQueryBuf(req []byte, network string, sc *queryScratch, pq parsedQuery) []byte {
+	qname, qtype, qid := pq.qname, pq.qtype, pq.qid
 	s.localMu.RLock()
 	localSuffix := s.localSuffix
 	localRecords := s.localRecords
@@ -433,7 +458,7 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 	// entirely (never looked up, never stored). A hit does not re-invoke
 	// the observer: the first (miss) query already did so before its reply
 	// was returned, so firewall sets/routes are already installed.
-	if reply, ok := s.cacheLookupInto(qname, qtype, qid, sc.replyBuf()); ok {
+	if reply, ok := s.cacheLookupNormalized(qname, qtype, qid, sc.replyBuf()); ok {
 		s.cacheHits.Add(1)
 		return sc.setReply(reply)
 	}
@@ -470,18 +495,19 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 		return sc.setReply(sf)
 	}
 
-	// Synchronously notify observer BEFORE returning the DNS reply to the client
-	// so nftables sets / host routes exist before the first data packet is sent.
-	if s.observer != nil {
-		if ips, minTTL, err := ExtractAnswerIPs(reply); err == nil && len(ips) > 0 {
-			ttl := clampTTL(minTTL)
-			s.observer.OnResolve(qname, ruleIdx, dec, ips, ttl)
-		}
+	// Parse answers once and share the result between the synchronous observer
+	// and the cache store. The observer still runs BEFORE the reply is returned
+	// to the client so nftables sets / host routes exist before the first data
+	// packet is sent; the cache store still happens after the observer.
+	rcode, ips, minTTL, extractErr := extractAnswerIPs(reply)
+	if s.observer != nil && extractErr == nil && len(ips) > 0 {
+		ttl := clampTTL(minTTL)
+		s.observer.OnResolve(qname, ruleIdx, dec, ips, ttl)
 	}
 	// Store successful replies carrying answers (min answer TTL, unclamped;
-	// SERVFAIL and no-answer replies are skipped inside maybeCacheReply).
-	// Stored after the observer so its pre-reply guarantee is unchanged.
-	s.maybeCacheReply(qname, qtype, reply)
+	// SERVFAIL and no-answer replies are skipped). Stored after the observer so
+	// its pre-reply guarantee is unchanged.
+	s.maybeCacheParsedReply(qname, qtype, reply, rcode, ips, minTTL, extractErr)
 	return reply
 }
 

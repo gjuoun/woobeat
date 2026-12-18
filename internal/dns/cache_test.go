@@ -263,7 +263,7 @@ func TestDNSCacheServFailNotCachedUnit(t *testing.T) {
 	}
 }
 
-func TestDNSCacheOverflowClearsTable(t *testing.T) {
+func TestDNSCacheOverflowEvictsLRU(t *testing.T) {
 	tunUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
 	dirUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
 	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
@@ -283,13 +283,58 @@ func TestDNSCacheOverflowClearsTable(t *testing.T) {
 	if n != maxCacheEntries {
 		t.Fatalf("cache size = %d, want %d", n, maxCacheEntries)
 	}
-	// One new entry beyond capacity clears the whole table.
+	// Touch h0 so it becomes most-recently-used; the next store evicts the
+	// least-recently-used entry (h1), not the whole table.
+	if _, ok := srv.cacheLookup("h0.example", dnsmessage.TypeA, 0x0002); !ok {
+		t.Fatal("h0.example missing before overflow")
+	}
 	srv.cacheStoreReply("new.example", dnsmessage.TypeA, reply, 60)
-	if _, ok := srv.cacheLookup("h0.example", dnsmessage.TypeA, 0x0002); ok {
-		t.Errorf("h0.example still present after overflow clear")
+	if _, ok := srv.cacheLookup("h0.example", dnsmessage.TypeA, 0x0002); !ok {
+		t.Errorf("h0.example evicted despite being recently used")
+	}
+	if _, ok := srv.cacheLookup("h1.example", dnsmessage.TypeA, 0x0002); ok {
+		t.Errorf("h1.example still present after LRU eviction")
 	}
 	if _, ok := srv.cacheLookup("new.example", dnsmessage.TypeA, 0x0002); !ok {
-		t.Errorf("new.example missing after overflow clear")
+		t.Errorf("new.example missing after overflow eviction")
+	}
+	srv.cacheMu.Lock()
+	n = len(srv.cache)
+	srv.cacheMu.Unlock()
+	if n != maxCacheEntries {
+		t.Errorf("cache size after overflow = %d, want %d", n, maxCacheEntries)
+	}
+}
+
+func TestDNSCacheEvictsExpiredFirst(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1700000000, 0)}
+	srv := &Server{nowFn: clock.Now}
+	reply := buildTestResponse(t, 0x0001, "x.example.", []netip.Addr{netip.MustParseAddr("10.0.0.1")}, 60)
+	half := maxCacheEntries / 2
+	for i := 0; i < half; i++ {
+		srv.cacheStoreReply(fmt.Sprintf("old%d.example", i), dnsmessage.TypeA, reply, 1)
+	}
+	clock.Advance(2 * time.Second)
+	for i := 0; i < half; i++ {
+		srv.cacheStoreReply(fmt.Sprintf("fresh%d.example", i), dnsmessage.TypeA, reply, 60)
+	}
+	// Table is full; storing a new entry purges the expired half before any
+	// least-recently-used eviction.
+	srv.cacheStoreReply("new.example", dnsmessage.TypeA, reply, 60)
+	srv.cacheMu.Lock()
+	n := len(srv.cache)
+	srv.cacheMu.Unlock()
+	if n != half+1 {
+		t.Errorf("cache size after overflow = %d, want %d", n, half+1)
+	}
+	if _, ok := srv.cacheLookup("old0.example", dnsmessage.TypeA, 0x0002); ok {
+		t.Errorf("expired old0.example still present")
+	}
+	if _, ok := srv.cacheLookup("fresh0.example", dnsmessage.TypeA, 0x0002); !ok {
+		t.Errorf("fresh0.example missing after expired-first eviction")
+	}
+	if _, ok := srv.cacheLookup("new.example", dnsmessage.TypeA, 0x0002); !ok {
+		t.Errorf("new.example missing after expired-first eviction")
 	}
 }
 

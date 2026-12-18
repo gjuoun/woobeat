@@ -55,7 +55,7 @@ func BenchmarkExtractAnswerIPs(b *testing.B) {
 // ParseQuery + local-zone check (no suffix configured) + cacheLookupInto on a
 // warmed entry, via Server.tryFastQuery with a reused queryScratch.
 func BenchmarkSplitServerCacheHit(b *testing.B) {
-	srv := &Server{cache: make(map[cacheKey]cacheEntry)}
+	srv := &Server{cache: make(map[cacheKey]*cacheEntry)}
 	reply := benchResponsePacket(b, 0x1234, "api.tunnel.example.", "10.191.0.77", 60)
 	srv.cacheStoreReply("api.tunnel.example", dnsmessage.TypeA, reply, 60)
 	pkt := benchQueryPacket(b, 0x1234, "api.tunnel.example.")

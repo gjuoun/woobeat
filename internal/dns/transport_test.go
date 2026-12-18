@@ -330,6 +330,152 @@ func TestTransportDoHWithSelfSignedStub(t *testing.T) {
 	}
 }
 
+func TestTransportPlainUDPReusesSocket(t *testing.T) {
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen udp stub: %v", err)
+	}
+	defer pc.Close()
+	var (
+		mu      sync.Mutex
+		remotes = make(map[string]struct{})
+	)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			remotes[addr.String()] = struct{}{}
+			mu.Unlock()
+			reply := testReplyForQuery(buf[:n], netip.MustParseAddr("10.191.0.77"))
+			if len(reply) > 0 {
+				_, _ = pc.WriteTo(reply, addr)
+			}
+		}
+	}()
+	ep, err := config.ParseEndpoint(pc.LocalAddr().String())
+	if err != nil {
+		t.Fatalf("ParseEndpoint: %v", err)
+	}
+	srv := &Server{timeout: 2 * time.Second}
+	defer srv.plainPool.closeAll()
+	for i := 0; i < 3; i++ {
+		req := buildTestQuery(t, uint16(0x8100+i), "plain.example.", dnsmessage.TypeA)
+		reply, err := srv.forward(req, "udp", ep, 0)
+		if err != nil || len(reply) == 0 {
+			t.Fatalf("forward %d: reply=%d err=%v", i, len(reply), err)
+		}
+	}
+	mu.Lock()
+	unique := len(remotes)
+	mu.Unlock()
+	if unique != 1 {
+		t.Errorf("upstream source addresses = %d, want 1 (pooled UDP socket reused)", unique)
+	}
+}
+
+func TestTransportPlainTCPReusesConnection(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp stub: %v", err)
+	}
+	defer ln.Close()
+	var accepts atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			go func(c net.Conn) {
+				defer c.Close()
+				var lb [2]byte
+				for {
+					if _, err := io.ReadFull(c, lb[:]); err != nil {
+						return
+					}
+					n := int(binary.BigEndian.Uint16(lb[:]))
+					req := make([]byte, n)
+					if _, err := io.ReadFull(c, req); err != nil {
+						return
+					}
+					reply := testReplyForQuery(req, netip.MustParseAddr("10.191.0.77"))
+					if len(reply) == 0 {
+						return
+					}
+					binary.BigEndian.PutUint16(lb[:], uint16(len(reply)))
+					if _, err := c.Write(lb[:]); err != nil {
+						return
+					}
+					if _, err := c.Write(reply); err != nil {
+						return
+					}
+				}
+			}(conn)
+		}
+	}()
+	ep, err := config.ParseEndpoint(ln.Addr().String())
+	if err != nil {
+		t.Fatalf("ParseEndpoint: %v", err)
+	}
+	srv := &Server{timeout: 2 * time.Second}
+	defer srv.plainPool.closeAll()
+	for i := 0; i < 3; i++ {
+		req := buildTestQuery(t, uint16(0x8200+i), "plain.example.", dnsmessage.TypeA)
+		reply, err := srv.forward(req, "tcp", ep, 0)
+		if err != nil || len(reply) == 0 {
+			t.Fatalf("forward %d: reply=%d err=%v", i, len(reply), err)
+		}
+	}
+	if got := accepts.Load(); got != 1 {
+		t.Errorf("TCP accepts = %d, want 1 (pooled TCP connection reused)", got)
+	}
+}
+
+func TestTransportDoHReusesTransport(t *testing.T) {
+	cert, parsed := testSelfSignedCert(t)
+	installTestRoot(t, parsed)
+	var newConns atomic.Int64
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read", http.StatusBadRequest)
+			return
+		}
+		reply := testReplyForQuery(body, netip.MustParseAddr("10.191.0.88"))
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(reply)
+	}))
+	ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	ts.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	ts.StartTLS()
+	defer ts.Close()
+	ep, err := config.ParseEndpoint("https://" + ts.Listener.Addr().String() + "/dns-query")
+	if err != nil {
+		t.Fatalf("ParseEndpoint: %v", err)
+	}
+	srv := &Server{timeout: 2 * time.Second}
+	defer srv.closeDoHTransports()
+	for i := 0; i < 3; i++ {
+		req := buildTestQuery(t, uint16(0x8300+i), "doh.example.", dnsmessage.TypeA)
+		reply, err := srv.forward(req, "udp", ep, 0)
+		if err != nil || len(reply) == 0 {
+			t.Fatalf("forward %d: reply=%d err=%v", i, len(reply), err)
+		}
+	}
+	if got := newConns.Load(); got != 1 {
+		t.Errorf("DoH connections = %d, want 1 (transport reused)", got)
+	}
+}
+
 func TestTransportDoTReusesConnectionAndAlignsFrames(t *testing.T) {
 	cert, parsed := testSelfSignedCert(t)
 	installTestRoot(t, parsed)
@@ -429,8 +575,8 @@ func TestTransportDoTReusesConnectionAndAlignsFrames(t *testing.T) {
 	for err := range errCh {
 		t.Error(err)
 	}
-	if got := accepts.Load(); got != 1 {
-		t.Errorf("TLS accepts = %d, want 1 (resident connection reused)", got)
+	if got := accepts.Load(); got < 1 || got > maxDoTConnsPerUpstream {
+		t.Errorf("TLS accepts = %d, want 1..%d (pooled resident connections reused)", got, maxDoTConnsPerUpstream)
 	}
 }
 

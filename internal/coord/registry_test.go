@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1020,4 +1022,341 @@ func TestLoadOldStateWithoutEndpoints(t *testing.T) {
 	if got := r.Snapshot().Peers[0].Endpoints; len(got) != 1 || got[0] != "192.168.1.20:51820" {
 		t.Fatalf("endpoints after update = %v", got)
 	}
+}
+
+func TestAuthenticateIndexMaintainedAcrossMutations(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	a, err := r.Register("alice", "pub-a", hashOf("b1"))
+	if err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	b, err := r.Register("bob", "pub-b", hashOf("b2"))
+	if err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
+	if node, ok := r.Authenticate(credHash(a.NodeToken)); !ok || node.Name != "alice" {
+		t.Fatalf("Authenticate alice = %+v, %v", node, ok)
+	}
+	if node, ok := r.Authenticate(credHash(b.NodeToken)); !ok || node.Name != "bob" {
+		t.Fatalf("Authenticate bob = %+v, %v", node, ok)
+	}
+	if err := r.ImportNode("carol", "pub-c", netip.MustParseAddr("10.0.0.4")); err != nil {
+		t.Fatalf("ImportNode carol: %v", err)
+	}
+	if err := r.Remove("alice"); err != nil {
+		t.Fatalf("Remove alice: %v", err)
+	}
+	if _, ok := r.Authenticate(credHash(a.NodeToken)); ok {
+		t.Fatal("removed credential still authenticates")
+	}
+	if node, ok := r.Authenticate(credHash(b.NodeToken)); !ok || node.Name != "bob" {
+		t.Fatalf("Authenticate bob after remove = %+v, %v", node, ok)
+	}
+	r2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if node, ok := r2.Authenticate(credHash(b.NodeToken)); !ok || node.Name != "bob" || node.AllowedIP != b.AllowedIP {
+		t.Fatalf("reloaded Authenticate bob = %+v, %v", node, ok)
+	}
+	if _, ok := r2.Authenticate(credHash(a.NodeToken)); ok {
+		t.Fatal("removed credential authenticates after reload")
+	}
+}
+
+func TestSetObservedEndpointsBatch(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	cfg.ExposeEndpoints = true
+	cfg.DirectPeers = true
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")})
+	for i, name := range []string{"alice", "bob", "carol"} {
+		if _, err := r.Register(name, "pub-"+name, hashOf("b"+strconv.Itoa(i+1))); err != nil {
+			t.Fatalf("Register %s: %v", name, err)
+		}
+	}
+
+	before := r.Version()
+	changed, errs, err := r.SetObservedEndpointsBatch(map[string][]string{
+		"alice": {"203.0.113.7:51820", "198.51.100.20:51820"},
+		"bob":   {"127.0.0.1:51820"}, // invalid: loopback
+		"ghost": {"203.0.113.9:51820"},
+		"carol": {},
+	})
+	if err != nil {
+		t.Fatalf("SetObservedEndpointsBatch: %v", err)
+	}
+	if !changed {
+		t.Fatal("batch reported changed=false, want true for alice")
+	}
+	if r.Version() != before+1 {
+		t.Fatalf("version after batch = %d, want %d (one bump for whole batch)", r.Version(), before+1)
+	}
+	if len(errs) != 2 || errs["bob"] == nil || errs["ghost"] == nil {
+		t.Fatalf("batch errors = %v, want errors for bob and ghost", errs)
+	}
+	// Valid alice update still applied; invalid bob and unknown ghost did not.
+	snap := r.Snapshot()
+	byName := map[string]Node{}
+	for _, n := range snap.Peers {
+		byName[n.Name] = n
+	}
+	wantAlice := []string{"198.51.100.20:51820", "203.0.113.7:51820"}
+	if got := byName["alice"].ObservedEndpoints; len(got) != len(wantAlice) || got[0] != wantAlice[0] || got[1] != wantAlice[1] {
+		t.Fatalf("alice observed endpoints = %v, want %v", got, wantAlice)
+	}
+	if got := byName["bob"].ObservedEndpoints; len(got) != 0 {
+		t.Fatalf("bob observed endpoints = %v, want none", got)
+	}
+	// Persisted state contains the batch change and is reloadable.
+	r2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload after batch: %v", err)
+	}
+	snap2 := r2.Snapshot()
+	found := false
+	for _, n := range snap2.Peers {
+		if n.Name == "alice" {
+			found = true
+			if len(n.ObservedEndpoints) != 2 || n.ObservedEndpoints[0] != wantAlice[0] || n.ObservedEndpoints[1] != wantAlice[1] {
+				t.Fatalf("reloaded alice observed = %v, want %v", n.ObservedEndpoints, wantAlice)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("reloaded snapshot missing alice")
+	}
+
+	// Applying the same batch again (including clearing carol) is a no-op:
+	// no version bump and no state rewrite.
+	stateBefore, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	verBefore := r2.Version()
+	changed, errs, err = r2.SetObservedEndpointsBatch(map[string][]string{
+		"alice": wantAlice,
+		"carol": {},
+	})
+	if err != nil || changed || len(errs) != 0 {
+		t.Fatalf("repeat batch = changed %v errs %v err %v; want no-op", changed, errs, err)
+	}
+	if r2.Version() != verBefore {
+		t.Fatalf("repeat batch bumped version to %d, want %d", r2.Version(), verBefore)
+	}
+	stateAfter, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read state after repeat: %v", err)
+	}
+	if string(stateBefore) != string(stateAfter) {
+		t.Fatal("no-op batch rewrote state file")
+	}
+
+	// Clearing alice in a batch is a change; an all-invalid batch is not.
+	changed, errs, err = r2.SetObservedEndpointsBatch(map[string][]string{"alice": {}})
+	if err != nil || !changed || len(errs) != 0 {
+		t.Fatalf("clear batch = changed %v errs %v err %v; want changed", changed, errs, err)
+	}
+	ver := r2.Version()
+	changed, errs, err = r2.SetObservedEndpointsBatch(map[string][]string{"alice": {"not-an-address"}})
+	if err != nil || changed || len(errs) != 1 || r2.Version() != ver {
+		t.Fatalf("invalid batch = changed %v errs %v err %v version %d; want no change", changed, errs, err, r2.Version())
+	}
+}
+
+func TestPersistStateCompactAndCrashRecoveryEquivalent(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if changed, err := r.SetNodeEndpoints("alice", []string{"192.168.1.20:51820"}); err != nil || !changed {
+		t.Fatalf("SetNodeEndpoints = %v, %v", changed, err)
+	}
+	data, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if !json.Valid(data) {
+		t.Fatalf("state is not valid JSON: %s", data)
+	}
+	if strings.Count(string(data), "\n") != 1 || !strings.HasSuffix(string(data), "\n") {
+		t.Fatalf("state is not compact trailing-newline JSON: %q", data)
+	}
+	info, err := os.Stat(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("stat state: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("state mode = %o, want 600", perm)
+	}
+	tmp, err := filepath.Glob(filepath.Join(filepath.Dir(cfg.StatePath), ".coord-state-*.tmp"))
+	if err != nil {
+		t.Fatalf("glob temp states: %v", err)
+	}
+	if len(tmp) != 0 {
+		t.Fatalf("leftover temp state files: %v", tmp)
+	}
+	// A fresh registry can recover the committed state after a simulated crash.
+	r2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("recovery load: %v", err)
+	}
+	if r2.Version() != r.Version() {
+		t.Fatalf("recovered version = %d, want %d", r2.Version(), r.Version())
+	}
+	s1, s2 := r.Snapshot(), r2.Snapshot()
+	if !slices.EqualFunc(s1.Peers, s2.Peers, func(a, b Node) bool {
+		return a.Name == b.Name && a.PublicKey == b.PublicKey && a.AllowedIP == b.AllowedIP && strings.Join(a.Endpoints, ",") == strings.Join(b.Endpoints, ",")
+	}) {
+		t.Fatalf("recovered peers = %+v, want %+v", s2.Peers, s1.Peers)
+	}
+}
+
+func TestPersistFailureLeavesStateUnchangedAndCleansTemp(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	oldData, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read old state: %v", err)
+	}
+	oldVersion := r.Version()
+	oldSnapshot := r.Snapshot()
+
+	// Make the rename target a directory so persist fails after the temp file
+	// is written and synced.
+	if err := os.Remove(cfg.StatePath); err != nil {
+		t.Fatalf("remove state: %v", err)
+	}
+	if err := os.Mkdir(cfg.StatePath, 0o700); err != nil {
+		t.Fatalf("mkdir state path: %v", err)
+	}
+	if changed, err := r.SetNodeEndpoints("alice", []string{"192.168.1.20:51820"}); err == nil || changed {
+		t.Fatalf("SetNodeEndpoints with failing persist = %v, %v; want error", changed, err)
+	}
+	if r.Version() != oldVersion {
+		t.Fatalf("failed persist changed version to %d, want %d", r.Version(), oldVersion)
+	}
+	if got := r.Snapshot(); !reflect.DeepEqual(got, oldSnapshot) {
+		t.Fatalf("failed persist changed snapshot = %+v, want %+v", got, oldSnapshot)
+	}
+	tmp, err := filepath.Glob(filepath.Join(filepath.Dir(cfg.StatePath), ".coord-state-*.tmp"))
+	if err != nil {
+		t.Fatalf("glob temp states: %v", err)
+	}
+	if len(tmp) != 0 {
+		t.Fatalf("failed persist left temp files: %v", tmp)
+	}
+	// Restore the previous state file; it must still load as the old version.
+	if err := os.Remove(cfg.StatePath); err != nil {
+		t.Fatalf("remove state dir: %v", err)
+	}
+	if err := os.WriteFile(cfg.StatePath, oldData, 0o600); err != nil {
+		t.Fatalf("restore old state: %v", err)
+	}
+	r2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload restored old state: %v", err)
+	}
+	if r2.Version() != oldVersion {
+		t.Fatalf("restored state version = %d, want %d", r2.Version(), oldVersion)
+	}
+}
+
+func TestSnapshotEndpointDefensiveClone(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	cfg.ExposeEndpoints = true
+	cfg.DirectPeers = true
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if changed, err := r.SetNodeEndpoints("alice", []string{"192.168.1.20:51820"}); err != nil || !changed {
+		t.Fatalf("SetNodeEndpoints = %v, %v", changed, err)
+	}
+	if changed, err := r.SetNodeObservedEndpoints("alice", []string{"203.0.113.9:51820"}); err != nil || !changed {
+		t.Fatalf("SetNodeObservedEndpoints = %v, %v", changed, err)
+	}
+	_, bodyBefore, err := r.SnapshotJSON()
+	if err != nil {
+		t.Fatalf("SnapshotJSON: %v", err)
+	}
+	first := r.Snapshot()
+	if len(first.Peers) != 1 || len(first.Peers[0].Endpoints) != 2 || len(first.Peers[0].ObservedEndpoints) != 1 {
+		t.Fatalf("snapshot endpoints = %+v", first.Peers)
+	}
+	first.Peers[0].Endpoints[0] = "mutated"
+	first.Peers[0].ObservedEndpoints[0] = "mutated"
+	second := r.Snapshot()
+	if second.Peers[0].Endpoints[0] == "mutated" || second.Peers[0].ObservedEndpoints[0] == "mutated" {
+		t.Fatalf("caller mutation poisoned cached snapshot: %+v", second.Peers[0])
+	}
+	_, bodyAfter, err := r.SnapshotJSON()
+	if err != nil {
+		t.Fatalf("SnapshotJSON after mutation: %v", err)
+	}
+	if string(bodyBefore) != string(bodyAfter) {
+		t.Fatalf("caller mutation changed snapshot JSON")
+	}
+}
+
+func TestRegistryConcurrentReadsAndEndpointWrites(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	cfg.ExposeEndpoints = true
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	b, err := r.Register("bob", "pub-b", hashOf("b2"))
+	if err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
+	cred := credHash(b.NodeToken)
+
+	var wg sync.WaitGroup
+	// Writer updates endpoints while readers exercise all read paths.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			if _, err := r.SetNodeEndpoints("alice", []string{"192.168.1." + strconv.Itoa(20+i) + ":51820"}); err != nil {
+				t.Errorf("SetNodeEndpoints: %v", err)
+				return
+			}
+		}
+	}()
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				if node, ok := r.Authenticate(cred); !ok || node.Name != "bob" {
+					t.Errorf("Authenticate = %+v, %v", node, ok)
+					return
+				}
+				_ = r.Snapshot()
+				if _, _, err := r.SnapshotJSON(); err != nil {
+					t.Errorf("SnapshotJSON: %v", err)
+					return
+				}
+				if got, ok, err := r.snapshotAuthenticated(cred, ""); err != nil || !ok || len(got.body) == 0 {
+					t.Errorf("snapshotAuthenticated = %+v, %v, %v", got, ok, err)
+					return
+				}
+				_ = r.ETag()
+				_ = r.Version()
+				_ = r.Nodes()
+			}
+		}()
+	}
+	wg.Wait()
 }

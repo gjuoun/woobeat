@@ -1,0 +1,204 @@
+{
+  "run_id": "20261218T192206Z-Juns-MacBook-Pro-2",
+  "lane": "L5",
+  "suite": "server-coord",
+  "repo": "/Users/junguo/.layerfs/home/sandbox/host/workspaces/m3w5-integrate",
+  "cand_sha": "unrecorded",
+  "base_dir": "/Users/junguo/.layerfs/home/sandbox/host/workspaces/m3w4-integrate",
+  "base_sha": "unrecorded",
+  "binaries": {
+    "labctl-cand": "ad07e162cff3cd25c88d7d1583e1e8507032068fdd6b48bab74e591fa24273f8",
+    "labctl-base": "4bee6978f1c6d93fb6ae98eefc575051d248272ca5f95580fbcd96cfb6d9c3f6"
+  },
+  "tools": {
+    "go": "go version go1.27.1 darwin/arm64",
+    "docker_client": "29.8.2",
+    "docker_server": "29.8.2",
+    "iperf3": "iperf 3.16 (cJSON 1.7.15)",
+    "wg": "wireguard-tools v1.0.20210914 - https://git.zx2c4.com/wireguard-tools/",
+    "ip": "ip utility, iproute2-6.1.0, libbpf 1.3.0",
+    "nft": "nftables v1.0.9 (Old Doc Yak #3)"
+  },
+  "container": {
+    "container_kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+    "clk_tck": "100",
+    "nproc_container": "10",
+    "image": "ubuntu:24.04"
+  },
+  "cpu_scope": "yes",
+  "native_fwmark": "0x51820",
+  "cells": {
+    "peers1": [
+      "aa-srv-base",
+      "srv-base",
+      "srv-cand"
+    ],
+    "peers10": [
+      "aa-srv-base",
+      "srv-base",
+      "srv-cand"
+    ],
+    "peers100": [
+      "aa-srv-base",
+      "srv-base",
+      "srv-cand"
+    ]
+  },
+  "blocked": {},
+  "diagnostic_cells": [],
+  "diagnostic": false,
+  "gate_mode": "product-gate",
+  "pprof": {
+    "enabled": false,
+    "addr": "127.0.0.1:6060",
+    "dir": "pprof",
+    "files": []
+  },
+  "stats_counters": {},
+  "gates": [
+    {
+      "gate": "L5-NFT-RULES[peers1]",
+      "verdict": "INFO",
+      "detail": {
+        "ratio_cand_over_base": 1.0,
+        "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
+        "per_round": {
+          "r1": {
+            "base": 1,
+            "cand": 1
+          },
+          "r2": {
+            "base": 1,
+            "cand": 1
+          },
+          "r3": {
+            "base": 1,
+            "cand": 1
+          }
+        }
+      }
+    },
+    {
+      "gate": "L5-NFT-RULES[peers10]",
+      "verdict": "INFO",
+      "detail": {
+        "ratio_cand_over_base": 1.0,
+        "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
+        "per_round": {
+          "r1": {
+            "base": 1,
+            "cand": 1
+          },
+          "r2": {
+            "base": 1,
+            "cand": 1
+          },
+          "r3": {
+            "base": 1,
+            "cand": 1
+          }
+        }
+      }
+    },
+    {
+      "gate": "L5-NFT-RULES[peers100]",
+      "verdict": "FAIL",
+      "detail": {
+        "ratio_cand_over_base": 1.0,
+        "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
+        "per_round": {
+          "r1": {
+            "base": 1,
+            "cand": 1
+          },
+          "r2": {
+            "base": 1,
+            "cand": 1
+          },
+          "r3": {
+            "base": 1,
+            "cand": 1
+          }
+        }
+      }
+    },
+    {
+      "gate": "G-AA[peers1]",
+      "verdict": "INFO",
+      "detail": {
+        "per_round_pct": {
+          "r1": 4.57,
+          "r2": -1.87,
+          "r3": 1.8
+        },
+        "abs_median_pct": 1.87
+      }
+    },
+    {
+      "gate": "L5-THROUGHPUT[peers1]",
+      "verdict": "PASS",
+      "detail": {
+        "floor_pct": 1.87,
+        "per_round_regression_pct": [
+          -4.97,
+          -4.87,
+          -2.26
+        ]
+      }
+    },
+    {
+      "gate": "G-AA[peers10]",
+      "verdict": "INFO",
+      "detail": {
+        "per_round_pct": {
+          "r1": 5.15,
+          "r2": 1.06,
+          "r3": -1.1
+        },
+        "abs_median_pct": 1.1
+      }
+    },
+    {
+      "gate": "L5-THROUGHPUT[peers10]",
+      "verdict": "PASS",
+      "detail": {
+        "floor_pct": 1.1,
+        "per_round_regression_pct": [
+          -9.43,
+          5.66,
+          -6.15
+        ]
+      }
+    },
+    {
+      "gate": "G-AA[peers100]",
+      "verdict": "INFO",
+      "detail": {
+        "per_round_pct": {
+          "r1": -3.27,
+          "r2": -1.08,
+          "r3": 4.33
+        },
+        "abs_median_pct": 3.27
+      }
+    },
+    {
+      "gate": "L5-THROUGHPUT[peers100]",
+      "verdict": "PASS",
+      "detail": {
+        "floor_pct": 3.27,
+        "per_round_regression_pct": [
+          -0.59,
+          -5.08,
+          -1.17
+        ]
+      }
+    },
+    {
+      "gate": "L5-COORD-SNAPSHOT",
+      "verdict": "BLOCKED",
+      "detail": "coord snapshot 10/100/1000 nodes: TLS bootstrap out of harness scope; covered by internal/coord tests. Recorded as blocked-manual."
+    }
+  ],
+  "overall": "FAIL"
+}
