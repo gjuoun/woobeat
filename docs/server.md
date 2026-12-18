@@ -42,6 +42,7 @@ The coordinator is an optional switch **inside** the server config (`server.coor
 |---|---|
 | absent (default) | Static `peers:` only. No coordinator listener; peer changes need a restart. |
 | present | `srv` additionally hosts the TLS coordinator on the literal intranet `coord.listen` address, allocates one `/32` per node from `coord.pool`, and applies each new snapshot live via `ServerTunnel.UpdatePeers` (carrier, then nft, then DNS). |
+| `server.coord.relay-pairs` | Hub relay whitelist of unordered node-name pairs (`- [alice, bob]`): empty/absent by default (默认关, off, no relay rules); when set, the server nft forward chain forwards between those pairs. Server-only (not sent in snapshots; clients unchanged). Changes require restarting `labctl srv` (重启生效). See [docs/coord.md](coord.md) "Hub relay". |
 
 Because the coordinator is hosted by `srv`, it is Linux-hosted too. Darwin client nodes are unaffected: they consume the coordinator through `labctl up` (`coordinator:` client block, certificate pinning, cached snapshot fallback - all in [docs/coord.md](coord.md)).
 

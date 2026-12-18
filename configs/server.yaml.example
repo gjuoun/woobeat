@@ -54,4 +54,7 @@ peers:
 #   public-endpoint: 203.0.113.10:51820 # WireGuard UDP host:port announced to registering clients
 #   pool: 10.191.0.0/24 # IPv4 tunnel-address pool; one /32 per node, excludes the server's own tunnel address
 #   direct-peers: false # authorize LAN direct connections when true; copied to snapshots as direct_peers. Requires expose-endpoints: true and both clients' switches (see docs/coord.md "Direct connections (LAN)")
+#   relay-pairs: # hub relay whitelist; empty/absent by default = off (默认关, relay-pairs: []). To enable, uncomment this line and the pair below:
+#     - [alice, bob] # allows alice<->bob through the hub in both directions. Server nft forward chain only; not sent in snapshots, clients unchanged. A name with no active peer generates no rule (fail-closed); same-name re-registration after deletion inherits the pair (节点名继承). Changing it requires restarting labctl srv (改配置需重启 / 重启生效). See docs/coord.md "Hub relay".
+#   Warning: server.egress must never be woobeat-srv (egress 警告) - masquerade would rewrite relay source addresses to the server address.
 
