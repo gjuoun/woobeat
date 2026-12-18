@@ -40,7 +40,7 @@ func TestServerUpdatePeersOrderAndCommit(t *testing.T) {
 		applyServerNFTForPeersFn = origNFT
 		updateServerDNSPeersFn = origDNS
 	})
-	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+	applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 		order = append(order, "nft")
 		return nil
 	}
@@ -92,7 +92,7 @@ func TestServerUpdatePeersFailureKeepsOldPeers(t *testing.T) {
 
 	t.Run("carrier failure", func(t *testing.T) {
 		var order []string
-		applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+		applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 			order = append(order, "nft")
 			return nil
 		}
@@ -119,7 +119,7 @@ func TestServerUpdatePeersFailureKeepsOldPeers(t *testing.T) {
 
 	t.Run("nft failure", func(t *testing.T) {
 		var order []string
-		applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+		applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 			order = append(order, "nft")
 			return errors.New("nft failed")
 		}
@@ -151,7 +151,7 @@ func TestServerUpdatePeersSkipsNilDNS(t *testing.T) {
 	var order []string
 	origNFT := applyServerNFTForPeersFn
 	t.Cleanup(func() { applyServerNFTForPeersFn = origNFT })
-	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+	applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 		order = append(order, "nft")
 		return nil
 	}
@@ -180,7 +180,7 @@ func TestServerUpdatePeersSkipsUnchangedNFTAndNoop(t *testing.T) {
 		applyServerNFTForPeersFn = origNFT
 		updateServerDNSPeersFn = origDNS
 	})
-	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+	applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 		nftCalls++
 		order = append(order, "nft")
 		return nil
@@ -245,7 +245,7 @@ func TestServerUpdatePeersReloadsNFTForRelayResolution(t *testing.T) {
 		applyServerNFTForPeersFn = origNFT
 		updateServerDNSPeersFn = origDNS
 	})
-	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+	applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 		nftCalls++
 		order = append(order, "nft")
 		return nil
@@ -328,7 +328,7 @@ func TestServerUpdatePeersRetriesNFTAfterFailure(t *testing.T) {
 		applyServerNFTForPeersFn = origNFT
 		updateServerDNSPeersFn = origDNS
 	})
-	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+	applyServerNFTForPeersFn = func(model serverNFTModel, audit io.Writer) error {
 		nftCalls++
 		order = append(order, "nft")
 		if nftCalls == 1 {

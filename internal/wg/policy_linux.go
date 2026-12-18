@@ -62,10 +62,44 @@ const procWatcherPollInterval = 250 * time.Millisecond
 // drift, versus the old unconditional 250ms scan).
 const procWatcherMaxIdlePolls = 8
 
+// domainSetKey identifies one rule's dynamic domain sets by (rule index,
+// action); the nft set names derive from it via DomainSetName[/6].
+type domainSetKey struct {
+	ruleIdx int
+	action  config.RuleAction
+}
+
+// domainSetFamilies records which families of domain sets renderNFTPolicy
+// actually emitted for a (ruleIdx, action) pair.
+type domainSetFamilies struct {
+	v4 bool
+	v6 bool
+}
+
+// buildDomainSetExistence mirrors the set-emission loop in
+// renderNFTPolicy (policy_nft.go): every plan rule with domains gets BOTH
+// an IPv4 set and its IPv6 "6" twin, for either action; rules without
+// domains get neither. It is built once at startLinuxPolicy because the
+// plan is static thereafter, so the observer never rescans rules per
+// resolve. The batch must be gated on this map: one "nft -f -" stdin
+// script is a single transaction, so an add-element against a set that
+// was never rendered would fail the whole batch (both families lost).
+func buildDomainSetExistence(plan rules.CompiledPlan) map[domainSetKey]domainSetFamilies {
+	m := make(map[domainSetKey]domainSetFamilies, len(plan.Rules))
+	for _, r := range plan.Rules {
+		if len(r.Domains) == 0 {
+			continue
+		}
+		m[domainSetKey{ruleIdx: r.Index, action: r.Action}] = domainSetFamilies{v4: true, v6: true}
+	}
+	return m
+}
+
 type linuxPolicy struct {
 	iface             string
 	engine            *rules.Engine
 	plan              rules.CompiledPlan
+	domainSets        map[domainSetKey]domainSetFamilies
 	dnsCfg            *config.DNSConfig
 	dnsSrv            *dns.Server
 	runner            *Runner
@@ -149,6 +183,7 @@ func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engin
 		iface:      iface,
 		engine:     engine,
 		plan:       plan,
+		domainSets: buildDomainSetExistence(plan),
 		dnsCfg:     conf.DNS,
 		runner:     runner,
 		audit:      audit,
@@ -407,41 +442,67 @@ func (lp *linuxPolicy) applyNFT(script string) error {
 	return nil
 }
 
-// nftAddElement adds elems to one dynamic domain set via the Runner (a
-// fake Commander in tests records the command). Fallback keeps the old
-// direct-exec behaviour when the policy was built without a Runner.
-func (lp *linuxPolicy) nftAddElement(setName string, elems []string) {
-	if len(elems) == 0 {
-		return
-	}
-	args := nftAddElementArgs(setName, elems)
-	if lp.runner != nil {
-		_ = lp.runner.exec("nft", args...)
-		return
-	}
-	_ = exec.Command("nft", args...).Run()
+// nftAddElementsScript renders elems for one dynamic set as a single
+// add-element statement line, reusing nftAddElementArgs formatting.
+func nftAddElementsScript(setName string, elems []string) string {
+	return strings.Join(nftAddElementArgs(setName, elems), " ")
 }
 
 // onDNSResolve is the DNS observer (registered in startLinuxPolicy, not in
 // tun_linux.go): v4 answers fill the rule's IPv4 domain set, v6 answers
 // fill its "6" counterpart. Classification is Unmap()-first per
 // domainSetElems, so a 4in6 answer lands in the IPv4 set unmapped.
-func (lp *linuxPolicy) onDNSResolve(domain string, _ rules.Decision, ips []netip.Addr, ttl time.Duration) {
-	ruleIdx, dec, ok := lp.engine.MatchDomainRule(domain)
-	if !ok {
+//
+// ruleIdx/dec come from decideRoute's single MatchDomainRule pass, so no
+// re-match happens here: ruleIdx < 0 (unmatched, fallback decision) is a
+// no-op, exactly the old MatchDomainRule !ok return. The action derives
+// from dec (Route -> tunnel, else direct), which for a matched rule is
+// the decision of that same first-match rule.
+//
+// Both families go into ONE "nft -f -" stdin script (one transaction, one
+// process) instead of two per-family execs. A family statement is only
+// emitted when that set exists for (ruleIdx, action) per the cached
+// domainSets map; with no applicable existing set or no elements there is
+// no exec at all, matching the old per-family early returns. Errors stay
+// ignored-and-continue, but granularity changed: the batch now applies
+// both families or neither.
+func (lp *linuxPolicy) onDNSResolve(_ string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	if ruleIdx < 0 {
 		return
 	}
 	action := config.ActionDirect
 	if dec == rules.Route {
 		action = config.ActionTunnel
 	}
+	families, ok := lp.domainSets[domainSetKey{ruleIdx: ruleIdx, action: action}]
+	if !ok {
+		return
+	}
 	secs := int(ttl.Seconds())
 	if secs < 5 {
 		secs = 5
 	}
 	v4Elems, v6Elems := domainSetElems(ips, secs)
-	lp.nftAddElement(DomainSetName(ruleIdx, action), v4Elems)
-	lp.nftAddElement(DomainSetName6(ruleIdx, action), v6Elems)
+	var b strings.Builder
+	if families.v4 && len(v4Elems) > 0 {
+		b.WriteString(nftAddElementsScript(DomainSetName(ruleIdx, action), v4Elems))
+		b.WriteByte('\n')
+	}
+	if families.v6 && len(v6Elems) > 0 {
+		b.WriteString(nftAddElementsScript(DomainSetName6(ruleIdx, action), v6Elems))
+		b.WriteByte('\n')
+	}
+	if b.Len() == 0 {
+		return
+	}
+	script := b.String()
+	if lp.runner != nil {
+		_ = lp.runner.execStdin("nft", script, "-f", "-")
+		return
+	}
+	cmd := exec.Command("nft", "-f", "-")
+	cmd.Stdin = strings.NewReader(script)
+	_ = cmd.Run()
 }
 
 // Close tears down the DNS watcher/server, nft table, ip rules, routes, and app cgroups, then restores route_localnet.

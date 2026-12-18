@@ -63,7 +63,8 @@ wait_ping() { # waits until $SRV_IP pingable through whatever client leg is up
 # device (never the underlay veth) AND the server side shows a fresh
 # handshake. A plain ping is not enough: SRV_IP is assigned in the server
 # netns, so the default route via the underlay reaches it locally even
-# with wg down. Handshake is read server-side (kernel wg0 in $NETNS)
+# with wg down. Handshake is read server-side from whichever kernel wg
+# interface exists in $NETNS (native legs: wg0; server-coord legs: woobeat-srv)
 # because userspace legs have no kernel device to query client-side.
 wait_tunnel() {
   local dev hs now age
@@ -71,7 +72,7 @@ wait_tunnel() {
     dev=$(dcsh "ip route get $SRV_IP" 2>/dev/null | awk '/dev/{print $3; exit}')
     if [ -n "$dev" ] && [ "$dev" != "veth0" ]; then
       dc ping -c 1 -W 1 "$SRV_IP" >/dev/null 2>&1 || true
-      hs=$(dcsh "ip netns exec $NETNS wg show wg0 latest-handshakes 2>/dev/null" | awk '{print $NF}' | sort -n | tail -1)
+      hs=$(dcsh "ip netns exec $NETNS wg show all latest-handshakes 2>/dev/null" | awk '{print $NF}' | sort -n | tail -1)
       now=$(dcsh 'date +%s' 2>/dev/null)
       if [ -n "$hs" ] && [ -n "$now" ]; then
         age=$((now - hs))

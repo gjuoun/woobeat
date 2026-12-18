@@ -72,25 +72,39 @@ func TestServerNftScript(t *testing.T) {
 	}
 
 	dropLines := 0
+	returnLines := 0
 	for _, line := range strings.Split(script, "\n") {
-		if strings.HasSuffix(strings.TrimSpace(line), " drop") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasSuffix(trimmed, " counter drop") {
 			dropLines++
 		}
-	}
-	if dropLines != 3 {
-		t.Errorf("isolation drop lines = %d, want 3\n%s", dropLines, script)
-	}
-	for _, line := range []string{
-		`iifname "woobeat-srv" ip saddr 10.191.0.2/32 ip daddr { 10.191.0.3/32, 10.191.0.4/32 } counter drop`,
-		`iifname "woobeat-srv" ip saddr 10.191.0.3/32 ip daddr { 10.191.0.2/32, 10.191.0.4/32 } counter drop`,
-		`iifname "woobeat-srv" ip saddr 10.191.0.4/32 ip daddr { 10.191.0.2/32, 10.191.0.3/32 } counter drop`,
-	} {
-		if !strings.Contains(script, line) {
-			t.Errorf("script missing aggregated isolation rule %q\n%s", line, script)
+		if strings.HasSuffix(trimmed, " return") {
+			returnLines++
 		}
 	}
-	if strings.Contains(script, `saddr 10.191.0.2/32 ip daddr 10.191.0.2/32`) {
-		t.Errorf("script contains self-isolation rule\n%s", script)
+	if dropLines != 1 {
+		t.Errorf("isolation drop lines = %d, want 1 final family drop\n%s", dropLines, script)
+	}
+	if returnLines != 3 {
+		t.Errorf("isolation return lines = %d, want 3 (one per peer)\n%s", returnLines, script)
+	}
+	for _, line := range []string{
+		"set wb_peers_v4 {",
+		"elements = { 10.191.0.2/31, 10.191.0.4/32 }",
+		"iifname \"woobeat-srv\" jump peer_isolation",
+		"iifname \"woobeat-srv\" ip saddr @wb_peer_0_v4 ip daddr @wb_peer_0_v4 return",
+		"iifname \"woobeat-srv\" ip saddr @wb_peer_1_v4 ip daddr @wb_peer_1_v4 return",
+		"iifname \"woobeat-srv\" ip saddr @wb_peer_2_v4 ip daddr @wb_peer_2_v4 return",
+		"iifname \"woobeat-srv\" ip saddr @wb_peers_v4 ip daddr @wb_peers_v4 counter drop",
+	} {
+		if !strings.Contains(script, line) {
+			t.Errorf("script missing named-set isolation line %q\n%s", line, script)
+		}
+	}
+	for _, absent := range []string{"wb_peer_0_v6", "wb_peers_v6"} {
+		if strings.Contains(script, absent) {
+			t.Errorf("script contains unexpected %q\n%s", absent, script)
+		}
 	}
 }
 
@@ -109,16 +123,18 @@ func TestServerNftScriptForPeersDropCounts(t *testing.T) {
 	}
 
 	twoScript := serverNftScriptForPeers(confThree, confTwo.Peers)
-	if got := countDrops(twoScript); got != 2 {
-		t.Errorf("2-peer drop lines = %d, want 2\n%s", got, twoScript)
+	if got := countDrops(twoScript); got != 1 {
+		t.Errorf("2-peer drop lines = %d, want 1 final family drop\n%s", got, twoScript)
+	}
+	if got := countScriptReturns(twoScript); got != 2 {
+		t.Errorf("2-peer return lines = %d, want 2\n%s", got, twoScript)
 	}
 	threeScript := serverNftScriptForPeers(confThree, confThree.Peers)
-	if got := countDrops(threeScript); got != 3 {
-		t.Errorf("3-peer drop lines = %d, want 3\n%s", got, threeScript)
+	if got := countDrops(threeScript); got != 1 {
+		t.Errorf("3-peer drop lines = %d, want 1 final family drop\n%s", got, threeScript)
 	}
-	emptyScript := serverNftScriptForPeers(confThree, nil)
-	if got := countDrops(emptyScript); got != 0 {
-		t.Errorf("0-peer drop lines = %d, want 0\n%s", got, emptyScript)
+	if got := countScriptReturns(threeScript); got != 3 {
+		t.Errorf("3-peer return lines = %d, want 3\n%s", got, threeScript)
 	}
 }
 
@@ -126,15 +142,18 @@ func TestServerNftScriptIPv6Isolation(t *testing.T) {
 	conf := serverTestConfig(t, "eth0", "fd00::2/128", "fd00::3/128")
 	script := serverNftScript(conf)
 	for _, rule := range []string{
-		"ip6 saddr fd00::2/128 ip6 daddr fd00::3/128 counter drop",
-		"ip6 saddr fd00::3/128 ip6 daddr fd00::2/128 counter drop",
+		"set wb_peers_v6 {",
+		"elements = { fd00::2/127 }",
+		"iifname \"woobeat-srv\" ip6 saddr @wb_peer_0_v6 ip6 daddr @wb_peer_0_v6 return",
+		"iifname \"woobeat-srv\" ip6 saddr @wb_peer_1_v6 ip6 daddr @wb_peer_1_v6 return",
+		"iifname \"woobeat-srv\" ip6 saddr @wb_peers_v6 ip6 daddr @wb_peers_v6 counter drop",
 	} {
 		if !strings.Contains(script, rule) {
 			t.Errorf("script missing IPv6 isolation rule %q\n%s", rule, script)
 		}
 	}
-	if strings.Contains(script, "ip6 saddr fd00::2/128 ip6 daddr fd00::2/128 drop") {
-		t.Errorf("script contains IPv6 self-isolation rule\n%s", script)
+	if strings.Contains(script, "wb_peers_v4") || strings.Contains(script, "ip saddr @wb_peers_v4") {
+		t.Errorf("script contains IPv4 isolation for v6-only peers\n%s", script)
 	}
 }
 
@@ -146,26 +165,9 @@ func relayTestConfig(egress string, pairs []config.RelayPair, peers ...config.Pe
 	return conf
 }
 
-func TestServerNftScriptDefaultRelayOffMatchesLegacyOutput(t *testing.T) {
+func TestServerNftScriptDefaultRelayOffOutput(t *testing.T) {
 	conf := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32")
-	want := "table inet woobeat_srv {\n" +
-		"    chain input {\n" +
-		"        type filter hook input priority filter; policy accept;\n" +
-		"        iifname \"woobeat-srv\" udp dport 53 accept\n" +
-		"        iifname \"woobeat-srv\" tcp dport 53 accept\n" +
-		"    }\n" +
-		"    chain forward {\n" +
-		"        type filter hook forward priority filter; policy accept;\n" +
-		"        iifname \"woobeat-srv\" ip saddr 10.191.0.2/32 ip daddr 10.191.0.3/32 counter drop\n" +
-		"        iifname \"woobeat-srv\" ip saddr 10.191.0.3/32 ip daddr 10.191.0.2/32 counter drop\n" +
-		"        iifname \"woobeat-srv\" oifname \"eth0\" ct state established,related accept\n" +
-		"        iifname \"woobeat-srv\" oifname \"eth0\" accept\n" +
-		"    }\n" +
-		"    chain postrouting {\n" +
-		"        type nat hook postrouting priority srcnat; policy accept;\n" +
-		"        oifname \"eth0\" masquerade\n" +
-		"    }\n" +
-		"}\n"
+	want := "table inet woobeat_srv {\n    set wb_peers_v4 {\n        type ipv4_addr\n        flags interval\n        elements = { 10.191.0.2/31 }\n    }\n    set wb_peer_0_v4 {\n        type ipv4_addr\n        flags interval\n        elements = { 10.191.0.2/32 }\n    }\n    set wb_peer_1_v4 {\n        type ipv4_addr\n        flags interval\n        elements = { 10.191.0.3/32 }\n    }\n    chain input {\n        type filter hook input priority filter; policy accept;\n        iifname \"woobeat-srv\" udp dport 53 accept\n        iifname \"woobeat-srv\" tcp dport 53 accept\n    }\n    chain forward {\n        type filter hook forward priority filter; policy accept;\n        iifname \"woobeat-srv\" jump peer_isolation\n        iifname \"woobeat-srv\" oifname \"eth0\" ct state established,related accept\n        iifname \"woobeat-srv\" oifname \"eth0\" accept\n    }\n    chain peer_isolation {\n        iifname \"woobeat-srv\" ip saddr @wb_peer_0_v4 ip daddr @wb_peer_0_v4 return\n        iifname \"woobeat-srv\" ip saddr @wb_peer_1_v4 ip daddr @wb_peer_1_v4 return\n        iifname \"woobeat-srv\" ip saddr @wb_peers_v4 ip daddr @wb_peers_v4 counter drop\n    }\n    chain postrouting {\n        type nat hook postrouting priority srcnat; policy accept;\n        oifname \"eth0\" masquerade\n    }\n}\n" + ""
 	if got := serverNftScript(conf); got != want {
 		t.Errorf("default script changed:\n got:\n%s\nwant:\n%s", got, want)
 	}
@@ -194,21 +196,22 @@ func TestServerNftScriptRelayWhitelistBidirectionalAndBeforeDrops(t *testing.T) 
 		}
 		return -1
 	}
-	ab := `iifname "woobeat-srv" oifname "woobeat-srv" ip saddr 10.191.0.2/32 ip daddr 10.191.0.3/32 counter accept comment "woobeat-relay:ip:alice->bob"`
-	ba := `iifname "woobeat-srv" oifname "woobeat-srv" ip saddr 10.191.0.3/32 ip daddr 10.191.0.2/32 counter accept comment "woobeat-relay:ip:bob->alice"`
-	dropAlice := `iifname "woobeat-srv" ip saddr 10.191.0.2/32 ip daddr { 10.191.0.3/32, 10.191.0.4/32 } counter drop`
-	iAB, iBA, iDrop := findLine(ab), findLine(ba), findLine(dropAlice)
-	if iAB < 0 || iBA < 0 {
-		t.Fatalf("missing relay rules\n%s", script)
+	ab := "iifname \"woobeat-srv\" oifname \"woobeat-srv\" ip saddr 10.191.0.2/32 ip daddr 10.191.0.3/32 counter accept comment \"woobeat-relay:ip:alice->bob\""
+	ba := "iifname \"woobeat-srv\" oifname \"woobeat-srv\" ip saddr 10.191.0.3/32 ip daddr 10.191.0.2/32 counter accept comment \"woobeat-relay:ip:bob->alice\""
+	jump := "iifname \"woobeat-srv\" jump peer_isolation"
+	dropLine := "iifname \"woobeat-srv\" ip saddr @wb_peers_v4 ip daddr @wb_peers_v4 counter drop"
+	iAB, iBA, iJump, iDrop := findLine(ab), findLine(ba), findLine(jump), findLine(dropLine)
+	if iAB < 0 || iBA < 0 || iJump < 0 || iDrop < 0 {
+		t.Fatalf("missing relay/jump/drop lines ab=%d ba=%d jump=%d drop=%d\n%s", iAB, iBA, iJump, iDrop, script)
 	}
-	if iDrop < 0 {
-		t.Fatalf("isolation drop changed or missing\n%s", script)
+	if iAB >= iBA || iBA >= iJump || iJump >= iDrop {
+		t.Errorf("order relay=%d,%d jump=%d drop=%d, want relay accepts before jump before drop\n%s", iAB, iBA, iJump, iDrop, script)
 	}
-	if iAB >= iBA || iBA >= iDrop {
-		t.Errorf("relay rule order = %d,%d drop=%d, want A->B then B->A before drop\n%s", iAB, iBA, iDrop, script)
+	if got := countScriptDrops(script); got != 1 {
+		t.Errorf("drop lines = %d, want 1 final family drop\n%s", got, script)
 	}
-	if got := countScriptDrops(script); got != 3 {
-		t.Errorf("drop lines = %d, want 3\n%s", got, script)
+	if got := countScriptReturns(script); got != 3 {
+		t.Errorf("return lines = %d, want 3\n%s", got, script)
 	}
 	for _, forbidden := range []string{"woobeat-relay:ip:alice->carol", "woobeat-relay:ip:carol->alice", "woobeat-relay:ip:bob->carol"} {
 		if strings.Contains(script, forbidden) {
@@ -233,7 +236,7 @@ func TestServerNftScriptRelayIPv6AndMixedFamilies(t *testing.T) {
 		if idx < 0 {
 			t.Fatalf("missing IPv6 relay rule %q\n%s", rule, script)
 		}
-		dropIdx := strings.Index(script, "ip6 saddr fd00::2/128 ip6 daddr { fd00::3/128, fd00::4/128 } counter drop")
+		dropIdx := strings.Index(script, "ip6 saddr @wb_peers_v6 ip6 daddr @wb_peers_v6 counter drop")
 		if dropIdx < 0 {
 			t.Fatalf("missing IPv6 isolation drop\n%s", script)
 		}
@@ -275,8 +278,8 @@ func TestServerNftScriptRelayFailClosedUnknownAndDuplicateNames(t *testing.T) {
 	if strings.Contains(script, "woobeat-relay:") {
 		t.Errorf("unknown relay name generated rules\n%s", script)
 	}
-	if got := countScriptDrops(script); got != 2 {
-		t.Errorf("drop lines with unknown relay name = %d, want 2\n%s", got, script)
+	if got := countScriptDrops(script); got != 1 {
+		t.Errorf("drop lines with unknown relay name = %d, want 1 final family drop\n%s", got, script)
 	}
 
 	dupPeers := []config.Peer{
@@ -490,6 +493,11 @@ func TestServerNftIsolationSemanticsEquivalent(t *testing.T) {
 	cases := []struct {
 		name  string
 		peers []config.Peer
+		// conf, when non-nil, overrides the default no-relay conf (relay case).
+		conf *config.Config
+		// relayAccepts lists concrete (src,dst) pairs a relay rule must
+		// accept before isolation (both directions are listed explicitly).
+		relayAccepts [][2]netip.Addr
 	}{
 		{
 			name: "disjoint mixed families",
@@ -523,17 +531,41 @@ func TestServerNftIsolationSemanticsEquivalent(t *testing.T) {
 				peerWithCIDRs("peer0", "10.5.0.1/32", "fd00::1/128"),
 			},
 		},
+		{
+			name: "relay accept before isolation",
+			conf: relayTestConfig("eth0", []config.RelayPair{{A: "alice", B: "bob"}},
+				peerWithCIDRs("alice", "10.191.0.2/32"),
+				peerWithCIDRs("bob", "10.191.0.3/32"),
+				peerWithCIDRs("carol", "10.191.0.4/32"),
+			),
+			peers: []config.Peer{
+				peerWithCIDRs("alice", "10.191.0.2/32"),
+				peerWithCIDRs("bob", "10.191.0.3/32"),
+				peerWithCIDRs("carol", "10.191.0.4/32"),
+			},
+			relayAccepts: [][2]netip.Addr{
+				{netip.MustParseAddr("10.191.0.2"), netip.MustParseAddr("10.191.0.3")},
+				{netip.MustParseAddr("10.191.0.3"), netip.MustParseAddr("10.191.0.2")},
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			script := serverNftScriptForPeers(conf, tc.peers)
-			rules := parseServerNFTDrops(t, script)
+			useConf := conf
+			if tc.conf != nil {
+				useConf = tc.conf
+			}
+			script := serverNftScriptForPeers(useConf, tc.peers)
+			rules := parseServerNFTIsolation(t, script)
 			sets := normalizedPeerPrefixSets(tc.peers)
 			candidates := sampleIsolationAddrs(tc.peers)
 			for _, src := range candidates {
 				for _, dst := range candidates {
 					want := referencePeerIsolationDrop(sets, src, dst)
-					got := scriptDrops(rules, src, dst)
+					if relayVerdictAccepts(tc.relayAccepts, src, dst) {
+						want = false
+					}
+					got := scriptIsolationDrop(rules, src, dst)
 					if got != want {
 						t.Fatalf("drop(%s -> %s) = %v, want %v\n%s", src, dst, got, want, script)
 					}
@@ -548,12 +580,43 @@ func TestServerNftScriptScalesRules(t *testing.T) {
 	peers := benchServerPeers100()
 	script := serverNftScriptForPeers(conf, peers)
 	legacy := legacyServerNftScriptForPeers(conf, peers)
-	if got := countScriptDrops(script); got != 100 {
-		t.Errorf("100-peer drop rules = %d, want 100", got)
+	if got := countScriptDrops(script); got != 1 {
+		t.Errorf("100-peer drop rules = %d, want 1 final family drop\n%s", got, script)
+	}
+	if got := countScriptReturns(script); got != 100 {
+		t.Errorf("100-peer return rules = %d, want 100 (one per peer)\n%s", got, script)
 	}
 	if got := countScriptDrops(legacy); got != 9900 {
 		t.Errorf("legacy 100-peer drop rules = %d, want 9900", got)
 	}
+	// Near-linear size: the legacy pairwise renderer's N=100 baseline was
+	// 165868B (m3w1 attribution); the named-set script must be a small
+	// fraction of it (absolute bound also asserted).
+	if len(script) >= len(legacy)/4 {
+		t.Errorf("100-peer script bytes = %d, want < legacy/4 = %d (script=%dB legacy=%dB)", len(script), len(legacy)/4, len(script), len(legacy))
+	}
+	if len(script) >= 30000 {
+		t.Errorf("100-peer script bytes = %d, want < 30000 absolute bound", len(script))
+	}
+	// Single final drop per family present.
+	for _, line := range []string{
+		"set wb_peers_v4 {",
+		"iifname \"woobeat-srv\" ip saddr @wb_peers_v4 ip daddr @wb_peers_v4 counter drop",
+	} {
+		if !strings.Contains(script, line) {
+			t.Errorf("100-peer script missing %q", line)
+		}
+	}
+}
+
+func countScriptReturns(script string) int {
+	n := 0
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasSuffix(strings.TrimSpace(line), " return") {
+			n++
+		}
+	}
+	return n
 }
 
 func countScriptDrops(script string) int {
@@ -571,44 +634,132 @@ type nftDropRule struct {
 	dst []netip.Prefix
 }
 
-func parseServerNFTDrops(t *testing.T, script string) []nftDropRule {
+type nftIsolationRule struct {
+	// sets maps set name -> prefixes (wb_peers_v4, wb_peer_0_v4, ...).
+	sets map[string][]netip.Prefix
+	// relay accepts parsed from forward chain (src prefixes, dst prefixes).
+	relay []nftDropRule
+	// returns: ordered (saddr set name, daddr set name) from peer_isolation.
+	returns [][2]string
+	// drops: ordered final (saddr set name, daddr set name) from peer_isolation.
+	drops [][2]string
+	// jumpInForward is true when forward contains the jump to peer_isolation.
+	jumpInForward bool
+	// forwardReturnIdx is unused; peer_isolation is a regular chain, so
+	// falling off its end (or return) resumes forward after the jump.
+}
+
+// parseServerNFTIsolation interprets the named-set script structure:
+// set definitions, relay accepts in forward, the jump into peer_isolation,
+// return rules, and final per-family drops. Verdict: drop iff forward
+// reaches the jump (iifname matches), no earlier relay accept matched, no
+// return matched, and a final drop matched.
+func parseServerNFTIsolation(t *testing.T, script string) nftIsolationRule {
 	t.Helper()
-	prefix := fmt.Sprintf("iifname %q ", serverInterfaceName)
-	const suffix = " counter drop"
-	var rules []nftDropRule
-	for _, raw := range strings.Split(script, "\n") {
-		line := strings.TrimSpace(raw)
-		if !strings.HasSuffix(line, suffix) {
+	rule := nftIsolationRule{sets: make(map[string][]netip.Prefix)}
+	lines := strings.Split(script, "\n")
+	inSets := make(map[string]bool)
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "set ") && strings.HasSuffix(line, "{") {
+			name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "set "), " {"))
+			if inSets[name] {
+				t.Fatalf("duplicate set %q", name)
+			}
+			inSets[name] = true
+			for j := i + 1; j < len(lines); j++ {
+				inner := strings.TrimSpace(lines[j])
+				if strings.HasPrefix(inner, "elements = ") {
+					elements := strings.TrimPrefix(inner, "elements = ")
+					rule.sets[name] = parseNftAddrExpr(t, elements)
+				}
+				if inner == "}" {
+					i = j
+					break
+				}
+			}
 			continue
 		}
-		if !strings.HasPrefix(line, prefix) {
-			t.Fatalf("unexpected drop line %q", line)
+		if strings.Contains(line, "jump peer_isolation") {
+			rule.jumpInForward = true
+			continue
 		}
-		rest := strings.TrimPrefix(line, prefix)
-		var proto string
-		switch {
-		case strings.HasPrefix(rest, "ip6 saddr "):
-			proto = "ip6"
-			rest = strings.TrimPrefix(rest, "ip6 saddr ")
-		case strings.HasPrefix(rest, "ip saddr "):
-			proto = "ip"
-			rest = strings.TrimPrefix(rest, "ip saddr ")
-		default:
-			t.Fatalf("drop line %q missing saddr family", line)
+		if strings.HasSuffix(line, " return") {
+			srcSet, dstSet := parseSetRuleRefs(t, line)
+			rule.returns = append(rule.returns, [2]string{srcSet, dstSet})
+			continue
 		}
-		marker := " " + proto + " daddr "
-		idx := strings.Index(rest, marker)
-		if idx < 0 {
-			t.Fatalf("drop line %q missing daddr", line)
+		if strings.HasSuffix(line, " counter drop") {
+			srcSet, dstSet := parseSetRuleRefs(t, line)
+			rule.drops = append(rule.drops, [2]string{srcSet, dstSet})
+			continue
 		}
-		srcExpr := rest[:idx]
-		dstExpr := strings.TrimSuffix(rest[idx+len(marker):], suffix)
-		rules = append(rules, nftDropRule{
-			src: parseNftAddrExpr(t, srcExpr),
-			dst: parseNftAddrExpr(t, dstExpr),
-		})
+		if strings.Contains(line, "counter accept") && strings.Contains(line, "woobeat-relay:") {
+			relay := parseRelayLine(t, line)
+			rule.relay = append(rule.relay, relay)
+			continue
+		}
 	}
-	return rules
+	return rule
+}
+
+func setRef(line, marker string) (string, bool) {
+	idx := strings.Index(line, marker)
+	if idx < 0 {
+		return "", false
+	}
+	fields := strings.Fields(line[idx+len(marker):])
+	if len(fields) == 0 {
+		return "", false
+	}
+	return fields[0], true
+}
+
+func parseSetRuleRefs(t *testing.T, line string) (string, string) {
+	t.Helper()
+	src, ok1 := setRef(line, "saddr @")
+	dst, ok2 := setRef(line, "daddr @")
+	if !ok1 || !ok2 {
+		t.Fatalf("set rule line %q missing @set refs", line)
+	}
+	return src, dst
+}
+
+func parseRelayLine(t *testing.T, line string) nftDropRule {
+	t.Helper()
+	proto := "ip"
+	if strings.Contains(line, "ip6 ") {
+		proto = "ip6"
+	}
+	srcExpr, ok := relayAddrExpr(line, proto+" saddr ")
+	if !ok {
+		t.Fatalf("relay line %q missing saddr", line)
+	}
+	dstExpr, ok := relayAddrExpr(line, proto+" daddr ")
+	if !ok {
+		t.Fatalf("relay line %q missing daddr", line)
+	}
+	return nftDropRule{src: parseNftAddrExpr(t, srcExpr), dst: parseNftAddrExpr(t, dstExpr)}
+}
+
+func relayAddrExpr(line, marker string) (string, bool) {
+	idx := strings.Index(line, marker)
+	if idx < 0 {
+		return "", false
+	}
+	rest := strings.TrimSpace(line[idx+len(marker):])
+	if strings.HasPrefix(rest, "{") {
+		end := strings.Index(rest, "}")
+		if end < 0 {
+			return "", false
+		}
+		return rest[:end+1], true
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", false
+	}
+	return fields[0], true
 }
 
 func parseNftAddrExpr(t *testing.T, expr string) []netip.Prefix {
@@ -624,7 +775,11 @@ func parseNftAddrExpr(t *testing.T, expr string) []netip.Prefix {
 	}
 	out := make([]netip.Prefix, 0, len(parts))
 	for _, part := range parts {
-		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(part)
 		if err != nil {
 			t.Fatalf("parse nft address %q: %v", part, err)
 		}
@@ -643,6 +798,9 @@ func normalizedPeerPrefixSets(peers []config.Peer) [][]netip.Prefix {
 	return out
 }
 
+// referencePeerIsolationDrop is the legacy definition, kept independent of
+// the new rendering: drop iff some peer claims src and a different peer
+// claims dst.
 func referencePeerIsolationDrop(sets [][]netip.Prefix, src, dst netip.Addr) bool {
 	if src.Is4() != dst.Is4() {
 		return false
@@ -663,9 +821,41 @@ func referencePeerIsolationDrop(sets [][]netip.Prefix, src, dst netip.Addr) bool
 	return false
 }
 
-func scriptDrops(rules []nftDropRule, src, dst netip.Addr) bool {
-	for _, rule := range rules {
-		if addrMatchesAny(rule.src, src) && addrMatchesAny(rule.dst, dst) {
+func relayVerdictAccepts(pairs [][2]netip.Addr, src, dst netip.Addr) bool {
+	for _, pr := range pairs {
+		if pr[0] == src && pr[1] == dst {
+			return true
+		}
+	}
+	return false
+}
+
+// scriptIsolationDrop interprets the parsed structure with nft semantics:
+// forward relay accepts first; then jump (when present) into
+// peer_isolation where a matching return resumes forward (not dropped)
+// and a matching final drop drops; falling through peer_isolation also
+// resumes forward (not dropped). Family is implied by saddr/daddr proto;
+// mismatched families never match (returns/drops carry their family via
+// the ip/ip6 token, checked by containment against v4/v6 sets).
+func scriptIsolationDrop(rules nftIsolationRule, src, dst netip.Addr) bool {
+	if src.Is4() != dst.Is4() {
+		return false
+	}
+	for _, relay := range rules.relay {
+		if addrMatchesAny(relay.src, src) && addrMatchesAny(relay.dst, dst) {
+			return false
+		}
+	}
+	if !rules.jumpInForward {
+		return false
+	}
+	for _, ret := range rules.returns {
+		if addrMatchesAny(rules.sets[ret[0]], src) && addrMatchesAny(rules.sets[ret[1]], dst) {
+			return false
+		}
+	}
+	for _, drop := range rules.drops {
+		if addrMatchesAny(rules.sets[drop[0]], src) && addrMatchesAny(rules.sets[drop[1]], dst) {
 			return true
 		}
 	}

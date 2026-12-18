@@ -398,7 +398,7 @@ oldest_recent_hs() {
 }
 srv_drop_line() {
   dcsh 'ip netns exec wgsrv nft list table inet woobeat_srv' 2>/dev/null \
-    | grep -F 'ip saddr 10.191.0.2' | grep -F 'ip daddr 10.191.0.3' | grep -F 'drop' | head -1 || true
+    | grep -F 'ip saddr @wb_peers_v4' | grep -F 'ip daddr @wb_peers_v4' | grep -F 'drop' | head -1 || true
 }
 srv_drop_packets() {
   local line

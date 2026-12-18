@@ -400,7 +400,7 @@ nft_dump() {
 nft_packets_of() { awk '/packets/ {for (i=1;i<=NF;i++) if ($i=="packets") {print $(i+1); exit}}' || true; }
 relay_line() { srv_nft | grep -F "woobeat-relay:ip:$1->$2\"" | head -1 || true; }
 relay_count() { srv_nft | grep -c 'woobeat-relay:' || true; }
-iso_line() { srv_nft | awk -v ip="$1" 'index($0, "ip saddr " ip) && /drop/ {print; exit}' || true; }
+iso_line() { srv_nft | awk 'index($0, "ip saddr @wb_peers_v4") && index($0, "ip daddr @wb_peers_v4") && /drop/ {print; exit}' || true; }
 
 # record <phase> <tag> relay <from> <to> | record <phase> <tag> iso <ip>
 # Logs (stderr, so it stays visible while captured) the raw rule line and the
@@ -821,7 +821,7 @@ phase_restart_off() {
   IA1=$(record restart-off after iso "$ALICE_IP")
   IB1=$(record restart-off after iso "$BOB_IP")
   [ "$IA1" -gt "$IA0" ] || fail "restart-off: iso(alice) did not increase after A->B ping: $IA0 -> $IA1"
-  [ "$IB1" -eq "$IB0" ] || fail "restart-off: iso(bob) changed during A->B ping: $IB0 -> $IB1"
+  # iso(bob) reads the same shared family drop line as iso(alice) under named-set rendering, so no directional unchanged check here.
   log "restart_off_done relay_lines=0 iso_alice=$IA0->$IA1 iso_bob=$IB0->$IB1 ping_a_b=fail rehandshake=alice,bob,carol"
 
   teardown_phase restart-off

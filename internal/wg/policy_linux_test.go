@@ -23,39 +23,122 @@ func TestAppCgroupNameSanitization(t *testing.T) {
 	}
 }
 
+// capturedStdinExec is one Runner.execStdin invocation recorded by a fake.
+type capturedStdinExec struct {
+	name  string
+	stdin string
+	args  []string
+}
+
+// observerTestPolicy builds a linuxPolicy whose observer decisions land in
+// a fake stdin-capable Runner, with the domain-set existence cache derived
+// from eng's plan exactly as startLinuxPolicy does.
+func observerTestPolicy(eng *rules.Engine, captured *[]capturedStdinExec) *linuxPolicy {
+	return &linuxPolicy{
+		engine:     eng,
+		domainSets: buildDomainSetExistence(eng.Plan()),
+		runner: &Runner{
+			RunStdin: func(name string, stdin string, args ...string) error {
+				*captured = append(*captured, capturedStdinExec{name: name, stdin: stdin, args: append([]string(nil), args...)})
+				return nil
+			},
+		},
+	}
+}
+
 func TestOnDNSResolveIPv6FakeCommander(t *testing.T) {
 	_, eng := compileIPv6Plan(t, ipv6TestSrc)
-	var recorded []string
-	lp := &linuxPolicy{
-		engine: &eng,
-		runner: &Runner{Run: func(name string, args ...string) error {
-			recorded = append(recorded, name+" "+strings.Join(args, " "))
-			return nil
-		}},
-	}
-	lp.onDNSResolve("api.example.com", rules.Route, []netip.Addr{
+	var recorded []capturedStdinExec
+	lp := observerTestPolicy(&eng, &recorded)
+	lp.onDNSResolve("api.example.com", 0, rules.Route, []netip.Addr{
 		netip.MustParseAddr("2606:4700:4700::1111"),
 		netip.MustParseAddr("203.0.113.1"),
 		netip.MustParseAddr("::ffff:192.0.2.9"),
 	}, time.Minute)
-	joined := strings.Join(recorded, "\n")
-	wantV6 := "nft add element inet woobeat domain_r0_tunnel6 { 2606:4700:4700::1111 timeout 60s }"
-	wantV4 := "nft add element inet woobeat domain_r0_tunnel { 203.0.113.1 timeout 60s, 192.0.2.9 timeout 60s }"
+	if len(recorded) != 1 {
+		t.Fatalf("invocations = %d, want exactly 1 batched exec: %+v", len(recorded), recorded)
+	}
+	call := recorded[0]
+	if call.name != "nft" || strings.Join(call.args, " ") != "-f -" {
+		t.Errorf("invocation = %s %v, want nft -f -", call.name, call.args)
+	}
+	wantV6 := "add element inet woobeat domain_r0_tunnel6 { 2606:4700:4700::1111 timeout 60s }"
+	wantV4 := "add element inet woobeat domain_r0_tunnel { 203.0.113.1 timeout 60s, 192.0.2.9 timeout 60s }"
 	for _, want := range []string{wantV6, wantV4} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("recorded commands missing %q\n--- recorded ---\n%s", want, joined)
+		if !strings.Contains(call.stdin, want) {
+			t.Errorf("stdin script missing %q\n--- stdin ---\n%s", want, call.stdin)
 		}
 	}
-	if strings.Contains(joined, "::ffff:") {
-		t.Errorf("4in6 address reached nft un-unmapped:\n%s", joined)
+	if strings.Contains(call.stdin, "::ffff:") {
+		t.Errorf("4in6 address reached nft un-unmapped:\n%s", call.stdin)
 	}
-	// No matching domain rule: observer stays silent.
+	// Unmatched domain (ruleIdx -1 from decideRoute): observer stays silent.
 	recorded = nil
-	lp.onDNSResolve("unrelated.example.com", rules.Route, []netip.Addr{
+	lp.onDNSResolve("unrelated.example.com", -1, rules.Route, []netip.Addr{
 		netip.MustParseAddr("2606:4700:4700::1111"),
 	}, time.Minute)
 	if len(recorded) != 0 {
-		t.Errorf("unmatched domain produced commands: %v", recorded)
+		t.Errorf("ruleIdx -1 produced invocations: %+v", recorded)
+	}
+}
+
+func TestOnDNSResolveBatchingFamilies(t *testing.T) {
+	_, eng := compileIPv6Plan(t, ipv6TestSrc)
+	var recorded []capturedStdinExec
+	lp := observerTestPolicy(&eng, &recorded)
+
+	// v4-only answer: one exec carrying only the v4 statement.
+	lp.onDNSResolve("api.example.com", 0, rules.Route, []netip.Addr{
+		netip.MustParseAddr("203.0.113.7"),
+	}, time.Minute)
+	if len(recorded) != 1 {
+		t.Fatalf("v4-only invocations = %d, want 1", len(recorded))
+	}
+	if !strings.Contains(recorded[0].stdin, "add element inet woobeat domain_r0_tunnel { 203.0.113.7 timeout 60s }") {
+		t.Errorf("v4-only stdin missing v4 statement:\n%s", recorded[0].stdin)
+	}
+	if strings.Contains(recorded[0].stdin, "domain_r0_tunnel6") {
+		t.Errorf("v4-only stdin leaked a v6 statement:\n%s", recorded[0].stdin)
+	}
+
+	// Rule without a v6 twin set: the v6 statement is gated out (a missing
+	// set would fail the whole single-transaction batch), v4 still emits.
+	// renderNFTPolicy currently emits both twins for every domain rule, so
+	// this cache shape is constructed directly to pin the gating behavior.
+	recorded = nil
+	lp.domainSets[domainSetKey{ruleIdx: 0, action: config.ActionTunnel}] = domainSetFamilies{v4: true, v6: false}
+	lp.onDNSResolve("api.example.com", 0, rules.Route, []netip.Addr{
+		netip.MustParseAddr("203.0.113.8"),
+		netip.MustParseAddr("2606:4700:4700::2222"),
+	}, time.Minute)
+	if len(recorded) != 1 {
+		t.Fatalf("no-v6-twin invocations = %d, want 1", len(recorded))
+	}
+	if !strings.Contains(recorded[0].stdin, "domain_r0_tunnel { 203.0.113.8 timeout 60s }") {
+		t.Errorf("no-v6-twin stdin missing v4 statement:\n%s", recorded[0].stdin)
+	}
+	if strings.Contains(recorded[0].stdin, "domain_r0_tunnel6") {
+		t.Errorf("no-v6-twin stdin emitted missing v6 set:\n%s", recorded[0].stdin)
+	}
+
+	// Direct rule (index 1 in ipv6TestSrc): action derives from the
+	// decision, landing in the _direct sets in one exec.
+	recorded = nil
+	lp2 := observerTestPolicy(&eng, &recorded)
+	lp2.onDNSResolve("corp.example.com", 1, rules.Direct, []netip.Addr{
+		netip.MustParseAddr("198.51.100.4"),
+		netip.MustParseAddr("2001:db8::54"),
+	}, time.Minute)
+	if len(recorded) != 1 {
+		t.Fatalf("direct-rule invocations = %d, want 1", len(recorded))
+	}
+	for _, want := range []string{
+		"add element inet woobeat domain_r1_direct { 198.51.100.4 timeout 60s }",
+		"add element inet woobeat domain_r1_direct6 { 2001:db8::54 timeout 60s }",
+	} {
+		if !strings.Contains(recorded[0].stdin, want) {
+			t.Errorf("direct-rule stdin missing %q:\n%s", want, recorded[0].stdin)
+		}
 	}
 }
 

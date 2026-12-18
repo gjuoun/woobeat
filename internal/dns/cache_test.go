@@ -71,7 +71,7 @@ func TestDNSCacheHitExpiryAndObserver(t *testing.T) {
 	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
 
 	var observerCalls atomic.Int64
-	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
 		observerCalls.Add(1)
 	})
 

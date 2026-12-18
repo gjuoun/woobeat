@@ -108,6 +108,9 @@ linters:
       - path: internal/wg/race_off_test\.go
         linters: [unused]
         text: "const raceEnabled is unused"
+      - path: internal/wg/routes\.go
+        linters: [unused]
+        text: "execStdin is unused"
 
 formatters:
   enable:

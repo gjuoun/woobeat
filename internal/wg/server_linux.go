@@ -104,10 +104,11 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 		t.origIPv6Forward = recordIPv6
 	}
 
-	if err := applyServerNFT(conf, audit); err != nil {
+	model := collectServerNFTModel(conf, conf.Peers)
+	if err := applyServerNFTForModel(model, audit); err != nil {
 		return nil, errors.Join(err, restoreIPForward(record), restoreIPv6Forward(recordIPv6), kc.Close())
 	}
-	t.appliedNFTSig = serverNftSignature(conf, conf.Peers)
+	t.appliedNFTSig = serverNftSignatureForModel(model)
 
 	listen := serverDNSListenAddr(conf)
 	authSrv, err := dns.NewAuthoritativeServer(dns.AuthoritativeOptions{
@@ -142,7 +143,7 @@ type serverPeerUpdater interface {
 // Package-level hooks make the nft and DNS stages of UpdatePeers observable in
 // tests without invoking nft or opening listeners.
 var (
-	applyServerNFTForPeersFn = applyServerNFTForPeers
+	applyServerNFTForPeersFn = applyServerNFTForModelFn
 	updateServerDNSPeersFn   = updateServerDNSPeers
 )
 
@@ -183,8 +184,9 @@ func (t *ServerTunnel) UpdatePeers(peers []config.Peer) error {
 	if err := carrierUpdatePeers(t.carrier, next); err != nil {
 		return fmt.Errorf("update server peers: carrier: %w", err)
 	}
-	if sig := serverNftSignature(t.conf, next); sig != t.appliedNFTSig {
-		if err := applyServerNFTForPeersFn(t.conf, next, nil); err != nil {
+	model := collectServerNFTModel(t.conf, next)
+	if sig := serverNftSignatureForModel(model); sig != t.appliedNFTSig {
+		if err := applyServerNFTForPeersFn(model, nil); err != nil {
 			return fmt.Errorf("update server peers: nft: %w", err)
 		}
 		t.appliedNFTSig = sig
@@ -242,24 +244,38 @@ func restoreIPv6Forward(record *int) error {
 	return writeIPv6Forward(*record)
 }
 
-func applyServerNFT(conf *config.Config, audit io.Writer) error {
-	var peers []config.Peer
-	if conf != nil {
-		peers = conf.Peers
-	}
-	return applyServerNFTForPeers(conf, peers, audit)
+// applyServerNFTForModelFn is the default apply implementation behind
+// the applyServerNFTForPeersFn test seam; it receives the already-
+// collected model (no re-collect).
+func applyServerNFTForModelFn(model serverNFTModel, audit io.Writer) error {
+	return applyServerNFTForModel(model, audit)
 }
 
-func applyServerNFTForPeers(conf *config.Config, peers []config.Peer, audit io.Writer) error {
-	// Delete any stale table first so server bring-up is idempotent.
-	_ = exec.Command("nft", "delete", "table", "inet", ServerNFTTableName).Run()
-	script := serverNftScriptForPeers(conf, peers)
+// runNFTScript feeds a script to a single "nft -f -" invocation.
+func runNFTScript(script string) (string, error) {
 	cmd := exec.Command("nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(script)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("nft apply failed: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+	err := cmd.Run()
+	return strings.TrimSpace(stderr.String()), err
+}
+
+// applyServerNFTForModel loads the rendered script in a single nft
+// invocation: "delete table inet woobeat_srv" followed by the full create
+// script, so delete+create commit (or roll back) in one nft transaction
+// and there is no empty window without isolation rules. When the table
+// does not exist yet the combined invocation fails cleanly and creates
+// nothing; fall back to the create script alone.
+func applyServerNFTForModel(model serverNFTModel, audit io.Writer) error {
+	script := serverNftScriptForModel(model)
+	combined := "delete table inet " + ServerNFTTableName + "\n" + script
+	stderr, err := runNFTScript(combined)
+	if err != nil && nftTableMissing(stderr) {
+		stderr, err = runNFTScript(script)
+	}
+	if err != nil {
+		return fmt.Errorf("nft apply failed: %w (stderr: %s)", err, stderr)
 	}
 	if audit != nil {
 		fmt.Fprintf(audit, "nft: loaded table inet %s (%d rules)\n", ServerNFTTableName, countServerNFTRules(script))
@@ -267,10 +283,32 @@ func applyServerNFTForPeers(conf *config.Config, peers []config.Peer, audit io.W
 	return nil
 }
 
+func nftTableMissing(stderr string) bool {
+	return strings.Contains(stderr, "No such file or directory") ||
+		strings.Contains(stderr, "does not exist") ||
+		strings.Contains(stderr, "did you mean table")
+}
+
+// countServerNFTRules counts rendered rule lines: chain rule lines plus
+// set definition lines (each named set counts once; its type/flags/elements
+// lines do not). This keeps the audit number meaningful under the
+// named-set rendering (one final drop per family, returns, relay accepts).
 func countServerNFTRules(script string) int {
 	n := 0
+	inSet := false
 	for _, line := range strings.Split(script, "\n") {
 		s := strings.TrimSpace(line)
+		if inSet {
+			if s == "}" {
+				inSet = false
+			}
+			continue
+		}
+		if strings.HasPrefix(s, "set ") && strings.HasSuffix(s, "{") {
+			n++
+			inSet = true
+			continue
+		}
 		if s == "" || s == "}" || strings.HasSuffix(s, "{") || strings.HasPrefix(s, "type ") {
 			continue
 		}
