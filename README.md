@@ -196,7 +196,9 @@ echoed, not even in error messages.
 
 The chosen path is **embedding**: wireguard-go's `device.Device` takes a `tun.Device`,
 so the client owns the interface and the crypto in one process, with no extra socket
-hop and no userspace socks bridge to babysit.
+hop and no userspace socks bridge to babysit. wireguard-go is vendored as a fork at
+`third_party/wireguard-go` and wired in via `go.mod` `replace` (provenance and patch rules:
+`third_party/wireguard-go/UPSTREAM.md`).
 
 Evidence gathered this round:
 
