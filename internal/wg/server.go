@@ -27,18 +27,19 @@ const serverInterfaceName = "woobeat-srv"
 
 // ServerTunnel is a live egress-node tunnel.
 type ServerTunnel struct {
-	mu            sync.Mutex
-	iface         string
-	conf          *config.Config
-	carrier       Carrier
-	peersList     []config.Peer
-	appliedNFTSig string
-	egress        string
-	origIPForward *int
-	listenPort    int
-	dnsServer     *dns.AuthoritativeServer
-	dnsCloser     io.Closer
-	closeFn       func() error
+	mu              sync.Mutex
+	iface           string
+	conf            *config.Config
+	carrier         Carrier
+	peersList       []config.Peer
+	appliedNFTSig   string
+	egress          string
+	origIPForward   *int
+	origIPv6Forward *int
+	listenPort      int
+	dnsServer       *dns.AuthoritativeServer
+	dnsCloser       io.Closer
+	closeFn         func() error
 }
 
 // Interface returns the tunnel interface name.
@@ -63,7 +64,7 @@ func (t *ServerTunnel) State(confPath string) State {
 	if t.carrier != nil {
 		carrierKind = string(t.carrier.Kind())
 	}
-	return State{Interface: t.iface, Address: addr, Carrier: carrierKind, Config: confPath, PID: os.Getpid(), StartedAt: time.Now(), Kind: "server", Egress: t.egress, IPForwardOrig: t.origIPForward, NATTable: ServerNFTTableName, ListenPort: t.listenPort}
+	return State{Interface: t.iface, Address: addr, Carrier: carrierKind, Config: confPath, PID: os.Getpid(), StartedAt: time.Now(), Kind: "server", Egress: t.egress, IPForwardOrig: t.origIPForward, IPv6ForwardOrig: t.origIPv6Forward, NATTable: ServerNFTTableName, ListenPort: t.listenPort}
 }
 
 // Close tears the server tunnel down. It is safe to call more than once.
@@ -106,6 +107,32 @@ func decideIPForward(current int) (write *int, record *int) {
 		return &on, &orig
 	}
 	return nil, nil
+}
+
+// decideIPv6Forward mirrors decideIPForward for
+// /proc/sys/net/ipv6/conf/all/forwarding: current=0 enables forwarding and
+// records the original 0; current=1 leaves it alone and records nothing.
+func decideIPv6Forward(current int) (write *int, record *int) {
+	if current == 0 {
+		on, orig := 1, 0
+		return &on, &orig
+	}
+	return nil, nil
+}
+
+// confHasIPv6Address reports whether any configured [Interface] Address is
+// IPv6. Server bring-up only touches IPv6 forwarding when it will actually
+// carry IPv6 traffic.
+func confHasIPv6Address(conf *config.Config) bool {
+	if conf == nil {
+		return false
+	}
+	for _, p := range conf.Addresses.Prefixes() {
+		if p.Addr().Unmap().Is6() {
+			return true
+		}
+	}
+	return false
 }
 
 // serverNftScript renders the deterministic server-side nftables ruleset for

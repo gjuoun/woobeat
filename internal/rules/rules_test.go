@@ -74,6 +74,21 @@ func TestLongestPrefixWins(t *testing.T) {
 	}
 }
 
+func TestNewNormalizes4In6Prefix(t *testing.T) {
+	rs := mustRuleSet(t, mustPrefixes(t, "::ffff:10.0.0.0/120"))
+	if got := rs.Prefixes(); len(got) != 1 || got[0] != netip.MustParsePrefix("10.0.0.0/24") {
+		t.Errorf("Prefixes = %v, want [10.0.0.0/24]", got)
+	}
+	if got := rs.Match(netip.MustParseAddr("10.0.0.9")); got != Route {
+		t.Errorf("Match(10.0.0.9) = %v, want Route", got)
+	}
+	for _, bad := range []string{"::ffff:10.0.0.0/95"} {
+		if _, err := New(mustPrefixes(t, bad)); !errors.Is(err, ErrInvalidPrefix) {
+			t.Errorf("New(%s) err = %v, want wrap ErrInvalidPrefix", bad, err)
+		}
+	}
+}
+
 func TestIPv6Prefixes(t *testing.T) {
 	rs := mustRuleSet(t, mustPrefixes(t, "fd00:191::/64"))
 	if got := rs.Match(netip.MustParseAddr("fd00:191::1")); got != Route {

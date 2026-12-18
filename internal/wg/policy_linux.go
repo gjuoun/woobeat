@@ -84,6 +84,66 @@ func needsLinuxPolicy(conf *config.Config, plan rules.CompiledPlan) bool {
 	return len(conf.Rules) > 0 || conf.DNS != nil || plan.FullTunnel
 }
 
+// policyNeedsIPv6 reports whether the config carries any IPv6 target: a
+// tunnel interface address or an AllowedIPs prefix. Pure-v4 configs keep the
+// historical v4-only policy chain.
+func policyNeedsIPv6(conf *config.Config) bool {
+	if conf == nil {
+		return false
+	}
+	for _, p := range conf.Addresses.Prefixes() {
+		if p.IsValid() && p.Addr().Unmap().Is6() {
+			return true
+		}
+	}
+	for _, p := range AllowedIPs(conf) {
+		if p.IsValid() && p.Addr().Unmap().Is6() {
+			return true
+		}
+	}
+	return false
+}
+
+// installPolicyRouteTables installs the table 51820 default route for IPv4 and,
+// only when the config has IPv6 targets, the symmetric IPv6 default route.
+func installPolicyRouteTables(runner *Runner, iface string, enableIPv6 bool) error {
+	table := strconv.Itoa(PolicyRouteTable)
+	if err := runner.exec("ip", "route", "replace", "default", "dev", iface, "table", table); err != nil {
+		return fmt.Errorf("policy route table %d: %w", PolicyRouteTable, err)
+	}
+	if !enableIPv6 {
+		return nil
+	}
+	if err := runner.exec("ip", "-6", "route", "replace", "default", "dev", iface, "table", table); err != nil {
+		_ = runner.FlushIPRouteTable(PolicyRouteTable)
+		return fmt.Errorf("policy ipv6 route table %d: %w", PolicyRouteTable, err)
+	}
+	return nil
+}
+
+// installPolicyIPRules adds specs in order and returns the subset installed so
+// far so the caller can tear them down on a later failure.
+func installPolicyIPRules(runner *Runner, specs []IPRuleSpec) ([]IPRuleSpec, error) {
+	installed := make([]IPRuleSpec, 0, len(specs))
+	for _, sp := range specs {
+		if err := runner.exec("ip", ipRuleArgs(sp, "add")...); err != nil {
+			return installed, fmt.Errorf("policy ip rule pref %d: %w", sp.Pref, err)
+		}
+		installed = append(installed, sp)
+	}
+	return installed, nil
+}
+
+// deletePolicyIPRule removes one previously installed rule with its full
+// creation spec (pref + family + fwmark/lookup args), mirroring the install
+// argv so a foreign rule sharing a pref is never matched.
+func deletePolicyIPRule(runner *Runner, sp IPRuleSpec) {
+	if runner == nil {
+		return
+	}
+	_ = runner.exec("ip", ipRuleArgs(sp, "del")...)
+}
+
 func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engine *rules.Engine, runner *Runner, audit io.Writer) (*linuxPolicy, error) {
 	plan := engine.Plan()
 	lp := &linuxPolicy{
@@ -97,20 +157,21 @@ func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engin
 		stopCh:     make(chan struct{}),
 	}
 
-	// 1. Install dedicated tunnel route table (table 51820).
-	if err := runner.exec("ip", "route", "replace", "default", "dev", iface, "table", strconv.Itoa(PolicyRouteTable)); err != nil {
-		return nil, fmt.Errorf("policy route table %d: %w", PolicyRouteTable, err)
+	enableIPv6 := policyNeedsIPv6(conf)
+
+	// 1. Install dedicated tunnel route table (table 51820), both families
+	//    when the config has IPv6 targets.
+	if err := installPolicyRouteTables(runner, iface, enableIPv6); err != nil {
+		return nil, err
 	}
 
-	// 2. Install ordered ip rules.
-	specs := BuildIPRuleSpecs(plan)
-	for _, sp := range specs {
-		args := append([]string{"rule", "add", "pref", strconv.Itoa(sp.Pref)}, sp.Args...)
-		if err := runner.exec("ip", args...); err != nil {
-			_ = lp.Close()
-			return nil, fmt.Errorf("policy ip rule pref %d: %w", sp.Pref, err)
-		}
-		lp.ipRules = append(lp.ipRules, sp)
+	// 2. Install ordered ip rules (v4, plus the mirrored v6 chain when enabled).
+	specs := BuildIPRuleSpecs(plan, enableIPv6)
+	installed, err := installPolicyIPRules(runner, specs)
+	lp.ipRules = installed
+	if err != nil {
+		_ = lp.Close()
+		return nil, err
 	}
 
 	// 3. Prepare cgroupv2 directories for app rules (step 1 confirmed cgroupv2).
@@ -121,14 +182,15 @@ func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engin
 		}
 	}
 
-	// 4. Enable route_localnet when DNS redirect uses a non-127.0.0.1 loopback (e.g. 127.0.0.53).
+	// 4. Enable route_localnet when DNS redirect uses a non-127.0.0.1 IPv4 loopback
+	//    (e.g. 127.0.0.53). IPv6 listeners never touch the v4 sysctl.
 	// Record the original value first so Close can restore it.
-	if conf.DNS != nil && conf.DNS.Redirect && conf.DNS.Listen.Host != "127.0.0.1" && conf.DNS.Listen.Host != "0.0.0.0" {
+	if dnsListenNeedsRouteLocalnet(conf.DNS) {
 		lp.enableRouteLocalnet()
 	}
 
 	// 5. Load atomic nftables policy table.
-	script := RenderNFTPolicy(iface, tunIP, plan, conf.DNS)
+	script := renderNFTPolicy(iface, tunIP, conf, plan, conf.DNS)
 	if err := lp.applyNFT(script); err != nil {
 		_ = lp.Close()
 		return nil, err
@@ -315,7 +377,9 @@ func (lp *linuxPolicy) scanProcCgroups() {
 	}
 }
 
-func (lp *linuxPolicy) applyNFT(script string) error {
+// applyNFTPolicy is the nft execution seam; tests replace it to capture the
+// rendered script without invoking the nft binary.
+var applyNFTPolicy = func(script string) error {
 	// Delete any stale table first so BringUp is idempotent.
 	_ = exec.Command("nft", "delete", "table", "inet", NFTTableName).Run()
 	cmd := exec.Command("nft", "-f", "-")
@@ -324,6 +388,19 @@ func (lp *linuxPolicy) applyNFT(script string) error {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("nft apply failed: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// deleteNFTPolicyTable removes the loaded table through the test seam.
+var deleteNFTPolicyTable = func() error {
+	delArgs := NFTDeleteTableArgs()
+	return exec.Command(delArgs[0], delArgs[1:]...).Run()
+}
+
+func (lp *linuxPolicy) applyNFT(script string) error {
+	if err := applyNFTPolicy(script); err != nil {
+		return err
 	}
 	if lp.audit != nil {
 		fmt.Fprintf(lp.audit, "nft: loaded table inet %s (%d rules)\n", NFTTableName, len(lp.plan.Rules))
@@ -387,16 +464,13 @@ func (lp *linuxPolicy) Close() error {
 		lp.dnsSrv = nil
 	}
 	if lp.nftLoaded {
-		delArgs := NFTDeleteTableArgs()
-		if err := exec.Command(delArgs[0], delArgs[1:]...).Run(); err != nil {
+		if err := deleteNFTPolicyTable(); err != nil {
 			keep(fmt.Errorf("nft delete table: %w", err))
 		}
 		lp.nftLoaded = false
 	}
 	for i := len(lp.ipRules) - 1; i >= 0; i-- {
-		sp := lp.ipRules[i]
-		args := append([]string{"rule", "del", "pref", strconv.Itoa(sp.Pref)}, sp.Args...)
-		_ = lp.runner.exec("ip", args...)
+		deletePolicyIPRule(lp.runner, lp.ipRules[i])
 	}
 	lp.ipRules = nil
 	_ = lp.runner.FlushIPRouteTable(PolicyRouteTable)
@@ -458,11 +532,10 @@ func cleanupPolicyLeftovers(runner *Runner, table int) {
 	if err := runner.exec(delArgs[0], delArgs[1:]...); err != nil && !isMissingNFTTable(err) && !isAlreadyGoneErr(err) {
 		// Best effort: a failed nft delete must not stop the rule/table cleanup.
 	}
-	specs := BuildIPRuleSpecs(rules.CompiledPlan{FullTunnel: true})
+	specs := BuildIPRuleSpecs(rules.CompiledPlan{FullTunnel: true}, true)
 	for i := len(specs) - 1; i >= 0; i-- {
 		sp := specs[i]
-		args := append([]string{"rule", "del", "pref", strconv.Itoa(sp.Pref)}, sp.Args...)
-		if err := runner.exec("ip", args...); err != nil && !isAlreadyGoneErr(err) {
+		if err := runner.exec("ip", ipRuleArgs(sp, "del")...); err != nil && !isAlreadyGoneErr(err) {
 			// Best effort per rule; keep deleting the remaining woobeat rules.
 		}
 	}

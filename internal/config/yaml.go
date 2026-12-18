@@ -656,8 +656,8 @@ func validateServerCoord(srv *ServerConfig) error {
 		if err != nil {
 			return fmt.Errorf("server.pool: %w: %q is not a CIDR", ErrInvalidPrefix, pool)
 		}
-		if !p.Addr().Is4() {
-			return fmt.Errorf("server.pool: %w: %q must be IPv4", ErrInvalidPrefix, pool)
+		if p.Addr().Is4In6() {
+			return fmt.Errorf("server.pool: %w: %q must be IPv4 or IPv6 (not IPv4-mapped)", ErrInvalidPrefix, pool)
 		}
 		if p != p.Masked() {
 			return fmt.Errorf("server.pool: %w: %q must be masked", ErrInvalidPrefix, pool)

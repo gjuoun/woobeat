@@ -594,9 +594,14 @@ func NewPrefixList(raw []netip.Prefix) (PrefixList, error) {
 		if !p.IsValid() {
 			return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, p)
 		}
-		p = p.Masked()
 		if p.Addr().Is4In6() {
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits())
+			bits := p.Bits() - 96
+			if bits < 0 || bits > 32 {
+				return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, p)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), bits).Masked()
+		} else {
+			p = p.Masked()
 		}
 		if _, dup := seen[p]; dup {
 			continue
@@ -621,7 +626,11 @@ func NewAddressList(raw []netip.Prefix) (PrefixList, error) {
 			return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, p)
 		}
 		if p.Addr().Is4In6() {
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits())
+			bits := p.Bits() - 96
+			if bits < 0 || bits > 32 {
+				return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, p)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), bits)
 		}
 		if _, dup := seen[p]; dup {
 			continue

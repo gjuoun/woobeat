@@ -58,9 +58,15 @@ func New(cidrs []netip.Prefix) (*RuleSet, error) {
 		if !c.IsValid() {
 			return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, c)
 		}
-		p := c.Masked()
-		if p.Addr().Is4In6() {
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits())
+		var p netip.Prefix
+		if c.Addr().Is4In6() {
+			bits := c.Bits() - 96
+			if bits < 0 || bits > 32 {
+				return nil, fmt.Errorf("%w: %q", ErrInvalidPrefix, c)
+			}
+			p = netip.PrefixFrom(c.Addr().Unmap(), bits).Masked()
+		} else {
+			p = c.Masked()
 		}
 		if _, dup := seen[p]; dup {
 			continue

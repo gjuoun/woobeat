@@ -30,6 +30,7 @@ type State struct {
 	Kind              string    `json:"kind,omitempty"`
 	Egress            string    `json:"egress,omitempty"`
 	IPForwardOrig     *int      `json:"ip_forward_orig,omitempty"`
+	IPv6ForwardOrig   *int      `json:"ipv6_forward_orig,omitempty"`
 	RouteLocalnetOrig *int      `json:"route_localnet_orig,omitempty"`
 	NATTable          string    `json:"nat_table,omitempty"`
 	ListenPort        int       `json:"listen_port,omitempty"`
@@ -106,19 +107,22 @@ const clientInterfaceName = "woobeat"
 // file does not record one.
 const defaultServerNATTable = "woobeat_srv"
 
-// cleanupServerLeftovers removes the nft table, restores ip_forward, and
-// deletes the interface recorded in a server state. Routes are ignored:
-// a server tunnel installs no client routes to undo. restoreIPForward and
-// deleteLink are injected so tests can record the sequence without root;
-// the Linux CleanupLeftovers passes the real writeIPForward and a netlink
-// deleter. A missing nft table is not an error.
+// cleanupServerLeftovers removes the nft table, restores ip_forward and
+// IPv6 forwarding, and deletes the interface recorded in a server state.
+// Routes are ignored: a server tunnel installs no client routes to undo.
+// restoreIPForward, restoreIPv6Forward, and deleteLink are injected so tests
+// can record the sequence without root; the Linux CleanupLeftovers passes the
+// real writeIPForward/writeIPv6Forward and a netlink deleter. A missing nft
+// table is not an error.
 //
 // Only woobeat-owned artifacts are touched, matched exactly: the server
 // nft table must be ServerNFTTableName (an empty record falls back to it,
-// a foreign name is left alone), ip_forward is restored only when the
-// recorded original was 0 (decideIPForward records a value only in that
-// case), and the link is deleted only for serverInterfaceName.
-func cleanupServerLeftovers(runner *Runner, state State, restoreIPForward func(int) error, deleteLink func(string) error) error {
+// a foreign name is left alone), ip_forward and IPv6 forwarding are restored
+// only when the recorded original was 0 (decideIPForward/decideIPv6Forward
+// record a value only in that case), and the link is deleted only for
+// serverInterfaceName. A failed forwarding restore is reported but does not
+// block the remaining cleanup.
+func cleanupServerLeftovers(runner *Runner, state State, restoreIPForward func(int) error, restoreIPv6Forward func(int) error, deleteLink func(string) error) error {
 	table := state.NATTable
 	if table == "" {
 		table = defaultServerNATTable
@@ -137,6 +141,11 @@ func cleanupServerLeftovers(runner *Runner, state State, restoreIPForward func(i
 	if state.IPForwardOrig != nil && *state.IPForwardOrig == 0 && restoreIPForward != nil {
 		if err := restoreIPForward(*state.IPForwardOrig); err != nil {
 			keep(fmt.Errorf("restore ip_forward to %d: %w", *state.IPForwardOrig, err))
+		}
+	}
+	if state.IPv6ForwardOrig != nil && *state.IPv6ForwardOrig == 0 && restoreIPv6Forward != nil {
+		if err := restoreIPv6Forward(*state.IPv6ForwardOrig); err != nil {
+			keep(fmt.Errorf("restore ipv6_forward to %d: %w", *state.IPv6ForwardOrig, err))
 		}
 	}
 	if state.Interface == serverInterfaceName && deleteLink != nil {

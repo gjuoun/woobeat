@@ -85,10 +85,31 @@ func domainSetElems(ips []netip.Addr, secs int) (v4Elems, v6Elems []string) {
 	return v4Elems, v6Elems
 }
 
+// IPRule family constants. The zero value of IPRuleSpec.Family is treated as
+// IPv4 so older literals keep their v4 meaning.
+const (
+	IPFamily4 = 4
+	IPFamily6 = 6
+)
+
 // IPRuleSpec describes one `ip rule` entry installed by Linux policy routing.
 type IPRuleSpec struct {
-	Pref int
-	Args []string // arguments after `ip rule add|del pref <Pref>`
+	Pref   int
+	Family int      // IPFamily4 (or 0) for `ip rule`, IPFamily6 for `ip -6 rule`
+	Args   []string // arguments after `ip rule add|del pref <Pref>`
+}
+
+// ipRuleArgs returns the argv after "ip" for one rule add/del operation. The
+// v4 argv is unchanged (`rule add pref <Pref> ...`); v6 prefixes `-6` so the
+// same Pref/Args chain is installed in the IPv6 fib rules table.
+func ipRuleArgs(sp IPRuleSpec, op string) []string {
+	args := make([]string, 0, 5+len(sp.Args))
+	if sp.Family == IPFamily6 {
+		args = append(args, "-6")
+	}
+	args = append(args, "rule", op, "pref", strconv.Itoa(sp.Pref))
+	args = append(args, sp.Args...)
+	return args
 }
 
 // BuildIPRuleSpecs constructs the ordered Linux `ip rule` policy chain:
@@ -98,19 +119,31 @@ type IPRuleSpec struct {
 //   - pref 5183: fwmark 0x51823 lookup 51820       (split DNS tunnel-upstream queries)
 //   - pref 5184: lookup main suppress_prefixlength 0  (only when FullTunnel 0.0.0.0/0)
 //   - pref 5185: lookup 51820                         (only when FullTunnel 0.0.0.0/0)
-func BuildIPRuleSpecs(plan rules.CompiledPlan) []IPRuleSpec {
+//
+// The optional enableIPv6 argument appends the same chain with Family=IPv6 so
+// v6 traffic carrying the same fwmarks hits the v6 table 51820. One-argument
+// callers keep the historical v4-only result byte for byte.
+func BuildIPRuleSpecs(plan rules.CompiledPlan, enableIPv6 ...bool) []IPRuleSpec {
 	table := fmt.Sprintf("%d", PolicyRouteTable)
 	specs := []IPRuleSpec{
-		{Pref: 5180, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkDirect), "lookup", "main"}},
-		{Pref: 5181, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkTunnel), "lookup", table}},
-		{Pref: 5182, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkDNSDirect), "lookup", "main"}},
-		{Pref: 5183, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkDNSTunnel), "lookup", table}},
+		{Pref: 5180, Family: IPFamily4, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkDirect), "lookup", "main"}},
+		{Pref: 5181, Family: IPFamily4, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkTunnel), "lookup", table}},
+		{Pref: 5182, Family: IPFamily4, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkDNSDirect), "lookup", "main"}},
+		{Pref: 5183, Family: IPFamily4, Args: []string{"fwmark", fmt.Sprintf("0x%x", FirewallMarkDNSTunnel), "lookup", table}},
 	}
 	if plan.FullTunnel {
 		specs = append(specs,
-			IPRuleSpec{Pref: 5184, Args: []string{"lookup", "main", "suppress_prefixlength", "0"}},
-			IPRuleSpec{Pref: 5185, Args: []string{"lookup", table}},
+			IPRuleSpec{Pref: 5184, Family: IPFamily4, Args: []string{"lookup", "main", "suppress_prefixlength", "0"}},
+			IPRuleSpec{Pref: 5185, Family: IPFamily4, Args: []string{"lookup", table}},
 		)
+	}
+	if len(enableIPv6) > 0 && enableIPv6[0] {
+		v6 := make([]IPRuleSpec, len(specs))
+		for i, sp := range specs {
+			v6[i] = sp
+			v6[i].Family = IPFamily6
+		}
+		specs = append(specs, v6...)
 	}
 	return specs
 }
@@ -164,6 +197,13 @@ func writeUint16(b *strings.Builder, p uint16) {
 //     evaluate rules in strict declaration order (first-match-wins) and persist
 //     the chosen mark into `ct mark`.
 func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dnsCfg *config.DNSConfig) string {
+	return renderNFTPolicy(iface, tunIP, nil, plan, dnsCfg)
+}
+
+// renderNFTPolicy is RenderNFTPolicy with the full client config available so
+// every configured tunnel IPv6 address (not only the primary tunIP) can drive
+// the v6 SNAT safety net. A nil conf falls back to tunIP and plan.AllowedIPs.
+func renderNFTPolicy(iface string, tunIP netip.Addr, conf *config.Config, plan rules.CompiledPlan, dnsCfg *config.DNSConfig) string {
 	var b strings.Builder
 	// Pre-size for the static chains plus a per-rule estimate; exact size is
 	// not required, Grow just avoids repeated reallocation at 100+ rules.
@@ -272,18 +312,20 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 	//    connections; fires only when policy re-routing moves a flow across interfaces.
 	b.WriteString("    chain postrouting {\n")
 	b.WriteString("        type nat hook postrouting priority srcnat; policy accept;\n")
-	if tunIP.IsValid() && tunIP.Is4() {
+	tun := tunIP.Unmap()
+	if tunIP.IsValid() && tun.Is4() {
 		b.WriteString("        oifname \"")
 		b.WriteString(iface)
 		b.WriteString("\" ip saddr != ")
-		b.WriteString(tunIP.String())
+		b.WriteString(tun.String())
 		b.WriteString(" masquerade\n")
 		b.WriteString("        oifname != \"")
 		b.WriteString(iface)
 		b.WriteString("\" oifname != \"lo\" ip saddr ")
-		b.WriteString(tunIP.String())
+		b.WriteString(tun.String())
 		b.WriteString(" masquerade\n")
 	}
+	writePostroutingIPv6(&b, iface, tunIP, conf, plan)
 	b.WriteString("    }\n")
 
 	// 5. Optional transparent DNS redirect chain to eliminate hardcoded-DNS leaks.
@@ -295,19 +337,33 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 		b.WriteString(", ")
 		b.WriteString(markHexDNSTunnel)
 		b.WriteString(" } accept\n")
-		b.WriteString("        ip daddr 127.0.0.0/8 accept\n")
-		if dnsCfg.Listen.Host == "127.0.0.1" || dnsCfg.Listen.Host == "0.0.0.0" {
-			b.WriteString("        udp dport 53 redirect to :")
-			writeUint16(&b, dnsCfg.Listen.Port.Uint16())
-			b.WriteString("\n")
-			b.WriteString("        tcp dport 53 redirect to :")
-			writeUint16(&b, dnsCfg.Listen.Port.Uint16())
-			b.WriteString("\n")
-		} else {
-			b.WriteString("        udp dport 53 dnat ip to ")
+		v4Listen, v6Listen := dnsListenFamilies(dnsCfg.Listen.Host)
+		if v4Listen {
+			b.WriteString("        ip daddr 127.0.0.0/8 accept\n")
+			listenHost := normalizeDNSListenHost(dnsCfg.Listen.Host)
+			if listenHost == "127.0.0.1" || listenHost == "0.0.0.0" {
+				b.WriteString("        udp dport 53 redirect to :")
+				writeUint16(&b, dnsCfg.Listen.Port.Uint16())
+				b.WriteString("\n")
+				b.WriteString("        tcp dport 53 redirect to :")
+				writeUint16(&b, dnsCfg.Listen.Port.Uint16())
+				b.WriteString("\n")
+			} else {
+				b.WriteString("        udp dport 53 dnat ip to ")
+				b.WriteString(dnsCfg.Listen.Addr())
+				b.WriteString("\n")
+				b.WriteString("        tcp dport 53 dnat ip to ")
+				b.WriteString(dnsCfg.Listen.Addr())
+				b.WriteString("\n")
+			}
+		}
+		if v6Listen {
+			b.WriteString("        ip6 daddr ::1 udp dport 53 accept\n")
+			b.WriteString("        ip6 daddr ::1 tcp dport 53 accept\n")
+			b.WriteString("        udp dport 53 dnat ip6 to ")
 			b.WriteString(dnsCfg.Listen.Addr())
 			b.WriteString("\n")
-			b.WriteString("        tcp dport 53 dnat ip to ")
+			b.WriteString("        tcp dport 53 dnat ip6 to ")
 			b.WriteString(dnsCfg.Listen.Addr())
 			b.WriteString("\n")
 		}
@@ -316,6 +372,118 @@ func RenderNFTPolicy(iface string, tunIP netip.Addr, plan rules.CompiledPlan, dn
 
 	b.WriteString("}\n")
 	return b.String()
+}
+
+// tunnelIPv6AddrsFromConfig collects every configured tunnel IPv6 address,
+// starting with tunIP (if IPv6) and adding the rest of the interface addresses
+// so dual-stack configs listed as [v4, v6] still cover the v6 SNAT path.
+func tunnelIPv6AddrsFromConfig(tunIP netip.Addr, conf *config.Config) []netip.Addr {
+	var out []netip.Addr
+	seen := make(map[netip.Addr]struct{})
+	add := func(ip netip.Addr) {
+		if !ip.IsValid() {
+			return
+		}
+		u := ip.Unmap()
+		if !u.Is6() {
+			return
+		}
+		if _, dup := seen[u]; dup {
+			return
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	add(tunIP)
+	if conf != nil {
+		for _, p := range conf.Addresses.Prefixes() {
+			add(p.Addr())
+		}
+	}
+	return out
+}
+
+// writeIP6Masquerade emits the v6 counterpart of the v4 SNAT safety net: the
+// source expression is negated when leaving via the tunnel interface and
+// matched unchanged when leaving via a physical interface.
+func writeIP6Masquerade(b *strings.Builder, iface, source string) {
+	b.WriteString("        oifname \"")
+	b.WriteString(iface)
+	b.WriteString("\" ip6 saddr != ")
+	b.WriteString(source)
+	b.WriteString(" masquerade\n")
+	b.WriteString("        oifname != \"")
+	b.WriteString(iface)
+	b.WriteString("\" oifname != \"lo\" ip6 saddr ")
+	b.WriteString(source)
+	b.WriteString(" masquerade\n")
+}
+
+// writePostroutingIPv6 renders ip6 masquerade when the tunnel carries IPv6.
+// Configured tunnel addresses are preferred; otherwise v6 prefixes routed via
+// the tunnel (plan.AllowedIPs) form the source prefix set. A v4-only config
+// emits nothing, preserving the v4-only nft script byte for byte.
+func writePostroutingIPv6(b *strings.Builder, iface string, tunIP netip.Addr, conf *config.Config, plan rules.CompiledPlan) {
+	if addrs := tunnelIPv6AddrsFromConfig(tunIP, conf); len(addrs) > 0 {
+		source := addrs[0].String()
+		if len(addrs) > 1 {
+			parts := make([]string, len(addrs))
+			for i, a := range addrs {
+				parts[i] = a.String()
+			}
+			source = "{ " + strings.Join(parts, ", ") + " }"
+		}
+		writeIP6Masquerade(b, iface, source)
+		return
+	}
+	_, v6Prefixes := splitCIDRPrefixes(plan.AllowedIPs)
+	if len(v6Prefixes) > 0 {
+		writeIP6Masquerade(b, iface, "{ "+strings.Join(v6Prefixes, ", ")+" }")
+	}
+}
+
+// normalizeDNSListenHost strips surrounding brackets that may appear when a
+// DNSConfig.Endpoint is constructed by hand instead of via ParseEndpoint.
+func normalizeDNSListenHost(host string) string {
+	h := strings.TrimSpace(host)
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	return h
+}
+
+// dnsListenFamilies reports which address families the configured DNS listen
+// endpoint can serve. Literal IPv4/IPv6 hosts map to one family; a hostname
+// may resolve to either family, so both redirect rule sets are rendered.
+func dnsListenFamilies(host string) (v4, v6 bool) {
+	h := normalizeDNSListenHost(host)
+	if h == "" {
+		return false, false
+	}
+	if ip, err := netip.ParseAddr(h); err == nil {
+		if ip.Is4In6() || ip.Is4() {
+			return true, false
+		}
+		if ip.Is6() {
+			return false, true
+		}
+	}
+	return true, true
+}
+
+// dnsListenNeedsRouteLocalnet reports whether the v4 route_localnet sysctl is
+// needed for a non-127.0.0.1 IPv4 DNS redirect target. IPv6 listeners never
+// touch the v4 sysctl.
+func dnsListenNeedsRouteLocalnet(dnsCfg *config.DNSConfig) bool {
+	if dnsCfg == nil || !dnsCfg.Redirect {
+		return false
+	}
+	v4, _ := dnsListenFamilies(dnsCfg.Listen.Host)
+	if !v4 {
+		return false
+	}
+	h := normalizeDNSListenHost(dnsCfg.Listen.Host)
+	return h != "127.0.0.1" && h != "0.0.0.0"
 }
 
 // splitCIDRPrefixes renders inline CIDR operands per family. A 4in6

@@ -12,9 +12,9 @@ import (
 )
 
 // TestCleanupPolicyLeftovers pins the exact leftover argv for a policy
-// tunnel: nft table delete, the six fwmark ip-rule deletes at prefs
-// 5185..5180 with their full creation specs, and the table 51820 flush.
-// A wrong route table records no flush.
+// tunnel: nft table delete, the six IPv6 and six IPv4 fwmark ip-rule deletes
+// at prefs 5185..5180 with their full creation specs, and the dual-family
+// table 51820 flush. A wrong route table records no flush.
 func TestCleanupPolicyLeftovers(t *testing.T) {
 	rec := newRecorder()
 	orig := cgroupRoot
@@ -23,6 +23,12 @@ func TestCleanupPolicyLeftovers(t *testing.T) {
 	cleanupPolicyLeftovers(rec.runner(), PolicyRouteTable)
 	want := [][]string{
 		{"nft", "delete", "table", "inet", "woobeat"},
+		{"ip", "-6", "rule", "del", "pref", "5185", "lookup", "51820"},
+		{"ip", "-6", "rule", "del", "pref", "5184", "lookup", "main", "suppress_prefixlength", "0"},
+		{"ip", "-6", "rule", "del", "pref", "5183", "fwmark", "0x51823", "lookup", "51820"},
+		{"ip", "-6", "rule", "del", "pref", "5182", "fwmark", "0x51822", "lookup", "main"},
+		{"ip", "-6", "rule", "del", "pref", "5181", "fwmark", "0x51821", "lookup", "51820"},
+		{"ip", "-6", "rule", "del", "pref", "5180", "fwmark", "0x51820", "lookup", "main"},
 		{"ip", "rule", "del", "pref", "5185", "lookup", "51820"},
 		{"ip", "rule", "del", "pref", "5184", "lookup", "main", "suppress_prefixlength", "0"},
 		{"ip", "rule", "del", "pref", "5183", "fwmark", "0x51823", "lookup", "51820"},
@@ -30,6 +36,7 @@ func TestCleanupPolicyLeftovers(t *testing.T) {
 		{"ip", "rule", "del", "pref", "5181", "fwmark", "0x51821", "lookup", "51820"},
 		{"ip", "rule", "del", "pref", "5180", "fwmark", "0x51820", "lookup", "main"},
 		{"ip", "route", "flush", "table", "51820"},
+		{"ip", "-6", "route", "flush", "table", "51820"},
 	}
 	if !reflect.DeepEqual(rec.cmds, want) {
 		t.Errorf("commands = %v, want %v", rec.cmds, want)
@@ -38,7 +45,8 @@ func TestCleanupPolicyLeftovers(t *testing.T) {
 	recNoTable := newRecorder()
 	cleanupPolicyLeftovers(recNoTable.runner(), 0)
 	for _, cmd := range recNoTable.cmds {
-		if strings.Join(cmd, " ") == "ip route flush table 51820" {
+		got := strings.Join(cmd, " ")
+		if got == "ip route flush table 51820" || got == "ip -6 route flush table 51820" {
 			t.Error("route table 51820 flushed without a matching state route_table")
 		}
 	}
@@ -54,8 +62,8 @@ func TestCleanupPolicyLeftoversToleratesGoneArtifacts(t *testing.T) {
 	t.Cleanup(func() { cgroupRoot = orig })
 	cgroupRoot = t.TempDir()
 	cleanupPolicyLeftovers(rec.runner(), PolicyRouteTable)
-	if len(rec.cmds) != 8 {
-		t.Errorf("commands = %v, want 8 attempts despite failures", rec.cmds)
+	if len(rec.cmds) != 15 {
+		t.Errorf("commands = %v, want 15 attempts despite failures", rec.cmds)
 	}
 }
 
@@ -82,15 +90,22 @@ func TestCleanupAppCgroupLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanupAppCgroupLeftovers()
-	if _, err := os.Stat(appDir); !os.IsNotExist(err) {
-		t.Errorf("woobeat-app dir stat err = %v, want not exist", err)
-	}
 	rootProcs, err := os.ReadFile(filepath.Join(root, "cgroup.procs"))
 	if err != nil {
 		t.Fatalf("read root cgroup.procs: %v", err)
 	}
 	if got := strings.TrimSpace(string(rootProcs)); got != "4242" {
 		t.Errorf("root cgroup.procs = %q, want 4242 moved back", got)
+	}
+	// On a real cgroupfs rmdir removes the pseudo-files with the directory.
+	// The temp-dir fixture is a regular filesystem, so its fake cgroup.procs
+	// file must be removed before a second cleanup can drop the empty dir.
+	if err := os.Remove(filepath.Join(appDir, "cgroup.procs")); err != nil {
+		t.Fatalf("remove fixture cgroup.procs: %v", err)
+	}
+	cleanupAppCgroupLeftovers()
+	if _, err := os.Stat(appDir); !os.IsNotExist(err) {
+		t.Errorf("woobeat-app dir stat err = %v, want not exist", err)
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Errorf("foreign cgroup dir removed: %v", err)

@@ -329,9 +329,9 @@ func TestParseYAMLServerCoordRejects(t *testing.T) {
 			wantText: "masked",
 		},
 		{
-			name:     "ipv6 pool",
-			src:      strings.Replace(serverCoordYAML("192.168.1.10:8443", ""), "pool: 10.191.0.0/24", "pool: fd00::/64", 1),
-			wantText: "IPv4",
+			name:     "4in6 pool",
+			src:      strings.Replace(serverCoordYAML("192.168.1.10:8443", ""), "pool: 10.191.0.0/24", "pool: ::ffff:10.191.0.0/120", 1),
+			wantText: "IPv4-mapped",
 		},
 	}
 	for _, tc := range cases {

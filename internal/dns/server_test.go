@@ -68,13 +68,18 @@ func (u *fakeDNSUpstream) Queries() []string {
 
 func sendUDPQuery(t *testing.T, serverAddr, domain string) ([]netip.Addr, dnsmessage.RCode) {
 	t.Helper()
+	return sendUDPQueryType(t, serverAddr, domain, dnsmessage.TypeA, 0x4242)
+}
+
+func sendUDPQueryType(t *testing.T, serverAddr, domain string, qtype dnsmessage.Type, id uint16) ([]netip.Addr, dnsmessage.RCode) {
+	t.Helper()
 	conn, err := net.DialTimeout("udp4", serverAddr, 2*time.Second)
 	if err != nil {
 		t.Fatalf("dial dns %s: %v", serverAddr, err)
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	q := buildTestQuery(t, 0x4242, domain+".", dnsmessage.TypeA)
+	q := buildTestQuery(t, id, domain+".", qtype)
 	if _, err := conn.Write(q); err != nil {
 		t.Fatalf("write query: %v", err)
 	}
@@ -248,5 +253,136 @@ func TestSplitDNSCallbackBeforeReply(t *testing.T) {
 	}
 	if rules.Decision(observedDec.Load()-1) != rules.Route {
 		t.Errorf("observed decision = %v, want Route", rules.Decision(observedDec.Load()-1))
+	}
+}
+
+func TestServerLocalRecordsIPv6(t *testing.T) {
+	up := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+	cfg, eng := testEngine(t, up.Addr(), up.Addr())
+
+	var observed atomic.Int32
+	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+		observed.Add(1)
+	})
+	srv, err := NewServer(Options{
+		Config:       cfg.DNS,
+		Engine:       eng,
+		Observer:     obs,
+		LocalSuffix:  "woobeat",
+		LocalRecords: map[string]netip.Addr{"alice": netip.MustParseAddr("fd00::5")},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	ips, rcode := sendUDPQueryType(t, srv.ListenAddr(), "alice.woobeat", dnsmessage.TypeAAAA, 0x5101)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::5" {
+		t.Fatalf("local alice.woobeat AAAA = (%v, %v), want fd00::5 NOERROR", ips, rcode)
+	}
+
+	// IPv6-only local record must yield NODATA (empty NOERROR) for A.
+	ips, rcode = sendUDPQueryType(t, srv.ListenAddr(), "alice.woobeat", dnsmessage.TypeA, 0x5102)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
+		t.Fatalf("local alice.woobeat A = (%v, %v), want empty NOERROR", ips, rcode)
+	}
+	if observed.Load() != 0 {
+		t.Fatalf("observer invoked for local record: %d", observed.Load())
+	}
+	if got := up.Queries(); len(got) != 0 {
+		t.Fatalf("local records leaked to upstream: %v", got)
+	}
+	if st := srv.Stats(); st.TunnelQueries != 2 || st.Errors != 0 {
+		t.Errorf("Stats = %+v, want TunnelQueries=2 Errors=0", st)
+	}
+}
+
+type staticAnswerUpstream struct {
+	pc      net.PacketConn
+	records map[string][]netip.Addr
+	ttl     uint32
+
+	mu      sync.Mutex
+	queries []dnsmessage.Type
+}
+
+func startStaticAnswerUpstream(t *testing.T, records map[string][]netip.Addr, ttl uint32) *staticAnswerUpstream {
+	t.Helper()
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen static upstream: %v", err)
+	}
+	u := &staticAnswerUpstream{pc: pc, records: records, ttl: ttl}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			qname, qtype, _, err := ParseQuery(buf[:n])
+			if err != nil {
+				continue
+			}
+			u.mu.Lock()
+			u.queries = append(u.queries, qtype)
+			ips := u.records[qname]
+			u.mu.Unlock()
+			reply := packQueryReplyIPs(t, buf[:n], ips, u.ttl, false)
+			_, _ = pc.WriteTo(reply, addr)
+		}
+	}()
+	t.Cleanup(func() { _ = pc.Close() })
+	return u
+}
+
+func (u *staticAnswerUpstream) Addr() string { return u.pc.LocalAddr().String() }
+
+func TestServerObserverCarriesIPv6Answer(t *testing.T) {
+	up := startStaticAnswerUpstream(t, map[string][]netip.Addr{
+		"api.tunnel.example": {
+			netip.MustParseAddr("10.191.0.10"),
+			netip.MustParseAddr("fd00::10"),
+		},
+	}, 30)
+	cfg, eng := testEngine(t, up.Addr(), up.Addr())
+
+	type observedCall struct {
+		domain string
+		ips    []netip.Addr
+		ttl    time.Duration
+	}
+	observations := make(chan observedCall, 1)
+	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+		copied := append([]netip.Addr(nil), ips...)
+		observations <- observedCall{domain: domain, ips: copied, ttl: ttl}
+	})
+
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng, Observer: obs})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	ips, rcode := sendUDPQueryType(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x5201)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 2 {
+		t.Fatalf("api.tunnel.example mixed reply = (%v, %v), want 2 answers", ips, rcode)
+	}
+	select {
+	case call := <-observations:
+		if call.domain != "api.tunnel.example" || call.ttl != 30*time.Second {
+			t.Fatalf("observer call = %+v", call)
+		}
+		want := []string{"10.191.0.10", "fd00::10"}
+		if len(call.ips) != len(want) {
+			t.Fatalf("observer ips = %v, want %v", call.ips, want)
+		}
+		for i, w := range want {
+			if call.ips[i].String() != w || call.ips[i].Is4In6() {
+				t.Errorf("observer ips[%d] = %v, want %s (unmapped)", i, call.ips[i], w)
+			}
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("observer was not invoked")
 	}
 }

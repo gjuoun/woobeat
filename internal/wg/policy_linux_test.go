@@ -161,3 +161,196 @@ func TestScanProcCgroupsAssignsMatchingComm(t *testing.T) {
 		t.Fatalf("cgroup.procs = %q, want 1234", strings.TrimSpace(string(data)))
 	}
 }
+
+func recordRunner(cmds *[]string) *Runner {
+	return &Runner{Run: func(name string, args ...string) error {
+		*cmds = append(*cmds, name+" "+strings.Join(args, " "))
+		return nil
+	}}
+}
+
+func TestStartLinuxPolicyIPv6Commands(t *testing.T) {
+	origApply, origDelete := applyNFTPolicy, deleteNFTPolicyTable
+	t.Cleanup(func() {
+		applyNFTPolicy = origApply
+		deleteNFTPolicyTable = origDelete
+	})
+	var script string
+	applyNFTPolicy = func(s string) error { script = s; return nil }
+	deleteNFTPolicyTable = func() error { return nil }
+
+	var cmds []string
+	runner := recordRunner(&cmds)
+	src := "interface:\n" +
+		"  addresses: [fd00::2/64]\n" +
+		"  private-key: yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n" +
+		"  carrier: kernel\n" +
+		"peers:\n" +
+		"  - public-key: HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=\n" +
+		"    allowed-ips: ['::/0']\n"
+	cfg, eng := compileIPv6Plan(t, src)
+	if !policyNeedsIPv6(cfg) {
+		t.Fatal("policyNeedsIPv6(v6 config) = false")
+	}
+	lp, err := startLinuxPolicy("woobeat", cfg.Addresses[0].Addr(), cfg, &eng, runner, nil)
+	if err != nil {
+		t.Fatalf("startLinuxPolicy: %v", err)
+	}
+	wantAdds := []string{
+		"ip route replace default dev woobeat table 51820",
+		"ip -6 route replace default dev woobeat table 51820",
+		"ip rule add pref 5180 fwmark 0x51820 lookup main",
+		"ip rule add pref 5181 fwmark 0x51821 lookup 51820",
+		"ip rule add pref 5182 fwmark 0x51822 lookup main",
+		"ip rule add pref 5183 fwmark 0x51823 lookup 51820",
+		"ip rule add pref 5184 lookup main suppress_prefixlength 0",
+		"ip rule add pref 5185 lookup 51820",
+		"ip -6 rule add pref 5180 fwmark 0x51820 lookup main",
+		"ip -6 rule add pref 5181 fwmark 0x51821 lookup 51820",
+		"ip -6 rule add pref 5182 fwmark 0x51822 lookup main",
+		"ip -6 rule add pref 5183 fwmark 0x51823 lookup 51820",
+		"ip -6 rule add pref 5184 lookup main suppress_prefixlength 0",
+		"ip -6 rule add pref 5185 lookup 51820",
+	}
+	if strings.Join(cmds, "\n") != strings.Join(wantAdds, "\n") {
+		t.Errorf("start commands =\n%s\nwant =\n%s", strings.Join(cmds, "\n"), strings.Join(wantAdds, "\n"))
+	}
+	if !strings.Contains(script, "oifname \"woobeat\" ip6 saddr != fd00::2 masquerade") {
+		t.Errorf("nft script missing v6 SNAT for socket address\n%s", script)
+	}
+
+	if err := lp.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if len(cmds) != len(wantAdds)+14 {
+		t.Fatalf("Close produced %d commands, want %d:\n%s", len(cmds)-len(wantAdds), 14, strings.Join(cmds[len(wantAdds):], "\n"))
+	}
+	tail := cmds[len(wantAdds):]
+	if tail[0] != "ip -6 rule del pref 5185 lookup 51820" {
+		t.Errorf("first Close command = %q, want v6 pref 5185 delete", tail[0])
+	}
+	if tail[5] != "ip -6 rule del pref 5180 fwmark 0x51820 lookup main" {
+		t.Errorf("sixth Close command = %q, want v6 pref 5180 delete", tail[5])
+	}
+	if tail[6] != "ip rule del pref 5185 lookup 51820" {
+		t.Errorf("seventh Close command = %q, want v4 pref 5185 delete", tail[6])
+	}
+	if tail[11] != "ip rule del pref 5180 fwmark 0x51820 lookup main" {
+		t.Errorf("twelfth Close command = %q, want v4 pref 5180 delete", tail[11])
+	}
+	if tail[12] != "ip route flush table 51820" || tail[13] != "ip -6 route flush table 51820" {
+		t.Errorf("flush commands = %q, want v4 then v6 table 51820 flush", tail[12:])
+	}
+}
+
+func TestStartLinuxPolicyV4OnlyUnchanged(t *testing.T) {
+	origApply, origDelete := applyNFTPolicy, deleteNFTPolicyTable
+	t.Cleanup(func() {
+		applyNFTPolicy = origApply
+		deleteNFTPolicyTable = origDelete
+	})
+	var script string
+	applyNFTPolicy = func(s string) error { script = s; return nil }
+	deleteNFTPolicyTable = func() error { return nil }
+
+	var cmds []string
+	runner := recordRunner(&cmds)
+	src := "interface:\n" +
+		"  addresses: [10.191.0.2/24]\n" +
+		"  private-key: yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n" +
+		"  carrier: kernel\n" +
+		"peers:\n" +
+		"  - public-key: HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=\n" +
+		"    allowed-ips: [0.0.0.0/0]\n"
+	cfg, eng := compileIPv6Plan(t, src)
+	if policyNeedsIPv6(cfg) {
+		t.Fatal("policyNeedsIPv6(v4-only) = true")
+	}
+	lp, err := startLinuxPolicy("woobeat", cfg.Addresses[0].Addr(), cfg, &eng, runner, nil)
+	if err != nil {
+		t.Fatalf("startLinuxPolicy: %v", err)
+	}
+	want := []string{
+		"ip route replace default dev woobeat table 51820",
+		"ip rule add pref 5180 fwmark 0x51820 lookup main",
+		"ip rule add pref 5181 fwmark 0x51821 lookup 51820",
+		"ip rule add pref 5182 fwmark 0x51822 lookup main",
+		"ip rule add pref 5183 fwmark 0x51823 lookup 51820",
+		"ip rule add pref 5184 lookup main suppress_prefixlength 0",
+		"ip rule add pref 5185 lookup 51820",
+	}
+	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
+		t.Errorf("v4-only start commands =\n%s\nwant =\n%s", strings.Join(cmds, "\n"), strings.Join(want, "\n"))
+	}
+	for _, c := range cmds {
+		if strings.Contains(c, " -6 ") {
+			t.Errorf("v4-only policy emitted v6 command %q", c)
+		}
+	}
+	if strings.Contains(script, "ip6 saddr") {
+		t.Errorf("v4-only nft script emitted ip6 SNAT\n%s", script)
+	}
+	lp.nftLoaded = false
+	if err := lp.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
+func TestPolicyNeedsIPv6AllowedIPs(t *testing.T) {
+	v4 := &config.Config{
+		Addresses: config.PrefixList{netip.MustParsePrefix("10.191.0.2/24")},
+		Peers: []config.Peer{{
+			AllowedIPs: config.PrefixList{netip.MustParsePrefix("0.0.0.0/0")},
+		}},
+	}
+	if policyNeedsIPv6(v4) {
+		t.Error("policyNeedsIPv6(v4 tunnel + v4 allowed-ips) = true")
+	}
+	v4AddrV6Allowed := &config.Config{
+		Addresses: config.PrefixList{netip.MustParsePrefix("10.191.0.2/24")},
+		Peers: []config.Peer{{
+			AllowedIPs: config.PrefixList{netip.MustParsePrefix("fd00:191::/64")},
+		}},
+	}
+	if !policyNeedsIPv6(v4AddrV6Allowed) {
+		t.Error("policyNeedsIPv6(v6 allowed-ips) = false")
+	}
+	v6Addr := &config.Config{
+		Addresses: config.PrefixList{netip.MustParsePrefix("fd00::2/64")},
+		Peers: []config.Peer{{
+			AllowedIPs: config.PrefixList{netip.MustParsePrefix("0.0.0.0/0")},
+		}},
+	}
+	if !policyNeedsIPv6(v6Addr) {
+		t.Error("policyNeedsIPv6(v6 tunnel address) = false")
+	}
+}
+
+func TestCleanupPolicyLeftoversIPv6Rules(t *testing.T) {
+	orig := cgroupRoot
+	t.Cleanup(func() { cgroupRoot = orig })
+	cgroupRoot = t.TempDir()
+
+	var cmds []string
+	cleanupPolicyLeftovers(recordRunner(&cmds), PolicyRouteTable)
+	want := []string{
+		"nft delete table inet woobeat",
+		"ip -6 rule del pref 5185 lookup 51820",
+		"ip -6 rule del pref 5184 lookup main suppress_prefixlength 0",
+		"ip -6 rule del pref 5183 fwmark 0x51823 lookup 51820",
+		"ip -6 rule del pref 5182 fwmark 0x51822 lookup main",
+		"ip -6 rule del pref 5181 fwmark 0x51821 lookup 51820",
+		"ip -6 rule del pref 5180 fwmark 0x51820 lookup main",
+		"ip rule del pref 5185 lookup 51820",
+		"ip rule del pref 5184 lookup main suppress_prefixlength 0",
+		"ip rule del pref 5183 fwmark 0x51823 lookup 51820",
+		"ip rule del pref 5182 fwmark 0x51822 lookup main",
+		"ip rule del pref 5181 fwmark 0x51821 lookup 51820",
+		"ip rule del pref 5180 fwmark 0x51820 lookup main",
+		"ip route flush table 51820",
+		"ip -6 route flush table 51820",
+	}
+	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
+		t.Errorf("cleanup commands =\n%s\nwant =\n%s", strings.Join(cmds, "\n"), strings.Join(want, "\n"))
+	}
+}

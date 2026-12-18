@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -18,7 +19,10 @@ import (
 	"woobeat/internal/dns"
 )
 
-const ipForwardPath = "/proc/sys/net/ipv4/ip_forward"
+const (
+	ipForwardPath   = "/proc/sys/net/ipv4/ip_forward"
+	ipv6ForwardPath = "/proc/sys/net/ipv6/conf/all/forwarding"
+)
 
 // BringUpServer starts a Linux kernel-carrier egress node: WireGuard interface,
 // IPv4 forwarding, server nftables table, and the authoritative tunnel DNS.
@@ -76,13 +80,38 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	}
 	t.origIPForward = record
 
+	var recordIPv6 *int
+	if confHasIPv6Address(conf) {
+		cur6, err := readIPv6Forward()
+		if err != nil {
+			return nil, errors.Join(err, restoreIPForward(record), kc.Close())
+		}
+		if cur6 != 0 && cur6 != 1 {
+			return nil, errors.Join(
+				fmt.Errorf("unexpected %s value %d (want 0 or 1)", ipv6ForwardPath, cur6),
+				restoreIPForward(record),
+				kc.Close(),
+			)
+		}
+		write6, rec6 := decideIPv6Forward(cur6)
+		if write6 != nil {
+			if audit != nil {
+				fmt.Fprintf(audit, "sysctl: %s %d -> %d\n", ipv6ForwardPath, cur6, *write6)
+			}
+			if err := writeIPv6Forward(*write6); err != nil {
+				return nil, errors.Join(err, restoreIPForward(record), kc.Close())
+			}
+		}
+		recordIPv6 = rec6
+		t.origIPv6Forward = recordIPv6
+	}
+
 	if err := applyServerNFT(conf, audit); err != nil {
-		return nil, errors.Join(err, restoreIPForward(record), kc.Close())
+		return nil, errors.Join(err, restoreIPForward(record), restoreIPv6Forward(recordIPv6), kc.Close())
 	}
 	t.appliedNFTSig = serverNftSignature(conf, conf.Peers)
 
-	firstAddr := conf.Addresses.Prefixes()[0].Addr().Unmap()
-	listen := firstAddr.String() + ":53"
+	listen := serverDNSListenAddr(conf)
 	authSrv, err := dns.NewAuthoritativeServer(dns.AuthoritativeOptions{
 		Listen:         listen,
 		Suffix:         conf.Server.DNSSuffix,
@@ -96,6 +125,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 			deleteServerNFTTable(),
 			kc.Close(),
 			restoreIPForward(record),
+			restoreIPv6Forward(recordIPv6),
 		)
 	}
 	t.dnsServer = authSrv
@@ -193,6 +223,34 @@ func restoreIPForward(record *int) error {
 	return writeIPForward(*record)
 }
 
+// serverDNSListenAddr renders the authoritative DNS listen address for the
+// first configured tunnel address. net.JoinHostPort brackets IPv6 addresses
+// while keeping the IPv4 form unchanged.
+func serverDNSListenAddr(conf *config.Config) string {
+	firstAddr := conf.Addresses.Prefixes()[0].Addr().Unmap()
+	return net.JoinHostPort(firstAddr.String(), "53")
+}
+
+func readIPv6Forward() (int, error) {
+	b, err := os.ReadFile(ipv6ForwardPath)
+	if err != nil {
+		return 0, fmt.Errorf("read %s: %w", ipv6ForwardPath, err)
+	}
+	s := strings.TrimSpace(string(b))
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("parse %s %q: %w", ipv6ForwardPath, s, err)
+	}
+	return v, nil
+}
+
+func restoreIPv6Forward(record *int) error {
+	if record == nil {
+		return nil
+	}
+	return writeIPv6Forward(*record)
+}
+
 func applyServerNFT(conf *config.Config, audit io.Writer) error {
 	var peers []config.Peer
 	if conf != nil {
@@ -254,6 +312,14 @@ func (t *ServerTunnel) closeLinux() error {
 			errs = append(errs, err)
 		}
 		t.origIPForward = nil
+	}
+	if t.origIPv6Forward != nil {
+		if *t.origIPv6Forward == 0 {
+			if err := writeIPv6Forward(*t.origIPv6Forward); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		t.origIPv6Forward = nil
 	}
 	if t.carrier != nil {
 		if err := t.carrier.Close(); err != nil {

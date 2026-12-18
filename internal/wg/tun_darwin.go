@@ -75,7 +75,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	}
 	t := &Tunnel{iface: name, conf: conf, runner: NewRunner(audit)}
 
-	if err := t.runner.SetAddress(name, conf.Addresses[0]); err != nil {
+	if err := configureDarwinAddresses(t.runner, name, conf.Addresses); err != nil {
 		tdev.Close()
 		return nil, err
 	}
@@ -87,12 +87,13 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	}
 	t.carrier = newUserspaceCarrier(name, tdev, dev)
 
-	// ifconfig already created the connected route for the interface subnet, so
-	// only the remaining tunnel CIDRs need an explicit route.
-	local := conf.Addresses[0].Masked()
+	// ifconfig already created the connected routes for the interface
+	// subnets (v4 and v6), so only the remaining tunnel CIDRs need an
+	// explicit route.
+	locals := conf.Addresses.Prefixes()
 	for _, prefix := range AllowedIPs(conf) {
 		p := prefix.Masked()
-		if prefixWithin(p, local) {
+		if prefixWithinAny(p, locals) {
 			continue
 		}
 		if err := t.runner.AddRoute(name, p); err != nil {
@@ -120,6 +121,18 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		t.policy = dp
 	}
 	return t, nil
+}
+
+// configureDarwinAddresses applies every configured interface address in one
+// round: IPv4 uses the inet netmask form and IPv6 uses inet6, so a dual-stack
+// config does not lose its v6 address.
+func configureDarwinAddresses(runner *Runner, iface string, addrs config.PrefixList) error {
+	for _, addr := range addrs.Prefixes() {
+		if err := runner.SetAddress(iface, addr); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Interface is the utun name, e.g. utun4.
@@ -206,9 +219,9 @@ func (t *Tunnel) UpdatePeers(peers []config.Peer) error {
 	current := canonicalPrefixes(t.routes)
 	desired := peerAllowedIPs(peers)
 	if t.conf != nil && len(t.conf.Addresses) > 0 {
-		local := t.conf.Addresses[0].Masked()
-		current = excludeLocalPrefix(current, local)
-		desired = excludeLocalPrefix(desired, local)
+		locals := t.conf.Addresses.Prefixes()
+		current = excludeLocalPrefixes(current, locals)
+		desired = excludeLocalPrefixes(desired, locals)
 	}
 	if !samePrefixSet(current, desired) {
 		return fmt.Errorf("peer allowed-ips changed (%v -> %v); restart required", current, desired)
@@ -264,7 +277,9 @@ func (t *Tunnel) Close() error {
 		t.policy = nil
 	}
 	for _, p := range t.routes {
-		keep(t.runner.DeleteRoute(t.iface, p))
+		if err := t.runner.DeleteRoute(t.iface, p); err != nil && !isAlreadyGoneErr(err) {
+			keep(err)
+		}
 	}
 	t.routes = nil
 	if t.carrier != nil {
@@ -272,6 +287,30 @@ func (t *Tunnel) Close() error {
 		t.carrier = nil
 	}
 	return firstErr
+}
+
+// prefixWithinAny reports whether p is inside any of the interface's local
+// subnets. Darwin can configure both an IPv4 and an IPv6 address on the same
+// utun, so each family's connected route must stay out of Tunnel.routes and
+// the UpdatePeers comparison.
+func prefixWithinAny(p netip.Prefix, locals []netip.Prefix) bool {
+	for _, local := range locals {
+		if prefixWithin(p, local.Masked()) {
+			return true
+		}
+	}
+	return false
+}
+
+func excludeLocalPrefixes(in []netip.Prefix, locals []netip.Prefix) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(in))
+	for _, p := range in {
+		if prefixWithinAny(p, locals) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // CleanupLeftovers removes macOS routes left behind by a crashed `labctl up`.

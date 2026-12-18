@@ -220,6 +220,13 @@ func canonicalPrefixes(in []netip.Prefix) []netip.Prefix {
 		if !p.IsValid() {
 			continue
 		}
+		if p.Addr().Is4In6() {
+			bits := p.Bits() - 96
+			if bits < 0 || bits > 32 {
+				continue
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), bits)
+		}
 		set[p.Masked()] = struct{}{}
 	}
 	out := make([]netip.Prefix, 0, len(set))
@@ -283,11 +290,15 @@ func samePrefixSet(a, b []netip.Prefix) bool {
 func prefixesToIPNets(prefixes []netip.Prefix) []net.IPNet {
 	out := make([]net.IPNet, 0, len(prefixes))
 	for _, p := range prefixes {
+		if p.Addr().Is4In6() {
+			bits := p.Bits() - 96
+			if bits < 0 || bits > 32 {
+				continue
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), bits)
+		}
 		p = p.Masked()
 		addr := p.Addr()
-		if addr.Is4In6() {
-			addr = addr.Unmap()
-		}
 		var ip net.IP
 		var mask net.IPMask
 		if addr.Is4() {

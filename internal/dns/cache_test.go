@@ -294,3 +294,129 @@ func TestDNSCacheOverflowClearsTable(t *testing.T) {
 		t.Errorf("new.example missing after overflow clear")
 	}
 }
+
+type dualFamilyRecord struct {
+	a    netip.Addr
+	aaaa netip.Addr
+}
+
+type dualFamilyQuery struct {
+	name  string
+	qtype dnsmessage.Type
+}
+
+type dualFamilyUpstream struct {
+	pc      net.PacketConn
+	records map[string]dualFamilyRecord
+	ttl     uint32
+
+	mu      sync.Mutex
+	queries []dualFamilyQuery
+}
+
+func startDualFamilyUpstream(t *testing.T, records map[string]dualFamilyRecord, ttl uint32) *dualFamilyUpstream {
+	t.Helper()
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen dual-family upstream: %v", err)
+	}
+	u := &dualFamilyUpstream{pc: pc, records: records, ttl: ttl}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			qname, qtype, _, err := ParseQuery(buf[:n])
+			if err != nil {
+				continue
+			}
+			u.mu.Lock()
+			u.queries = append(u.queries, dualFamilyQuery{name: qname, qtype: qtype})
+			rec := u.records[qname]
+			u.mu.Unlock()
+			var ips []netip.Addr
+			switch qtype {
+			case dnsmessage.TypeA:
+				if rec.a.IsValid() {
+					ips = []netip.Addr{rec.a}
+				}
+			case dnsmessage.TypeAAAA:
+				if rec.aaaa.IsValid() {
+					ips = []netip.Addr{rec.aaaa}
+				}
+			}
+			reply := packQueryReplyIPs(t, buf[:n], ips, u.ttl, false)
+			_, _ = pc.WriteTo(reply, addr)
+		}
+	}()
+	t.Cleanup(func() { _ = pc.Close() })
+	return u
+}
+
+func (u *dualFamilyUpstream) Addr() string { return u.pc.LocalAddr().String() }
+
+func (u *dualFamilyUpstream) Queries() []dualFamilyQuery {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]dualFamilyQuery, len(u.queries))
+	copy(out, u.queries)
+	return out
+}
+
+func TestDNSCacheQTypeIsolation(t *testing.T) {
+	up := startDualFamilyUpstream(t, map[string]dualFamilyRecord{
+		"api.tunnel.example": {
+			a:    netip.MustParseAddr("10.191.0.10"),
+			aaaa: netip.MustParseAddr("fd00::10"),
+		},
+	}, 60)
+	cfg, eng := testEngine(t, up.Addr(), up.Addr())
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	clock := &fakeClock{now: time.Unix(1700000000, 0)}
+	srv.nowFn = clock.Now
+
+	ips, rcode, respID := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x1111)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.10" || respID != 0x1111 {
+		t.Fatalf("A query = (%v, %v, 0x%x), want 10.191.0.10 NOERROR", ips, rcode, respID)
+	}
+	if got := len(up.Queries()); got != 1 {
+		t.Fatalf("upstream after A = %d, want 1", got)
+	}
+
+	// AAAA must miss the cache (A reply must not poison AAAA) and go upstream.
+	ips, rcode, respID = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeAAAA, 0x2222)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::10" || respID != 0x2222 {
+		t.Fatalf("AAAA query = (%v, %v, 0x%x), want fd00::10 NOERROR", ips, rcode, respID)
+	}
+	qs := up.Queries()
+	if len(qs) != 2 || qs[0].qtype != dnsmessage.TypeA || qs[1].qtype != dnsmessage.TypeAAAA {
+		t.Fatalf("upstream queries = %+v, want A then AAAA", qs)
+	}
+	if st := srv.Stats(); st.CacheHits != 0 {
+		t.Errorf("CacheHits after A+AAAA misses = %d, want 0", st.CacheHits)
+	}
+
+	// Cached A reply still returns the IPv4 answer and the current query ID.
+	ips, rcode, respID = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x3333)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.10" || respID != 0x3333 {
+		t.Fatalf("cached A query = (%v, %v, 0x%x), want 10.191.0.10 NOERROR", ips, rcode, respID)
+	}
+
+	// Cached AAAA reply returns the IPv6 answer and is not overwritten by A.
+	ips, rcode, respID = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeAAAA, 0x4444)
+	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::10" || respID != 0x4444 {
+		t.Fatalf("cached AAAA query = (%v, %v, 0x%x), want fd00::10 NOERROR", ips, rcode, respID)
+	}
+	if got := len(up.Queries()); got != 2 {
+		t.Errorf("upstream after both cache hits = %d, want 2", got)
+	}
+	if st := srv.Stats(); st.CacheHits != 2 {
+		t.Errorf("CacheHits = %d, want 2", st.CacheHits)
+	}
+}

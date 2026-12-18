@@ -47,14 +47,34 @@ func (r *Runner) exec(name string, args ...string) error {
 }
 
 // SetAddress configures the interface address, the way wg-quick does on macOS:
-// the same address is given as the peer destination, and the CIDR length
-// becomes a hex netmask, which makes the kernel add the connected route.
+// for IPv4 the same address is given as the peer destination, and the CIDR
+// length becomes a hex netmask, which makes the kernel add the connected
+// route. IPv6 uses ifconfig's inet6 family with slash notation (or a bare
+// address when no prefix length is encoded: Bits()==0).
 func (r *Runner) SetAddress(iface string, addr netip.Prefix) error {
-	if !addr.Addr().Is4() {
-		return fmt.Errorf("interface address %s: only IPv4 is supported this round", addr)
+	if !addr.IsValid() {
+		return fmt.Errorf("interface address %s: invalid address", addr)
 	}
-	a := addr.Addr().String()
-	return r.exec("ifconfig", iface, "inet", a, a, "netmask", netmaskHex(addr.Bits()), "up")
+	ip := addr.Addr()
+	if ip.Is4() {
+		a := ip.String()
+		return r.exec("ifconfig", iface, "inet", a, a, "netmask", netmaskHex(addr.Bits()), "up")
+	}
+	if ip.Is6() {
+		return r.exec("ifconfig", iface, "inet6", ifconfigIPv6Address(addr), "up")
+	}
+	return fmt.Errorf("interface address %s: unsupported address family", addr)
+}
+
+// ifconfigIPv6Address renders the address operand for ifconfig inet6. macOS
+// accepts CIDR slash notation for inet6; a prefix with Bits()==0 is treated as
+// a bare address without a prefix length instead of emitting "/0".
+func ifconfigIPv6Address(addr netip.Prefix) string {
+	a := addr.Addr().WithZone("").String()
+	if addr.Bits() == 0 {
+		return a
+	}
+	return fmt.Sprintf("%s/%d", a, addr.Bits())
 }
 
 // AddRoute sends prefix through iface.

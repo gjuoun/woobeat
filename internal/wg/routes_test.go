@@ -43,13 +43,29 @@ func TestSetAddressCommand(t *testing.T) {
 	}
 }
 
-func TestSetAddressRejectsIPv6(t *testing.T) {
+func TestSetAddressIPv6Command(t *testing.T) {
 	rec := newRecorder()
-	if err := rec.runner().SetAddress("utun4", netip.MustParsePrefix("fd00::2/64")); err == nil {
-		t.Fatal("SetAddress(fd00::2/64) = nil, want an error this round")
+	if err := rec.runner().SetAddress("utun4", netip.MustParsePrefix("fd00::2/64")); err != nil {
+		t.Fatalf("SetAddress(fd00::2/64): %v", err)
 	}
-	if len(rec.cmds) != 0 {
-		t.Errorf("ran %v despite rejecting the address", rec.cmds)
+	want := [][]string{{"ifconfig", "utun4", "inet6", "fd00::2/64", "up"}}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
+	}
+	if !strings.Contains(rec.out.String(), "run: ifconfig utun4 inet6 fd00::2/64 up") {
+		t.Errorf("audit log = %q", rec.out.String())
+	}
+}
+
+func TestSetAddressIPv6BareAddress(t *testing.T) {
+	rec := newRecorder()
+	prefix := netip.PrefixFrom(netip.MustParseAddr("fd00::2"), 0)
+	if err := rec.runner().SetAddress("utun4", prefix); err != nil {
+		t.Fatalf("SetAddress(bare fd00::2): %v", err)
+	}
+	want := [][]string{{"ifconfig", "utun4", "inet6", "fd00::2", "up"}}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
 	}
 }
 
@@ -78,6 +94,25 @@ func TestRouteIPv6UsesPrefixForm(t *testing.T) {
 		t.Fatalf("AddRoute: %v", err)
 	}
 	want := [][]string{{"route", "-n", "add", "-inet6", "-net", "fd00:191::/64", "-interface", "utun4"}}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
+	}
+}
+
+func TestRouteIPv6HostAndDeleteCommands(t *testing.T) {
+	rec := newRecorder()
+	r := rec.runner()
+	prefix := netip.MustParsePrefix("2001:db8::1/128")
+	if err := r.AddRoute("utun4", prefix); err != nil {
+		t.Fatalf("AddRoute: %v", err)
+	}
+	if err := r.DeleteRoute("utun4", prefix); err != nil {
+		t.Fatalf("DeleteRoute: %v", err)
+	}
+	want := [][]string{
+		{"route", "-n", "add", "-inet6", "-net", "2001:db8::1/128", "-interface", "utun4"},
+		{"route", "-n", "delete", "-inet6", "-net", "2001:db8::1/128"},
+	}
 	if !reflect.DeepEqual(rec.cmds, want) {
 		t.Errorf("commands = %v, want %v", rec.cmds, want)
 	}

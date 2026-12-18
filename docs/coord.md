@@ -392,8 +392,10 @@ during migration.
 
 ## Boundaries (what this wave does not do)
 
-- **IPv4-only pool**: `coord.pool` and allocations are IPv4; there is no IPv6 pool
-  or IPv6 egress.
+- **Single-family pool**: `server.pool` is either an IPv4 or an IPv6 prefix (one
+  family per deployment); allocations, the server address and snapshot
+  `allowed_ip` values share that family. Dual-stack (two pools) is not
+  supported, and IPv6 egress/NAT remains out of scope.
 - **No hot route changes**: the tunnel-CIDR route installed at bring-up stays stable;
   snapshots do not add, delete or rewrite per-node routes.
 - **Peer isolation stays by default**: the server's existing peer-to-peer drop rules
