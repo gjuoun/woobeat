@@ -317,7 +317,7 @@ func (t *Tunnel) State(configPath string) State {
 	for _, p := range t.routes {
 		routes = append(routes, p.String())
 	}
-	return State{
+	st := State{
 		Interface:  t.iface,
 		Address:    t.conf.Addresses[0].String(),
 		Carrier:    string(t.Carrier()),
@@ -327,6 +327,11 @@ func (t *Tunnel) State(configPath string) State {
 		PID:        os.Getpid(),
 		StartedAt:  time.Now().UTC(),
 	}
+	if t.policy != nil && t.policy.routeLocalnetOrig != nil {
+		orig := *t.policy.routeLocalnetOrig
+		st.RouteLocalnetOrig = &orig
+	}
+	return st
 }
 
 // Close removes policy rules, routes, and destroys the active carrier interface.
@@ -360,7 +365,7 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 		return cleanupServerLeftovers(runner, state, writeIPForward, deleteServerLink)
 	}
 	cleanupPolicyLeftovers(runner, state.RouteTable)
-	return cleanupClientLeftovers(runner, state, deleteClientLink)
+	return cleanupClientLeftovers(runner, state, writeRouteLocalnet, deleteClientLink)
 }
 
 // deleteClientLink deletes the client interface via the ip command,

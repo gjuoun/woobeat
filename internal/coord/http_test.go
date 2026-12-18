@@ -599,9 +599,13 @@ func TestAdminEndpointsAuthAndList(t *testing.T) {
 		t.Fatalf("admin GET /v1/nodes: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var resp struct {
-		Nodes []w5bAdminNodeView `json:"nodes"`
+		Nodes   []w5bAdminNodeView `json:"nodes"`
+		Version int64              `json:"version"`
 	}
 	w3bDecodeJSON(t, rec.Body.Bytes(), &resp)
+	if resp.Version != fx.reg.Version() {
+		t.Fatalf("GET /v1/nodes version = %d, want registry version %d", resp.Version, fx.reg.Version())
+	}
 	if len(resp.Nodes) != 2 {
 		t.Fatalf("nodes = %+v, want 2 entries", resp.Nodes)
 	}
@@ -619,6 +623,31 @@ func TestAdminEndpointsAuthAndList(t *testing.T) {
 	}
 	if len(a.Endpoints) != 1 || a.Endpoints[0] != "203.0.113.7:51820" {
 		t.Errorf("node-a endpoints = %v, want stored [203.0.113.7:51820]", a.Endpoints)
+	}
+	// The body matches the documented shape {"nodes":[...],"version":N}.
+	want := fmt.Sprintf(`{"nodes":[{"name":"node-a","public_key":"pubkey-a","allowed_ip":"10.42.0.2","endpoints":["203.0.113.7:51820"]},{"name":"node-b","public_key":"pubkey-b","allowed_ip":"10.42.0.3","endpoints":[]}],"version":%d}`, fx.reg.Version())
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Fatalf("GET /v1/nodes body = %s, want %s", got, want)
+	}
+}
+
+// TestAdminNodesEmptyListCarriesVersion verifies GET /v1/nodes keeps
+// reporting the current version once every node has been removed.
+func TestAdminNodesEmptyListCarriesVersion(t *testing.T) {
+	fx := w5bNewAdminFixture(t, true)
+	for _, name := range []string{"node-a", "node-b"} {
+		rec := w3bRequest(t, fx.h, http.MethodDelete, "/v1/nodes/"+name, fx.adminToken, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("DELETE %s: status=%d body=%s", name, rec.Code, rec.Body.String())
+		}
+	}
+	rec := w3bRequest(t, fx.h, http.MethodGet, "/v1/nodes", fx.adminToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin GET /v1/nodes: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	want := fmt.Sprintf(`{"nodes":[],"version":%d}`, fx.reg.Version())
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Fatalf("GET /v1/nodes body = %s, want %s", got, want)
 	}
 }
 
@@ -663,6 +692,26 @@ func TestAdminDeleteNode(t *testing.T) {
 	w3bDecodeJSON(t, rec.Body.Bytes(), &snap)
 	if snap.Version != before+1 || w3bSnapshotHasNode(snap, "node-a", "pubkey-a") {
 		t.Fatalf("snapshot peer list = %+v (version %d), want no node-a at version %d", snap.Peers, snap.Version, before+1)
+	}
+
+	// A follow-up GET /v1/nodes reports the advanced version from the same
+	// source as the snapshot, and no longer lists node-a.
+	rec = w3bRequest(t, fx.h, http.MethodGet, "/v1/nodes", fx.adminToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin GET /v1/nodes after delete: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Nodes   []w5bAdminNodeView `json:"nodes"`
+		Version int64              `json:"version"`
+	}
+	w3bDecodeJSON(t, rec.Body.Bytes(), &list)
+	if list.Version != snap.Version || list.Version != fx.reg.Version() || list.Version <= before {
+		t.Fatalf("GET /v1/nodes version = %d, want advanced version %d (was %d)", list.Version, snap.Version, before)
+	}
+	for _, n := range list.Nodes {
+		if n.Name == "node-a" {
+			t.Fatalf("node-a still listed after delete: %+v", list.Nodes)
+		}
 	}
 
 	for _, path := range []string{"/v1/nodes/node-a", "/v1/nodes/nope"} {

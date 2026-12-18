@@ -32,11 +32,12 @@ type credRecord struct {
 }
 
 type registryState struct {
-	Version         int64        `json:"version"`
-	NextIP          string       `json:"next_ip"`
-	Nodes           []nodeRecord `json:"nodes"`
-	BootstrapHashes [][]byte     `json:"bootstrap_hashes"`
-	CredHashes      []credRecord `json:"cred_hashes"`
+	Version            int64        `json:"version"`
+	NextIP             string       `json:"next_ip"`
+	Nodes              []nodeRecord `json:"nodes"`
+	BootstrapHashes    [][]byte     `json:"bootstrap_hashes"`
+	CredHashes         []credRecord `json:"cred_hashes"`
+	SnapshotConfigHash string       `json:"snapshot_config_hash,omitempty"`
 }
 
 // Registry is the concurrency-safe coordination registry: node names,
@@ -205,7 +206,33 @@ func (r *Registry) loadState(data []byte) error {
 	r.bootstrapHashes = cloneHashes(st.BootstrapHashes)
 	r.creds = creds
 	r.invalidateSnapshotLocked()
+	// Snapshot-affecting config (direct-peers, expose-endpoints, server info)
+	// is not covered by registry mutations. If it changed since the state was
+	// saved, advance the version so the ETag changes and conditional pollers
+	// receive the new snapshot instead of a stale 304.
+	if st.SnapshotConfigHash != "" && st.SnapshotConfigHash != r.snapshotConfigHash() {
+		r.version = st.Version + 1
+		if err := r.persistState(r.stateLocked(r.version, r.nextIP, r.nodes, r.bootstrapHashes, r.creds)); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// snapshotConfigHash fingerprints the coordinator config fields that appear in
+// snapshots without being tied to a registry mutation.
+func (r *Registry) snapshotConfigHash() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "direct=%t;expose=%t;endpoint=%s;public_key=%s;tunnel_addr=%s;pool=%s;dns_suffix=%s",
+		r.cfg.DirectPeers,
+		r.cfg.ExposeEndpoints,
+		r.serverInfo.Endpoint,
+		r.serverInfo.PublicKey,
+		r.serverInfo.TunnelAddr,
+		r.serverInfo.Pool,
+		r.serverInfo.DNSSuffix,
+	)
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func (r *Registry) stateLocked(version int64, nextIP netip.Addr, nodes []nodeRecord, bootstrap [][]byte, creds map[string][]byte) registryState {
@@ -225,11 +252,12 @@ func (r *Registry) stateLocked(version int64, nextIP netip.Addr, nodes []nodeRec
 		bootstrap = [][]byte{}
 	}
 	return registryState{
-		Version:         version,
-		NextIP:          nextIP.String(),
-		Nodes:           nodes,
-		BootstrapHashes: bootstrap,
-		CredHashes:      credRecords,
+		Version:            version,
+		NextIP:             nextIP.String(),
+		Nodes:              nodes,
+		BootstrapHashes:    bootstrap,
+		CredHashes:         credRecords,
+		SnapshotConfigHash: r.snapshotConfigHash(),
 	}
 }
 

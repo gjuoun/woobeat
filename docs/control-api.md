@@ -112,7 +112,7 @@ Missing or wrong admin token → `401` `{"error":"unauthorized"}`.
 - Response `200`:
 
 ```json
-{"version":7,"nodes":[{"name":"alice","public_key":"<base64-public-key>","allowed_ip":"10.191.0.2/32","endpoints":["192.168.1.21:51820"]}]}
+{"nodes":[{"name":"alice","public_key":"<base64-public-key>","allowed_ip":"10.191.0.2/32","endpoints":["192.168.1.21:51820"]}],"version":7}
 ```
 
   `nodes` carries the registered nodes with their allocated `/32` (`allowed_ip`);
