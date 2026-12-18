@@ -386,6 +386,9 @@ type CoordinatorConfig struct {
 	DirectPeers bool
 }
 
+// RelayPair is an unordered pair of normalized node names (A < B).
+type RelayPair struct{ A, B string }
+
 // CoordConfig carries the fields a server coordinator listener uses.
 type CoordConfig struct {
 	Listen              string
@@ -400,6 +403,10 @@ type CoordConfig struct {
 	// DirectPeers authorizes clients to establish direct connections;
 	// snapshots carry DirectPeers=true only when this is enabled.
 	DirectPeers bool
+	// RelayPairs is an unordered node-name pair whitelist for hub relay
+	// between clients through this server. Empty (the default) disables
+	// hub relay: no client-to-client forwarding is allowed.
+	RelayPairs []RelayPair
 }
 
 // RuleAction is what a matched rule does with the traffic.
