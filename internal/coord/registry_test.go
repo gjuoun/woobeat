@@ -674,6 +674,53 @@ func TestNodeEndpointsExposeAndPersistence(t *testing.T) {
 	}
 }
 
+// TestPersistenceConfigChangeAdvancesVersion pins that a restart with a
+// changed snapshot-affecting coordinator config (e.g. direct-peers flipped)
+// advances the snapshot version so conditional pollers do not keep a stale
+// ETag/snapshot.
+func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	cfg.ExposeEndpoints = true
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if r.Version() != 1 || r.ETag() != "\"v1\"" {
+		t.Fatalf("initial version/etag = %d/%s, want 1/\"v1\"", r.Version(), r.ETag())
+	}
+
+	// Same config reload: version unchanged.
+	rSame, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload same cfg: %v", err)
+	}
+	if rSame.Version() != 1 || rSame.Snapshot().DirectPeers {
+		t.Fatalf("same-cfg reload version/direct = %d/%v, want 1/false", rSame.Version(), rSame.Snapshot().DirectPeers)
+	}
+
+	// Flip direct-peers: snapshot content changes, so version and ETag advance.
+	cfg.DirectPeers = true
+	rFlip, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload flipped cfg: %v", err)
+	}
+	if rFlip.Version() != 2 || rFlip.ETag() != "\"v2\"" {
+		t.Fatalf("flipped reload version/etag = %d/%s, want 2/\"v2\"", rFlip.Version(), rFlip.ETag())
+	}
+	if !rFlip.Snapshot().DirectPeers {
+		t.Fatal("flipped snapshot direct_peers = false, want true")
+	}
+	// Persisted state remembers the new config: a second reload stays at v2.
+	rFlip2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("second reload flipped cfg: %v", err)
+	}
+	if rFlip2.Version() != 2 {
+		t.Fatalf("second flipped reload version = %d, want 2 (idempotent)", rFlip2.Version())
+	}
+}
+
 func TestLoadOldStateWithoutEndpoints(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	cfg.ExposeEndpoints = true
