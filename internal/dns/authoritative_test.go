@@ -518,3 +518,120 @@ func TestServerTCFallsBackToTCP(t *testing.T) {
 		t.Fatalf("upstream TCP queries = %v, want [api.tunnel.example]", got)
 	}
 }
+
+func TestAuthoritativePeerIPv6Records(t *testing.T) {
+	peers := []config.Peer{
+		{
+			Name:       "v6",
+			AllowedIPs: config.PrefixList{netip.MustParsePrefix("fd00::9/128")},
+		},
+		{
+			// First-prefix extraction is the current design: the v4 prefix wins
+			// and the v6 prefix is ignored for records (but kept in sources).
+			Name: "dualv4first",
+			AllowedIPs: config.PrefixList{
+				netip.MustParsePrefix("10.191.0.2/32"),
+				netip.MustParsePrefix("fd00::2/128"),
+			},
+		},
+		{
+			Name: "dualv6first",
+			AllowedIPs: config.PrefixList{
+				netip.MustParsePrefix("fd00::3/128"),
+				netip.MustParsePrefix("10.191.0.3/32"),
+			},
+		},
+	}
+
+	recs := AuthoritativeRecordsFromPeers(peers)
+	if len(recs) != 3 {
+		t.Fatalf("records = %v, want 3 entries", recs)
+	}
+	for name, want := range map[string]string{
+		"v6":          "fd00::9",
+		"dualv4first": "10.191.0.2",
+		"dualv6first": "fd00::3",
+	} {
+		got, ok := recs[name]
+		if !ok || got.String() != want {
+			t.Errorf("record[%q] = %v (ok=%v), want %s", name, got, ok, want)
+		}
+	}
+
+	sources := SourcesFromPeers(peers)
+	wantSources := []string{
+		"fd00::9/128",
+		"10.191.0.2/32",
+		"fd00::2/128",
+		"fd00::3/128",
+		"10.191.0.3/32",
+	}
+	if len(sources) != len(wantSources) {
+		t.Fatalf("sources = %v, want %v", sources, wantSources)
+	}
+	for i, w := range wantSources {
+		if sources[i].String() != w {
+			t.Errorf("sources[%d] = %v, want %s", i, sources[i], w)
+		}
+	}
+	if !sourceAllowed(netip.MustParseAddr("fd00::9"), sources) {
+		t.Error("sourceAllowed(fd00::9) = false, want true")
+	}
+	if !sourceAllowed(netip.MustParseAddr("fd00::2"), sources) {
+		t.Error("sourceAllowed(fd00::2) = false, want true")
+	}
+	if sourceAllowed(netip.MustParseAddr("fd00::8"), sources) {
+		t.Error("sourceAllowed(fd00::8) = true, want false")
+	}
+	if !sourceAllowed(netip.MustParseAddr("10.191.0.3"), sources) {
+		t.Error("sourceAllowed(10.191.0.3) = false, want true")
+	}
+
+	allowed := append(append([]netip.Prefix(nil), sources...), netip.MustParsePrefix("127.0.0.1/32"))
+	srv, err := NewAuthoritativeServer(AuthoritativeOptions{
+		Listen:         "127.0.0.1:0",
+		Suffix:         "woobeat",
+		Records:        recs,
+		AllowedSources: allowed,
+		Timeout:        500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthoritativeServer: %v", err)
+	}
+	defer srv.Close()
+
+	// IPv6 peer record answers AAAA and yields NODATA for A.
+	ips, rcode, err := authQueryUDP(t, srv.ListenAddr(), "v6.woobeat", dnsmessage.TypeAAAA, 2*time.Second)
+	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::9" {
+		t.Fatalf("v6.woobeat AAAA = (%v, %v, %v), want fd00::9 NOERROR", ips, rcode, err)
+	}
+	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "v6.woobeat", dnsmessage.TypeA, 2*time.Second)
+	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
+		t.Fatalf("v6.woobeat A = (%v, %v, %v), want empty NOERROR", ips, rcode, err)
+	}
+
+	// dualv4first resolves the first prefix (v4): A answers, AAAA is NODATA.
+	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "dualv4first.woobeat", dnsmessage.TypeA, 2*time.Second)
+	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.2" {
+		t.Fatalf("dualv4first.woobeat A = (%v, %v, %v), want 10.191.0.2 NOERROR", ips, rcode, err)
+	}
+	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "dualv4first.woobeat", dnsmessage.TypeAAAA, 2*time.Second)
+	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
+		t.Fatalf("dualv4first.woobeat AAAA = (%v, %v, %v), want empty NOERROR", ips, rcode, err)
+	}
+
+	// dualv6first resolves the first prefix (v6): AAAA answers, A is NODATA.
+	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "dualv6first.woobeat", dnsmessage.TypeAAAA, 2*time.Second)
+	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::3" {
+		t.Fatalf("dualv6first.woobeat AAAA = (%v, %v, %v), want fd00::3 NOERROR", ips, rcode, err)
+	}
+	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "dualv6first.woobeat", dnsmessage.TypeA, 2*time.Second)
+	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
+		t.Fatalf("dualv6first.woobeat A = (%v, %v, %v), want empty NOERROR", ips, rcode, err)
+	}
+
+	st := srv.Stats()
+	if st.Hits != 6 || st.NXDomain != 0 || st.Forwarded != 0 || st.Rejected != 0 || st.Errors != 0 {
+		t.Errorf("Stats = %+v, want Hits=6 only", st)
+	}
+}
