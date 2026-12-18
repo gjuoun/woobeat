@@ -1,0 +1,38 @@
+== env ==
+kernel_wireguard=available
+== keys ==
+a_pub=7wJlwtHAf5b5qPfxzl7yrTBVSMzLhq06DOHybkStLnI=
+b_pub=LivYVyreuuSgMdby5KETIt5h0R/hWklWYM7k/PMNYkA=
+== topology ==
+outer_ping_pre=ok
+outer_ping_alias_pre=ok
+== configs (static) ==
+pids a=393 b=394
+--- upA.log ---
+--- upB.log ---
+carrierA=kernel
+carrierB=kernel
+== initial handshake + ping ==
+ping_initial=1
+--- wg show A (initial) ---
+--- wg show B (initial) ---
+hs_a_pre=1797573280
+== break old endpoint (delete B primary outer addr) ==
+outer_ping_alias_after_break=ok
+--- wg show A (broken) ---
+== phase1: hot update in A -> 10.77.0.22:51832 ==
+path=wgctrl ConfigureDevice UpdateOnly+ReplaceAllowedIPs (kernelPeerConfigs shape via carrier.UpdatePeers)
+ConfigureDevice(UpdateOnly, endpoint=10.77.0.22:51832) ok
+readback endpoint=10.77.0.22:51832 last_handshake=2026-12-18T05:54:40Z
+--- wg show A (after hotupdate) ---
+endpoint_a_after=10.77.0.22:51832
+ping_phase1=1
+hs_a_phase1=1797573280
+== phase2: restart B (fresh device); fresh handshake to hot-updated endpoint ==
+ping_phase2=1
+hs_a_phase2=1797573292 hs_a_pre=1797573280
+--- wg show A (final) ---
+--- wg show B (final) ---
+endpoint_a_final=10.77.0.22:51832
+hs_a_final=
+VERDICT PASS
