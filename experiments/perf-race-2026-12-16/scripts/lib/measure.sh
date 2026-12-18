@@ -121,6 +121,29 @@ leg_overflow_snapshot() { # $1=tag
   } > "$raw/overflow-$tag.txt" 2>/dev/null || true
 }
 
+# ---- drain counters (from labctl status and/or stats JSON) ----------------------
+# M3: if /debug/woobeat/stats is reachable (--pprof), extract drain-related keys
+# from the JSON; always also grep labctl status verbatim. Never fails.
+leg_drain_snapshot() { # $1=tag
+  local tag=$1 raw=$RUN_DIR_RAW
+  {
+    echo "# tag=$tag drain counters (diagnostic)"
+    if [ "${PPROF_ENABLED:-0}" = "1" ] && command -v pprof_fetch >/dev/null 2>&1; then
+      local sj
+      sj=$(pprof_fetch /debug/woobeat/stats 5 2>/dev/null || true)
+      if [ -n "$sj" ]; then
+        printf '%s\n' "$sj" | grep -iE 'drain' || echo "stats: no drain field"
+      else
+        echo "stats: unavailable (pprof endpoint did not answer)"
+      fi
+    else
+      echo "stats: disabled (run with --pprof to read /debug/woobeat/stats)"
+    fi
+    echo "## labctl status grep drain"
+    grep -i 'drain' "$raw/status-$tag.txt" 2>/dev/null || echo "status: no drain field"
+  } > "$raw/drain-$tag.txt" 2>/dev/null || true
+}
+
 # ---- per-leg policy/fwmark snapshots ----------------------------------------------
 leg_snapshots() { # $1=tag prefix
   local tag=$1 raw=$RUN_DIR_RAW
@@ -130,4 +153,5 @@ leg_snapshots() { # $1=tag prefix
   leg_fwmark_snapshot "$tag" "$raw/fwmark-$tag.txt"
   leg_offload_snapshot "$tag"
   leg_overflow_snapshot "$tag"
+  leg_drain_snapshot "$tag"
 }

@@ -512,6 +512,7 @@ func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
 }
 
 func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overflow *rxOverflowTracker, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
+	statBindRxBatches.Add(1)
 	msgs := b.rxMsgsPool.Get().(*[]ipv6.Message)
 	for i := range bufs {
 		(*msgs)[i].Buffers[0] = bufs[i]
@@ -539,6 +540,9 @@ func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overfl
 			return 0, err
 		}
 		observeRXQOverflows((*msgs)[:numMsgs], overflow)
+	}
+	if numMsgs > 0 {
+		statBindRxPackets.Add(uint64(numMsgs))
 	}
 	// conn.Endpoint values escape ReceiveFunc: wireguard-go stores them on
 	// peers and inbound elements, so a synchronous free pool is unsafe. Use a
@@ -638,6 +642,7 @@ func (b *linuxBind) ensureConnected4(target netip.AddrPort) bool {
 
 // Send writes bufs to endpoint, using GSO when available and the connected UDPv4 fast path when enabled.
 func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
+	statBindTxCalls.Add(1)
 	ep, ok := endpoint.(*linuxEndpoint)
 	if !ok {
 		return conn.ErrWrongEndpointType
@@ -696,6 +701,9 @@ retry:
 	if offload {
 		n := coalesceMessagesIovec(dstAddr, ep, bufs, *msgs)
 		err = writeBatchAll(bw, (*msgs)[:n])
+		if err == nil && n < len(bufs) {
+			statBindTxGSO.Add(1)
+		}
 		if err != nil && offload && errShouldDisableUDPGSO(err) {
 			offload = false
 			b.mu.Lock()
@@ -722,6 +730,9 @@ retry:
 	b.putSendMessagesUsed(msgs, usedMsgs)
 	if retried {
 		return conn.ErrUDPGSODisabled{}
+	}
+	if err == nil {
+		statBindTxPackets.Add(uint64(len(bufs)))
 	}
 	return err
 }
@@ -818,9 +829,11 @@ func finishGSOBatch(msg *ipv6.Message, gsoSize, dgramCnt int, shortTail, avoidEq
 }
 
 func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err error) {
+	var groSegments uint64
 	for i := firstMsgAt; i < len(msgs); i++ {
 		msg := &msgs[i]
 		if msg.N == 0 {
+			addBindRxGROSplits(groSegments)
 			return n, err
 		}
 		var (
@@ -831,14 +844,17 @@ func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err err
 		)
 		gsoSize, err = getGSOSize(msg.OOB[:msg.NN])
 		if err != nil {
+			addBindRxGROSplits(groSegments)
 			return n, err
 		}
 		if gsoSize > 0 {
 			numToSplit = (msg.N + gsoSize - 1) / gsoSize
+			groSegments += uint64(numToSplit) //nolint:gosec // G115: positive segment count bounded by the 64 KiB packet size
 			end = gsoSize
 		}
 		for j := 0; j < numToSplit; j++ {
 			if n > i {
+				addBindRxGROSplits(groSegments)
 				return n, errors.New("splitting coalesced packet resulted in overflow")
 			}
 			copied := copy(msgs[n].Buffers[0], msg.Buffers[0][start:end])
@@ -855,7 +871,14 @@ func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err err
 			msg.N = 0
 		}
 	}
+	addBindRxGROSplits(groSegments)
 	return n, nil
+}
+
+func addBindRxGROSplits(segments uint64) {
+	if segments > 0 {
+		statBindRxGROSplits.Add(segments)
+	}
 }
 
 func getGSOSize(control []byte) (int, error) {

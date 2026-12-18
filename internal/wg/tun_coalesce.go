@@ -163,6 +163,18 @@ func (c *coalescingTUN) noteRead(total int) {
 
 // Read performs a blocking read on the wrapped device, then drains additional queued packets according to the coalescing policy.
 func (c *coalescingTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	statTUNReadCalls.Add(1)
+	n, err := c.read(bufs, sizes, offset)
+	if n > 0 {
+		statTUNReadSlots.Add(uint64(n))
+		if n == len(bufs) {
+			statTUNReadBatchesFull.Add(1)
+		}
+	}
+	return n, err
+}
+
+func (c *coalescingTUN) read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	if len(bufs) == 0 {
 		return 0, nil
 	}

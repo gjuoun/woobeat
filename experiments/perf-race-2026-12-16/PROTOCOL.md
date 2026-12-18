@@ -12,10 +12,11 @@ scripts/perf-race.sh --check-env          # environment self-check only, no perf
 ```
 
 Suites: `kernel-policy` (L1), `userspace-bind` (L2), `userspace-tun` (L3),
-`dns` (L4), `server-coord` (L5), `final`. Options: `--base-dir` /
-`--base-bin` (baseline; omitted = pure A/A), `--mtu`, `--streams`,
-`--rules`, `--legs`, `--udp-sizes`, `--udp-rate-m`, `--cache`,
-`--proto`, `--peers`, `--native-fwmark` (default `0x51820`),
+`dns` (L4), `server-coord` (L5), `final`, `m3-knobs` (DIAGNOSTIC /
+attribution only). Options: `--base-dir` / `--base-bin` (baseline;
+omitted = pure A/A), `--mtu`, `--streams`, `--rules`, `--legs`,
+`--udp-sizes`, `--udp-rate-m`, `--cache`, `--proto`, `--peers`,
+`--native-fwmark` (default `0x51820`), `--pprof`, `--pprof-addr`,
 `--evidence-root`.
 
 Exit codes: 0 pass · 1 gate FAIL / run error · 2 usage · 3 internal · 4 blocked
@@ -129,3 +130,91 @@ bash experiments/perf-race-2026-12-16/scripts/perf-race.sh \
   `experiments/perf-race-2026-12-16/<LANE-DIR>/<run-id>/`; M1 evidence is
   never overwritten. Bench execution stays orchestrator-serial under
   `.perf-race.lock`.
+
+## M3 harness additions (2026-12-18, W1 lane H)
+
+### pprof / stats attribution mode (opt-in, default off)
+
+pprof/stats capture is **attribution-only** and must be run separately from
+gate runs. HTTP profiling and per-request stats sampling add CPU/GC/syscall
+overhead to the measured process, so throughput numbers from a pprof-mode run
+are **never gate evidence** (no 95% / lane verdicts from pprof runs; do not
+mix them with gate-run numbers; re-run without `--pprof` for gates).
+
+- Enable: `--pprof` or `PERF_PPROF=1` (default off). Address:
+  `--pprof-addr 127.0.0.1:<port>` or `PERF_PPROF_ADDR` (default
+  `127.0.0.1:6060`). CPU profile length: `PERF_PPROF_SECS` (default
+  `IPERF_SECS`, so it matches the iperf window and never runs longer).
+- Injection: for labctl legs (`koff`/`kon`/`wu`/`wu-base`, and
+  `aa-*` forms) `leg_start` passes `-e WOOBEAT_PPROF_ADDR=<addr>` to
+  `docker exec -d`. `knat` is native kernel WireGuard (`wgcli`), has no
+  labctl process, and gets a `pprof/knat/na-<tag>.txt` note (`pprof=n/a`).
+  (dns/server-coord leg start paths are unchanged in this lane.)
+- Capture (container `python3 /root/h/httpget.py`, with curl/wget fallback
+  because the image does not guarantee curl; helpers are copied to `/root/h/`):
+  - before warmup and after the last iperf rep of each leg turn:
+    `GET /debug/woobeat/stats` -> `pprof/<leg>/stats-{pre,post}-<tag>.json`;
+    `/debug/pprof/goroutine?debug=1` ->
+    `goroutine-{pre,post}-<tag>.txt`;
+    `/debug/pprof/heap` and `/debug/pprof/allocs` ->
+    `heap-*.pprof` / `allocs-*.pprof` plus `*-top.txt` rendered on the
+    host with `go tool pprof -top -nodecount=40` (missing `go` records
+    `go tool pprof: unavailable`; text is still kept).
+  - during the final iperf rep of each leg turn:
+    `GET /debug/pprof/profile?seconds=$PPROF_SECS` ->
+    `pprof/<leg>/cpu-<tag>.pprof` + `cpu-<tag>-top.txt`.
+  - endpoints that do not answer are recorded as `unavailable: GET ...`
+    (never fail the run); artifacts live under `<run-dir>/pprof/<leg>/`
+    (raw diagnostic subdirectory, not a gate input).
+- `summary.json` / `manifest.json` record `pprof.enabled`,
+  `pprof.addr`, the full `pprof.files` list, and `stats_counters`
+  (selected keys matching `drain|overflow|rx_?queue|gro|gso` extracted from
+  `stats-*.json`).
+- Stats schema: see `docs/observability.md` (W1 obs lane product contract;
+  `WOOBEAT_PPROF_ADDR=127.0.0.1:<port>` enables pprof+stats, default off).
+  The harness stores stats JSON verbatim and only pulls drain/overflow/
+  rxqueue/GRO/GSO keys for attribution.
+- Read a profile: `go tool pprof -top pprof/<leg>/cpu-<tag>.pprof`
+  (also `heap-*`, `allocs-*`); `go tool pprof -http=:8080 <profile>` for
+  the browser view. Goroutine text is already human-readable
+  (`goroutine-*.txt`).
+
+### env knob matrix suite (`--suite m3-knobs`, DIAGNOSTIC)
+
+`--suite m3-knobs` is an attribution/diagnostic suite, **not a product gate**.
+It runs the same-round Latin-square protocol over:
+
+- `WOOBEAT_TUN_DRAIN` in `16,64,128`
+- `WOOBEAT_UDP_GRO` in `0,1`
+- `WOOBEAT_UDP_GSO` in `0,1`
+
+for each MTU/stream cell (default `--mtu 1420,8920 --streams p1,p4` yields
+`m1420-p1`, `m1420-p4`, `m8920-p1`; 8920-p4 stays skipped unless
+`PERF_JUMBO_P4=1`). Cell ids encode the knobs as
+`m<mtu>-p<streams>-kd<drain>-gro<gro>-gso<gso>` (default 36 cells); default
+legs are `wu-base wu knat aa-wu-base` with `--legs` override. Knob env
+flags are injected on woobeat userspace legs only; `knat` is the unaffected
+native reference.
+
+```bash
+bash experiments/perf-race-2026-12-16/scripts/perf-race.sh \
+  --lane L3 --suite m3-knobs --repo "$CAND_WORKTREE" \
+  --base-dir "$BASE_WORKTREE" --evidence-root experiments/perf-race-2026-12-16 \
+  [--pprof] [--mtu 1420,8920] [--streams p1,p4] [--legs wu,knat]
+```
+
+- Explicit baseline requirement and A/A warning still apply
+  (`--base-dir` or `--base-bin`; omitted keeps
+  `base=cand (A/A only)` warning + `env.txt base_mode` marker).
+- `summarize.py` emits **no 95%/lane/L4/L5 gates** for this suite:
+  `gates=[]`, `overall=DIAGNOSTIC`, `gate_mode=diagnostic`, exit 0.
+  `REPORT.md` gets the DIAGNOSTIC attribution table (`cell x leg`
+  medians, min/max, cpu_s/GiB, relative to `kd16-gro0-gso0` per param/leg)
+  and `summary.json` stores rows under `attribution`. Existing suites'
+  gate logic/thresholds are unchanged.
+- Per-leg snapshots are the same M2 set plus drain:
+  `raw/offload-<tag>.txt`, `raw/offload-gro-<tag>.txt`,
+  `raw/status-<tag>.txt`, `raw/overflow-<tag>.txt`, and
+  `raw/drain-<tag>.txt` (grep of `labctl status`; when `--pprof` is on,
+  also drain keys from `/debug/woobeat/stats` JSON). Missing tools/fields
+  record `unavailable`/`n/a` and never fail the run.

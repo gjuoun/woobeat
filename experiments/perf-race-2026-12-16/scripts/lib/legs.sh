@@ -149,19 +149,38 @@ resolve_leg() { # echoes "type|binary|rules_n" for a leg id
   esac
 }
 
+# Env flags for docker exec -d (values are controlled numbers / host:port).
+# pprof is injected for every labctl leg; knobs apply to woobeat userspace only.
+leg_pprof_env_flags() { # $1=leg
+  local spec type
+  spec=$(resolve_leg "$1"); type=${spec%%|*}
+  if [ "${PPROF_ENABLED:-0}" = "1" ] && [ "$type" != "knat" ] && [ "$type" != "unknown" ]; then
+    printf ' -e WOOBEAT_PPROF_ADDR=%s' "$PPROF_ADDR"
+  fi
+  return 0
+}
+leg_knob_env_flags() {
+  if [ -n "${LEG_KNOB_DRAIN:-}" ]; then printf ' -e WOOBEAT_TUN_DRAIN=%s' "$LEG_KNOB_DRAIN"; fi
+  if [ -n "${LEG_KNOB_GRO:-}" ]; then printf ' -e WOOBEAT_UDP_GRO=%s' "$LEG_KNOB_GRO"; fi
+  if [ -n "${LEG_KNOB_GSO:-}" ]; then printf ' -e WOOBEAT_UDP_GSO=%s' "$LEG_KNOB_GSO"; fi
+  return 0
+}
+
 leg_start() { # $1=leg_id $2=wg_mtu ; sets LEG_PROC
-  local leg=$1 mtu=$2 spec type bin rules_n rest
+  local leg=$1 mtu=$2 spec type bin rules_n rest env_flags
   spec=$(resolve_leg "$leg"); type=${spec%%|*}; rest=${spec#*|}; bin=${rest%%|*}; rules_n=${rest##*|}
   LEG_PROC=""
   case "$type" in
     koff|kon)
       gen_lab_yaml kernel "$mtu" "$rules_n"
-      docker exec -d "$CT" sh -c "/root/m/labctl-cand up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
+      env_flags=$(leg_pprof_env_flags "$leg")
+      docker exec -d $env_flags "$CT" sh -c "/root/m/labctl-cand up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
       LEG_PROC="labctl-cand"
       ;;
     wu)
       gen_lab_yaml userspace "$mtu" 0
-      docker exec -d "$CT" sh -c "/root/m/labctl-$bin up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
+      env_flags="$(leg_pprof_env_flags "$leg")$(leg_knob_env_flags)"
+      docker exec -d $env_flags "$CT" sh -c "/root/m/labctl-$bin up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
       LEG_PROC="labctl-$bin"
       ;;
     knat)

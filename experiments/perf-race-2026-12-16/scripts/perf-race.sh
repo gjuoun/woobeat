@@ -8,7 +8,7 @@
 #   perf-race.sh --check-env
 #
 # Suites: kernel-policy (L1) | userspace-bind (L2) | userspace-tun (L3) |
-#         dns (L4) | server-coord (L5) | final
+#         dns (L4) | server-coord (L5) | final | m3-knobs (DIAGNOSTIC/attribution)
 #
 # Options:
 #   --repo PATH          candidate worktree to build labctl from (required for runs)
@@ -25,7 +25,14 @@
 #   --proto udp,tcp      dns transports
 #   --peers 1,10,100     server-coord peer counts
 #   --native-fwmark HEX  fwmark applied to the native kernel leg (default 0x51820)
+#   --pprof              enable pprof+stats attribution capture (default off; never gate evidence)
+#   --pprof-addr HOST:PORT  WOOBEAT_PPROF_ADDR value (default 127.0.0.1:6060)
 #   --check-env          environment self-check only; no perf numbers
+#
+# M3 env knob suite: --lane L3 --suite m3-knobs runs
+#   WOOBEAT_TUN_DRAIN (16,64,128) x WOOBEAT_UDP_GRO (0,1) x WOOBEAT_UDP_GSO (0,1)
+#   as DIAGNOSTIC/attribution only (no 95% gates). Explicit --base-dir/--base-bin
+#   remains required for M3 lane evidence; omit only for A/A (warning printed).
 #
 # Exit codes: 0 pass | 1 gate FAIL or run error | 2 usage | 3 lock/env internal |
 #             4 blocked env | 9 bench lock contended.
@@ -51,9 +58,12 @@ IPERF_SECS=${PERF_IPERF_SECS:-10}
 WARMUP_SECS=${PERF_WARMUP_SECS:-5}
 COOLDOWN_SECS=${PERF_COOLDOWN_SECS:-2}
 PING_COUNT=${PERF_PING_COUNT:-200}
+PPROF_ENABLED=${PERF_PPROF:-0}
+PPROF_ADDR=${PERF_PPROF_ADDR:-127.0.0.1:6060}
+PPROF_SECS=${PERF_PPROF_SECS:-}
 LOCK_FILE="$EVIDENCE_BASE/.perf-race.lock"
 
-usage() { sed -n '2,40p' "$0"; exit ${1:-0}; }
+usage() { awk 'NR==1{next} /^#/{print; next} {exit}' "$0"; exit ${1:-0}; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -73,6 +83,8 @@ while [ $# -gt 0 ]; do
     --proto) PROTOS=$2; shift 2 ;;
     --peers) PEERS=$2; shift 2 ;;
     --native-fwmark) NATIVE_FWMARK=$2; shift 2 ;;
+    --pprof) PPROF_ENABLED=1; shift ;;
+    --pprof-addr) PPROF_ADDR=$2; shift 2 ;;
     --check-env) CHECK_ENV=1; shift ;;
     --base-sha) shift 2 ;;              # accepted for plan-CLI compat; recorded via repo dir
     --coord-nodes) shift 2 ;;           # accepted; coord snapshot cells are blocked-manual
@@ -84,9 +96,16 @@ done
 EVIDENCE_ROOT=$(cd "$EVIDENCE_ROOT" 2>/dev/null && pwd || echo "$EVIDENCE_ROOT")
 LOCK_FILE="$EVIDENCE_BASE/.perf-race.lock"
 
+case "$PPROF_ENABLED" in
+  1|true|yes|on) PPROF_ENABLED=1 ;;
+  *) PPROF_ENABLED=0 ;;
+esac
+[ -n "$PPROF_SECS" ] || PPROF_SECS=$IPERF_SECS
+
 . "$SCRIPT_DIR/lib/common.sh"
 . "$SCRIPT_DIR/lib/legs.sh"
 . "$SCRIPT_DIR/lib/measure.sh"
+. "$SCRIPT_DIR/lib/pprof.sh"
 . "$SCRIPT_DIR/lib/suites.sh"
 
 check_evidence_root "$EVIDENCE_ROOT"
@@ -160,7 +179,7 @@ REPO=$(cd "$REPO" && pwd)
 if [ -n "$BASE_DIR" ]; then BASE_DIR=$(cd "$BASE_DIR" && pwd); fi
 
 case "$LANE:$SUITE" in
-  L1:kernel-policy|L2:userspace-bind|L3:userspace-tun|L4:dns|L5:server-coord|final:*) ;;
+  L1:kernel-policy|L2:userspace-bind|L3:userspace-tun|L4:dns|L5:server-coord|final:*|*:m3-knobs) ;;
   *) log "WARN: unusual lane/suite pair $LANE:$SUITE (continuing)" ;;
 esac
 
@@ -219,6 +238,9 @@ HOST_LOAD_PRE=$(loadavg)
   echo "streams=$STREAMS"
   echo "reverse_cells=${PERF_REVERSE:-0}"
   echo "udp_jumbo=${PERF_UDP_JUMBO:-0}"
+  echo "pprof=$PPROF_ENABLED"
+  echo "pprof_addr=$PPROF_ADDR"
+  echo "pprof_secs=$PPROF_SECS"
   echo "rules=$RULES"
   echo "iperf_runs=$IPERF_RUNS"
   echo "iperf_secs=$IPERF_SECS"
@@ -294,6 +316,11 @@ case "$SUITE" in
     run_cells ;;
   userspace-bind|userspace-tun)
     suite_userspace_common
+    [ -n "$LEGS_ARG" ] && { LEGS=(); read -ra LEGS <<< "$(echo "$LEGS_ARG" | tr ',' ' ')"; }
+    setup_topology 1500 1420
+    run_cells ;;
+  m3-knobs)
+    suite_m3_knobs
     [ -n "$LEGS_ARG" ] && { LEGS=(); read -ra LEGS <<< "$(echo "$LEGS_ARG" | tr ',' ' ')"; }
     setup_topology 1500 1420
     run_cells ;;
