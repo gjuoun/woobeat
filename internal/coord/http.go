@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -27,6 +28,10 @@ import (
 // HandlerOptions configures the coordination HTTP handler.
 type HandlerOptions struct {
 	OnChange func(Snapshot)
+	// AdminTokenHashes holds sha256 hashes of administrator tokens for the
+	// /v1/nodes management endpoints. Empty means administration is not
+	// configured and those endpoints respond 404.
+	AdminTokenHashes [][]byte
 }
 
 type handler struct {
@@ -73,7 +78,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleEndpoints(w, r)
+	case "/v1/nodes":
+		h.handleAdminNodes(w, r)
 	default:
+		if strings.HasPrefix(r.URL.Path, "/v1/nodes/") {
+			h.handleAdminDeleteNode(w, r)
+			return
+		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	}
 }
@@ -195,6 +206,116 @@ func (h *handler) handleEndpoints(w http.ResponseWriter, r *http.Request) {
 	}{Updated: updated, Version: h.reg.Version()})
 }
 
+type adminNodeView struct {
+	Name      string   `json:"name"`
+	PublicKey string   `json:"public_key"`
+	AllowedIP string   `json:"allowed_ip"`
+	Endpoints []string `json:"endpoints"`
+}
+
+type adminNodesResponse struct {
+	Nodes []adminNodeView `json:"nodes"`
+}
+
+type adminDeleteResponse struct {
+	Removed bool  `json:"removed"`
+	Version int64 `json:"version"`
+}
+
+// adminConfigured reports whether any administrator token hash is set.
+// Without one the management endpoints answer 404 so their existence is
+// not exposed.
+func (h *handler) adminConfigured() bool {
+	for _, ah := range h.opts.AdminTokenHashes {
+		if len(ah) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *handler) authenticateAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if !h.adminConfigured() {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return false
+	}
+	token, ok := bearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return false
+	}
+	sum := sha256.Sum256([]byte(token))
+	matched := false
+	for _, ah := range h.opts.AdminTokenHashes {
+		if len(ah) == 0 {
+			continue
+		}
+		if subtle.ConstantTimeCompare(ah, sum[:]) == 1 {
+			matched = true
+		}
+	}
+	if !matched {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return false
+	}
+	return true
+}
+
+func (h *handler) handleAdminNodes(w http.ResponseWriter, r *http.Request) {
+	if !h.adminConfigured() {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.authenticateAdmin(w, r) {
+		return
+	}
+	nodes := h.reg.Nodes()
+	views := make([]adminNodeView, 0, len(nodes))
+	for _, n := range nodes {
+		eps := n.Endpoints
+		if eps == nil {
+			eps = []string{}
+		}
+		views = append(views, adminNodeView{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP, Endpoints: eps})
+	}
+	writeJSON(w, http.StatusOK, adminNodesResponse{Nodes: views})
+}
+
+func (h *handler) handleAdminDeleteNode(w http.ResponseWriter, r *http.Request) {
+	if !h.adminConfigured() {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if r.Method != http.MethodDelete {
+		methodNotAllowed(w, http.MethodDelete)
+		return
+	}
+	if !h.authenticateAdmin(w, r) {
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/v1/nodes/")
+	if name == "" || strings.Contains(name, "/") {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if err := h.reg.Remove(name); err != nil {
+		if errors.Is(err, ErrNodeNotFound) || errors.Is(err, ErrInvalidName) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		return
+	}
+	version := h.reg.Version()
+	writeJSON(w, http.StatusOK, adminDeleteResponse{Removed: true, Version: version})
+	if h.opts.OnChange != nil {
+		h.opts.OnChange(h.reg.Snapshot())
+	}
+}
 func bearerToken(header string) (string, bool) {
 	parts := strings.Fields(header)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {

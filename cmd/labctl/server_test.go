@@ -66,8 +66,8 @@ func TestUsageListsSrv(t *testing.T) {
 		t.Errorf("usage does not mention srv:\n%s", out)
 	}
 	first := strings.SplitN(out, "\n", 2)[0]
-	if !strings.Contains(first, "(up|down|srv|serve)") {
-		t.Errorf("usage first line = %q, want subcommands (up|down|srv|serve)", first)
+	if !strings.Contains(first, "(up|down|srv|serve|status)") {
+		t.Errorf("usage first line = %q, want subcommands (up|down|srv|serve|status)", first)
 	}
 }
 

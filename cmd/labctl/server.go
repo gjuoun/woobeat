@@ -154,7 +154,16 @@ func cmdSrv(args []string) int {
 			return 1
 		}
 		coordListener = ln
-		handler := coord.NewHandler(registry, coord.HandlerOptions{OnChange: func(s coord.Snapshot) {
+		var adminTokenHashes [][]byte
+		if coordCfg.AdminTokenFile != "" {
+			hashes, err := loadBootstrapTokenHashes(coordCfg.AdminTokenFile)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: admin token: %v (admin endpoints disabled)\n", err)
+			} else {
+				adminTokenHashes = hashes
+			}
+		}
+		handler := coord.NewHandler(registry, coord.HandlerOptions{AdminTokenHashes: adminTokenHashes, OnChange: func(s coord.Snapshot) {
 			if err := tunnel.UpdatePeers(peersFromSnapshot(s)); err != nil {
 				fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
 			}

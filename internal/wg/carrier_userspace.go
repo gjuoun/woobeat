@@ -1,6 +1,8 @@
 package wg
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -46,7 +48,7 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 		}
 		switch k {
 		case "public_key":
-			st.Peers = append(st.Peers, PeerStats{PublicKey: v})
+			st.Peers = append(st.Peers, PeerStats{PublicKey: normalizeUserspacePublicKey(v)})
 			cur = &st.Peers[len(st.Peers)-1]
 		case "last_handshake_time_sec":
 			if cur != nil {
@@ -69,6 +71,18 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 		}
 	}
 	return st, nil
+}
+
+// normalizeUserspacePublicKey converts the hex key rendered by wireguard-go
+// IpcGet into the base64 form config.Key.String uses (the same form the
+// kernel carrier reports), so callers matching peers by public key see
+// identical keys. Unknown or malformed values are returned unchanged.
+func normalizeUserspacePublicKey(s string) string {
+	raw, err := hex.DecodeString(strings.TrimSpace(s))
+	if err != nil || len(raw) != 32 {
+		return s
+	}
+	return base64.StdEncoding.EncodeToString(raw)
 }
 
 func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {

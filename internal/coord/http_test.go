@@ -515,3 +515,160 @@ func TestHandlerEndpoints(t *testing.T) {
 		t.Fatalf("GET endpoints = %d, want 405", rec.Code)
 	}
 }
+
+// w5bAdminFixture is a registry+handler with two registered nodes for the
+// /v1/nodes management endpoint tests. node-a has a stored endpoint.
+type w5bAdminFixture struct {
+	reg        *Registry
+	h          http.Handler
+	adminToken string
+	nodeTokens map[string]string
+	changes    []Snapshot
+}
+
+func w5bNewAdminFixture(t *testing.T, admin bool) *w5bAdminFixture {
+	t.Helper()
+	reg := w3bNewRegistry(t, w3bRegistryConfig(t, "10.42.0.0/24", "10.42.0.1"))
+	w3bAddBootstrap(t, reg, "boot-a", "boot-b")
+	fx := &w5bAdminFixture{reg: reg, adminToken: "admin-token", nodeTokens: map[string]string{}}
+	opts := HandlerOptions{OnChange: func(s Snapshot) { fx.changes = append(fx.changes, s) }}
+	if admin {
+		opts.AdminTokenHashes = [][]byte{w3bHash("admin-token")}
+	}
+	fx.h = NewHandler(reg, opts)
+	for _, n := range []struct{ name, boot, pub string }{
+		{"node-a", "boot-a", "pubkey-a"},
+		{"node-b", "boot-b", "pubkey-b"},
+	} {
+		body := []byte("{\"name\":\"" + n.name + "\",\"public_key\":\"" + n.pub + "\"}")
+		rec := w3bRequest(t, fx.h, http.MethodPost, "/v1/register", n.boot, body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("register %s: status=%d body=%s", n.name, rec.Code, rec.Body.String())
+		}
+		var rr RegisterResponse
+		w3bDecodeJSON(t, rec.Body.Bytes(), &rr)
+		fx.nodeTokens[n.name] = rr.NodeToken
+	}
+	rec := w3bRequest(t, fx.h, http.MethodPut, "/v1/endpoints", fx.nodeTokens["node-a"], []byte("{\"endpoints\":[\"203.0.113.7:51820\"]}"), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put endpoints: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	fx.changes = nil
+	return fx
+}
+
+func TestAdminEndpointsUnconfigured404(t *testing.T) {
+	fx := w5bNewAdminFixture(t, false)
+	for _, tc := range []struct{ method, path, token string }{
+		{http.MethodGet, "/v1/nodes", ""},
+		{http.MethodGet, "/v1/nodes", "admin-token"},
+		{http.MethodDelete, "/v1/nodes/node-a", "admin-token"},
+	} {
+		rec := w3bRequest(t, fx.h, tc.method, tc.path, tc.token, nil, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s (token %q): status=%d, want 404", tc.method, tc.path, tc.token, rec.Code)
+		}
+	}
+	if !w3bSnapshotHasNode(fx.reg.Snapshot(), "node-a", "pubkey-a") {
+		t.Errorf("node-a missing after unconfigured admin calls: %+v", fx.reg.Snapshot().Peers)
+	}
+}
+
+type w5bAdminNodeView struct {
+	Name      string   `json:"name"`
+	PublicKey string   `json:"public_key"`
+	AllowedIP string   `json:"allowed_ip"`
+	Endpoints []string `json:"endpoints"`
+}
+
+func TestAdminEndpointsAuthAndList(t *testing.T) {
+	fx := w5bNewAdminFixture(t, true)
+	for _, tc := range []struct{ name, token string }{
+		{"no token", ""},
+		{"wrong token", "not-the-admin-token"},
+		{"node token", fx.nodeTokens["node-a"]},
+	} {
+		rec := w3bRequest(t, fx.h, http.MethodGet, "/v1/nodes", tc.token, nil, nil)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: GET /v1/nodes status=%d, want 401", tc.name, rec.Code)
+		}
+	}
+
+	rec := w3bRequest(t, fx.h, http.MethodGet, "/v1/nodes", fx.adminToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin GET /v1/nodes: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Nodes []w5bAdminNodeView `json:"nodes"`
+	}
+	w3bDecodeJSON(t, rec.Body.Bytes(), &resp)
+	if len(resp.Nodes) != 2 {
+		t.Fatalf("nodes = %+v, want 2 entries", resp.Nodes)
+	}
+	var a *w5bAdminNodeView
+	for i := range resp.Nodes {
+		if resp.Nodes[i].Name == "node-a" {
+			a = &resp.Nodes[i]
+		}
+	}
+	if a == nil {
+		t.Fatalf("node-a missing from admin list: %+v", resp.Nodes)
+	}
+	if a.PublicKey != "pubkey-a" || a.AllowedIP == "" {
+		t.Errorf("node-a = %+v, want pubkey-a and an allowed_ip", *a)
+	}
+	if len(a.Endpoints) != 1 || a.Endpoints[0] != "203.0.113.7:51820" {
+		t.Errorf("node-a endpoints = %v, want stored [203.0.113.7:51820]", a.Endpoints)
+	}
+}
+
+func TestAdminDeleteNode(t *testing.T) {
+	fx := w5bNewAdminFixture(t, true)
+
+	rec := w3bRequest(t, fx.h, http.MethodDelete, "/v1/nodes/node-a", "", nil, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("DELETE without token: status=%d, want 401", rec.Code)
+	}
+
+	before := fx.reg.Version()
+	rec = w3bRequest(t, fx.h, http.MethodDelete, "/v1/nodes/node-a", fx.adminToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin DELETE: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var del struct {
+		Removed bool  `json:"removed"`
+		Version int64 `json:"version"`
+	}
+	w3bDecodeJSON(t, rec.Body.Bytes(), &del)
+	if !del.Removed || del.Version != before+1 {
+		t.Fatalf("delete response = %+v, want {removed:true version:%d}", del, before+1)
+	}
+	if got := fx.reg.Version(); got != before+1 {
+		t.Fatalf("registry version = %d, want %d", got, before+1)
+	}
+
+	if len(fx.changes) == 0 {
+		t.Fatal("OnChange not called after delete")
+	}
+	last := fx.changes[len(fx.changes)-1]
+	if last.Version != before+1 || w3bSnapshotHasNode(last, "node-a", "pubkey-a") || !w3bSnapshotHasNode(last, "node-b", "pubkey-b") {
+		t.Fatalf("OnChange snapshot = %+v, want version %d without node-a", last.Peers, before+1)
+	}
+
+	rec = w3bRequest(t, fx.h, http.MethodGet, "/v1/snapshot", fx.nodeTokens["node-b"], nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("snapshot as node-b: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var snap Snapshot
+	w3bDecodeJSON(t, rec.Body.Bytes(), &snap)
+	if snap.Version != before+1 || w3bSnapshotHasNode(snap, "node-a", "pubkey-a") {
+		t.Fatalf("snapshot peer list = %+v (version %d), want no node-a at version %d", snap.Peers, snap.Version, before+1)
+	}
+
+	for _, path := range []string{"/v1/nodes/node-a", "/v1/nodes/nope"} {
+		rec = w3bRequest(t, fx.h, http.MethodDelete, path, fx.adminToken, nil, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("DELETE %s: status=%d, want 404", path, rec.Code)
+		}
+	}
+}
