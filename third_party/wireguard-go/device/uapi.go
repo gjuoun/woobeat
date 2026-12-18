@@ -344,8 +344,14 @@ func (device *Device) handlePeerLine(peer *ipcSetPeer, key, value string) error 
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to set endpoint %v: %w", value, err)
 		}
 		peer.endpoint.Lock()
-		defer peer.endpoint.Unlock()
+		old := peer.endpoint.val
+		oldRegistered := peer.endpoint.valRegistered
 		peer.endpoint.val = endpoint
+		peer.endpoint.valRegistered = true
+		peer.endpoint.Unlock()
+		if oldRegistered {
+			peer.unregisterOldEndpoint(old)
+		}
 
 	case "persistent_keepalive_interval":
 		device.log.Verbosef("%v - UAPI: Updating persistent keepalive interval", peer.Peer)
