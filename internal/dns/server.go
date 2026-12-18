@@ -477,10 +477,6 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 	return reply
 }
 
-func (s *Server) localZoneReply(req []byte, qname, suffix string, records map[string]netip.Addr) []byte {
-	return s.localZoneReplyInto(req, qname, suffix, records, nil)
-}
-
 func (s *Server) localZoneReplyInto(req []byte, qname, suffix string, records map[string]netip.Addr, dst []byte) []byte {
 	short, _ := zoneShortName(qname, suffix)
 	addr, found := records[qname]

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"reflect"
@@ -194,13 +193,6 @@ func (t *ServerTunnel) UpdatePeers(peers []config.Peer) error {
 	updateServerDNSPeersFn(t.dnsServer, next)
 	t.peersList = next
 	return nil
-}
-
-func serverAllowedSources(conf *config.Config) []netip.Prefix {
-	if conf == nil {
-		return nil
-	}
-	return dns.SourcesFromPeers(conf.Peers)
 }
 
 func readIPForward() (int, error) {

@@ -38,10 +38,11 @@ Data-plane traffic never copies into userspace (`wireguard.ko` via `wgctrl` + `n
 - **nftables `table inet woobeat`** (`type route hook output priority mangle`):
   - Renders every rule in declaration order with atomic `counter accept` rules so first-match-wins
     is enforced directly by netfilter.
-  - **Domain rules**: each rule with `domain:` owns an IPv4 timeout set (`@domain_r<idx>_<action>`).
-    The local split-DNS forwarder (`internal/dns`) routes each DNS query strictly to `tunnel-upstream`
-    (marked `0x51823`) or `direct-upstream` (marked `0x51822`) and **synchronously** inserts resolved
-    A records (with TTL timeout) into the nftables set **before** sending the DNS reply to the client,
+  - **Domain rules**: each rule with `domain:` owns an IPv4 timeout set (`@domain_r<idx>_<action>`)
+    and its IPv6 twin set (`@domain_r<idx>_<action>6`). The local split-DNS forwarder (`internal/dns`)
+    routes each DNS query strictly to `tunnel-upstream` (marked `0x51823`) or `direct-upstream`
+    (marked `0x51822`) and **synchronously** inserts resolved A records into the IPv4 set and AAAA
+    records into the IPv6 set (both with TTL timeout) **before** sending the DNS reply to the client,
     eliminating first-packet races.
   - **App rules**: Step 1 container capability probing confirmed `cgroupv2` (`nft socket cgroupv2 level 1`)
     is available (`ebpf` `BPF_PROG_TYPE_CGROUP_SOCK` rejected with `errno=22`). `labctl` creates

@@ -148,6 +148,7 @@ func (b *uapiBuilder) prefix(k string, p netip.Prefix) {
 	b.buf = append(b.buf, '\n')
 }
 
+// String returns the accumulated UAPI text.
 func (b *uapiBuilder) String() string { return string(b.buf) }
 
 // UAPIFromConfig renders conf as the UAPI text IpcSet consumes.

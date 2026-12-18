@@ -1,0 +1,107 @@
+version: "2"
+
+run:
+  timeout: 5m
+  go: "1.23"
+  modules-download-mode: readonly
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - revive
+    - gocritic
+    - misspell
+    - nilerr
+    - nolintlint
+    - unparam
+    - copyloopvar
+    - intrange
+    - bodyclose
+    - noctx
+    - depguard
+    - forbidigo
+    - gosec
+  settings:
+    govet:
+      disable-all: false
+    revive:
+      severity: warning
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: indent-error-flow
+        - name: receiver-naming
+        - name: var-naming
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: unexported-return
+    gosec:
+      excludes:
+        - G104
+        - G304
+    depguard:
+      rules:
+        internal-no-cmd:
+          files: ["**/internal/**"]
+          deny:
+            - pkg: "woobeat/cmd/"
+              desc: "internal packages must not import cmd/labctl"
+        config-is-leaf:
+          files: ["**/internal/config/**"]
+          deny:
+            - pkg: "woobeat/internal/"
+              desc: "internal/config is the leaf config package"
+        wg-no-coord:
+          files: ["**/internal/wg/**"]
+          deny:
+            - pkg: "woobeat/internal/coord"
+              desc: "coord stays in cmd composition root; wg must not depend on it"
+    forbidigo:
+      forbid:
+        - pattern: ^panic$
+          msg: "return an error instead of panic"
+        - pattern: ^log\.Fatal(f|ln)?$
+          msg: "return an error; only cmd/labctl/main.go may exit"
+        - pattern: ^os\.Exit$
+          msg: "exit only in cmd/labctl/main.go"
+        - pattern: ^context\.TODO$
+          msg: "pass context or use Background with a comment"
+  exclusions:
+    generated: lax
+    presets:
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - path: cmd/labctl/main\.go
+        linters: [forbidigo]
+        text: "os\\.Exit"
+      - path: experiments/m2w4-wp3-precheck/hotupdate/main\.go
+        linters: [forbidigo]
+        text: "os\\.Exit"
+      - path: _test\.go
+        linters: [forbidigo, gosec]
+      - path: internal/wg/bind_linux\.go
+        linters: [gosec]
+        text: "G103"
+      - path: internal/config/yaml\.go
+        linters: [gosec]
+        text: "G204"
+      - path: internal/wg/routes\.go
+        linters: [gosec]
+        text: "G204"
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - woobeat

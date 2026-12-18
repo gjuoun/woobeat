@@ -1,3 +1,5 @@
+//go:build unix
+
 package wg
 
 // Test-only fork Bind for the Step 4 socket-buffer A/B (plan Step 2 verdict:

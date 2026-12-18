@@ -18,6 +18,7 @@ const DefaultAddr Addr = "127.0.0.1:9127"
 // "unset" marker and must not be passed to net.Listen.
 type Addr string
 
+// ParseAddr validates s as a host:port TCP listen address and returns it as an Addr.
 func ParseAddr(s string) (Addr, error) {
 	if _, err := net.ResolveTCPAddr("tcp", s); err != nil {
 		return "", fmt.Errorf("bad listen address %q: %w", s, err)

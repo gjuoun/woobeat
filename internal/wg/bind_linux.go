@@ -216,6 +216,7 @@ func (b *linuxBind) publishStateLocked() {
 	})
 }
 
+// ParseEndpoint parses an addr:port string and registers the endpoint for route-change notifications.
 func (b *linuxBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	e, err := netip.ParseAddrPort(s)
 	if err != nil {
@@ -226,6 +227,7 @@ func (b *linuxBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	return ep, nil
 }
 
+// ClearSrc clears the cached sticky source address so the next send re-reads it.
 func (e *linuxEndpoint) ClearSrc() {
 	e.srcMu.Lock()
 	e.clearSrcLocked()
@@ -238,10 +240,16 @@ func (e *linuxEndpoint) clearSrcLocked() {
 	}
 }
 
-func (e *linuxEndpoint) DstIP() netip.Addr   { return e.AddrPort.Addr() }
-func (e *linuxEndpoint) DstToString() string { return e.AddrPort.String() }
-func (e *linuxEndpoint) DstToBytes() []byte  { b, _ := e.AddrPort.MarshalBinary(); return b }
+// DstIP returns the endpoint's destination IP.
+func (e *linuxEndpoint) DstIP() netip.Addr { return e.AddrPort.Addr() }
 
+// DstToString returns the endpoint as host:port.
+func (e *linuxEndpoint) DstToString() string { return e.AddrPort.String() }
+
+// DstToBytes returns the endpoint's binary address and port encoding.
+func (e *linuxEndpoint) DstToBytes() []byte { b, _ := e.AddrPort.MarshalBinary(); return b }
+
+// SrcIP returns the sticky source address learned from the last received packet, or an invalid address.
 func (e *linuxEndpoint) SrcIP() netip.Addr {
 	e.srcMu.RLock()
 	defer e.srcMu.RUnlock()
@@ -256,6 +264,7 @@ func (e *linuxEndpoint) SrcIP() netip.Addr {
 	return netip.Addr{}
 }
 
+// SrcToString returns SrcIP in string form.
 func (e *linuxEndpoint) SrcToString() string { return e.SrcIP().String() }
 
 func (b *linuxBind) listenConfig(groEnabled bool) *net.ListenConfig {
@@ -326,6 +335,7 @@ func probeUDPOffload(c *net.UDPConn) (txOffload, rxOffload bool) {
 	return txOffload, rxOffload
 }
 
+// Open binds UDPv4 and UDPv6 on the same port, enables GRO/GSO when available, and starts route-change tracking.
 func (b *linuxBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -400,6 +410,7 @@ again:
 	return fns, uint16(port), nil
 }
 
+// Close stops route-change tracking, closes both UDP sockets, and resets per-open state.
 func (b *linuxBind) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -432,6 +443,7 @@ func (b *linuxBind) Close() error {
 	return err2
 }
 
+// SetMark sets SO_MARK on the open UDP sockets for the configured firewall mark.
 func (b *linuxBind) SetMark(mark uint32) error {
 	b.mu.Lock()
 	v4, v6 := b.ipv4, b.ipv6
@@ -457,6 +469,7 @@ func (b *linuxBind) SetMark(mark uint32) error {
 	return nil
 }
 
+// BatchSize returns wireguard-go's ideal receive batch size.
 func (b *linuxBind) BatchSize() int { return conn.IdealBatchSize }
 
 type batchReader interface {
@@ -501,10 +514,6 @@ func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
 		*m = ipv6.Message{Buffers: bufs, OOB: oob}
 	}
 	b.rxMsgsPool.Put(msgs)
-}
-
-func (b *linuxBind) receiveIP(br batchReader, rxOffload bool, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
-	return b.receiveIPWithOverflow(br, rxOffload, nil, bufs, sizes, eps)
 }
 
 func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overflow *rxOverflowTracker, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
@@ -632,6 +641,7 @@ func (b *linuxBind) ensureConnected4(target netip.AddrPort) bool {
 	return false
 }
 
+// Send writes bufs to endpoint, using GSO when available and the connected UDPv4 fast path when enabled.
 func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 	ep, ok := endpoint.(*linuxEndpoint)
 	if !ok {

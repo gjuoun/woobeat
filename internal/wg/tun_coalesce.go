@@ -122,13 +122,25 @@ func wrapCoalescingTUNForced(inner tun.Device, batchSize int, window time.Durati
 	return newCoalescingTUN(inner, batchSize, advertised, window, 0)
 }
 
-func (c *coalescingTUN) File() *os.File           { return c.file }
-func (c *coalescingTUN) MTU() (int, error)        { return c.inner.MTU() }
-func (c *coalescingTUN) Name() (string, error)    { return c.inner.Name() }
-func (c *coalescingTUN) Events() <-chan tun.Event { return c.inner.Events() }
-func (c *coalescingTUN) BatchSize() int           { return c.batchSize }
-func (c *coalescingTUN) Close() error             { return c.inner.Close() }
+// File returns the wrapped device's underlying *os.File, or nil when it has none.
+func (c *coalescingTUN) File() *os.File { return c.file }
 
+// MTU returns the wrapped device's MTU.
+func (c *coalescingTUN) MTU() (int, error) { return c.inner.MTU() }
+
+// Name returns the wrapped device's interface name.
+func (c *coalescingTUN) Name() (string, error) { return c.inner.Name() }
+
+// Events returns the wrapped device's event channel.
+func (c *coalescingTUN) Events() <-chan tun.Event { return c.inner.Events() }
+
+// BatchSize returns the advertised batch size, never less than the inner device's.
+func (c *coalescingTUN) BatchSize() int { return c.batchSize }
+
+// Close closes the wrapped TUN device.
+func (c *coalescingTUN) Close() error { return c.inner.Close() }
+
+// Write forwards bufs unchanged to the wrapped TUN device.
 func (c *coalescingTUN) Write(bufs [][]byte, offset int) (int, error) {
 	return c.inner.Write(bufs, offset)
 }
@@ -149,6 +161,7 @@ func (c *coalescingTUN) noteRead(total int) {
 	}
 }
 
+// Read performs a blocking read on the wrapped device, then drains additional queued packets according to the coalescing policy.
 func (c *coalescingTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	if len(bufs) == 0 {
 		return 0, nil

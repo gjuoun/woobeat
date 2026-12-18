@@ -52,6 +52,7 @@ type registerRequest struct {
 	Endpoints []string `json:"endpoints,omitempty"`
 }
 
+// ServeHTTP routes the coordination API: health, register, snapshot, endpoint updates, and admin node management.
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/healthz":

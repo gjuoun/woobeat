@@ -18,6 +18,30 @@ server:
   egress: eth0 # replace with your outbound interface name; tunnel traffic is masqueraded out of it
   upstream-dns: ["1.1.1.1:53"] # non-authoritative queries are forwarded here (host:port)
   dns-suffix: woobeat # authoritative zone: <peer name>.woobeat answers from this server's tunnel IP :53
+  # Coordinator example (optional; intranet only — see docs/coord.md). To
+  # enable it, remove the leading "# " from each coord-example line below.
+  # public-endpoint and pool are server: keys (same level as egress);
+  # listen/bootstrap-tokens-file/state-file/admin-token-file/direct-peers/
+  # relay-pairs live under server.coord:. coord.listen must be a literal
+  # intranet IP:port (RFC1918, IPv6 ULA fc00::/7, link-local, or loopback
+  # for local debugging only); 0.0.0.0, ::, public IPs, multicast
+  # addresses and hostnames are rejected. labctl srv prints cert-sha256
+  # (SHA-256 of the certificate SPKI DER) at startup; clients pin that
+  # 64-hex value in coordinator.tls-fingerprint.
+# coord-example-begin
+#   public-endpoint: 203.0.113.10:51820 # WireGuard UDP host:port announced to registering clients
+#   pool: 10.191.0.0/24 # tunnel-address pool, one host address per node (/32 for IPv4, /128 for IPv6); excludes the server's own tunnel address
+#   coord:
+#     listen: 192.168.1.10:8443 # intranet NIC IP literal + port (TLS coordinator endpoint)
+#     bootstrap-tokens-file: /etc/woobeat/bootstrap.tokens # one single-use bootstrap token per line, mode 0600 (enforced on read)
+#     state-file: /var/lib/woobeat/coord-state.json # consumed/issued token hashes + name -> host allocations only, mode 0600
+#     admin-token-file: /etc/woobeat/admin.token # operator admin token (Bearer) for GET/DELETE /v1/nodes; omit to disable the Admin API (endpoints return 404), file mode 0600 (enforced on read)
+#     direct-peers: false # authorize LAN direct connections when true; copied to snapshots as direct_peers. Requires expose-endpoints: true and both clients' switches (see docs/coord.md "Direct connections (LAN)")
+#     relay-pairs: # hub relay whitelist (empty/absent = off; delete these two lines to keep relay off)
+#       - [alice, bob] # allows alice<->bob through the hub in both directions. Server nft forward chain only; not sent in snapshots, clients unchanged. A name with no active peer generates no rule (fail-closed); same-name re-registration after deletion inherits the pair. Changing it requires restarting labctl srv. See docs/coord.md "Hub relay".
+# coord-example-end
+  # Warning: server.egress must never be woobeat-srv — masquerade would
+  # rewrite relay source addresses to the server address.
 
 peers:
   # Peer entries are passive endpoints: the server never dials out, so
@@ -39,22 +63,4 @@ peers:
 # There is intentionally no top-level dns: or rules: section here: those
 # are client-mode settings (split-DNS forwarder / routing rules). Server
 # DNS is the server: section above, and server-mode configs reject them.
-# Coordinator example (optional; intranet only — see docs/coord.md).
-# Uncomment this block to let clients register and poll snapshots instead
-# of relying only on hand-written peers. coord.listen must be a literal
-# intranet NIC IP:port; 0.0.0.0, ::, public IPs and hostnames are rejected.
-# Loopback is only for local debugging. labctl srv prints cert-sha256 at
-# startup; clients pin that 64-hex value in coordinator.tls-fingerprint.
-#
-# coord:
-#   listen: 192.168.1.10:8443 # intranet NIC IP literal + port (TLS coordinator endpoint)
-#   bootstrap-tokens-file: /etc/woobeat/bootstrap.tokens # one single-use bootstrap token per line, mode 0600
-#   state-file: /var/lib/woobeat/coord-state.json # consumed/issued token hashes + name -> /32 allocations only, mode 0600
-#   admin-token-file: /etc/woobeat/admin.token # operator admin token (Bearer) for GET/DELETE /v1/nodes; omit to disable the Admin API (endpoints return 404), file mode 0600
-#   public-endpoint: 203.0.113.10:51820 # WireGuard UDP host:port announced to registering clients
-#   pool: 10.191.0.0/24 # IPv4 tunnel-address pool; one /32 per node, excludes the server's own tunnel address
-#   direct-peers: false # authorize LAN direct connections when true; copied to snapshots as direct_peers. Requires expose-endpoints: true and both clients' switches (see docs/coord.md "Direct connections (LAN)")
-#   relay-pairs: # hub relay whitelist; empty/absent by default = off (默认关, relay-pairs: []). To enable, uncomment this line and the pair below:
-#     - [alice, bob] # allows alice<->bob through the hub in both directions. Server nft forward chain only; not sent in snapshots, clients unchanged. A name with no active peer generates no rule (fail-closed); same-name re-registration after deletion inherits the pair (节点名继承). Changing it requires restarting labctl srv (改配置需重启 / 重启生效). See docs/coord.md "Hub relay".
-#   Warning: server.egress must never be woobeat-srv (egress 警告) - masquerade would rewrite relay source addresses to the server address.
 

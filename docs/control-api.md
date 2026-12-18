@@ -21,7 +21,9 @@ noted in their sections.
 `labctl serve [-addr host:port]` runs the local control API (default
 `127.0.0.1:9127`, plain HTTP, intended for loopback) and exposes exactly one endpoint.
 It does not proxy or serve coordinator endpoints; those live on the `labctl srv` TLS
-listener.
+listener. Note the coordinator listener (`labctl srv`) also registers `GET /healthz`
+with the same `{"status":"ok"}` response (no auth), so `/healthz` exists on both
+listeners; every other coordinator path is coordinator-only.
 
 ### `GET /healthz`
 

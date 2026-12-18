@@ -100,7 +100,8 @@ func TestCleanupAppCgroupLeftovers(t *testing.T) {
 	// On a real cgroupfs rmdir removes the pseudo-files with the directory.
 	// The temp-dir fixture is a regular filesystem, so its fake cgroup.procs
 	// file must be removed before a second cleanup can drop the empty dir.
-	if err := os.Remove(filepath.Join(appDir, "cgroup.procs")); err != nil {
+	// Tolerate the cgroupfs case where the file vanished with the first remove.
+	if err := os.Remove(filepath.Join(appDir, "cgroup.procs")); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("remove fixture cgroup.procs: %v", err)
 	}
 	cleanupAppCgroupLeftovers()

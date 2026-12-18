@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,6 +127,8 @@ func (c *Client) Register(ctx context.Context) (Snapshot, error) {
 		c.setStateToken(tok)
 		snap, _, err := c.Fetch(ctx)
 		return snap, err
+	} else if err != nil && c.opts.NodeTokenFile != "" && !errors.Is(err, fs.ErrNotExist) {
+		return Snapshot{}, fmt.Errorf("coord: read node token: %w", err)
 	}
 
 	bootstrap, err := readTokenFile(c.opts.BootstrapTokenFile)
@@ -373,11 +377,36 @@ func readTokenFile(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if err := checkTokenFilePerm(path, f); err != nil {
+		return "", err
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// checkTokenFilePerm refuses token files readable by group/other: token
+// files must be mode 0600 (chmod 600). Windows synthesizes permissive
+// mode bits in Go, so the check is skipped there.
+func checkTokenFilePerm(path string, f *os.File) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s: token file mode %04o is too permissive: chmod 600 %s", path, info.Mode().Perm(), path)
+	}
+	return nil
 }
 
 func versionFromETag(etag string) int64 {

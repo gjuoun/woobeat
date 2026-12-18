@@ -313,6 +313,9 @@ func TestReceiveIPGROSplitArena(t *testing.T) {
 }
 
 func TestReceiveIPBatchAllocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("alloc count unreliable under -race")
+	}
 	b := newLinuxBind(false)
 	const batch = 64
 	bufs := make([][]byte, conn.IdealBatchSize)

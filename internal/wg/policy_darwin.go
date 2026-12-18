@@ -80,6 +80,7 @@ func (dp *darwinPolicy) onDNSResolve(_ string, dec rules.Decision, ips []netip.A
 	}
 }
 
+// Close stops the split-DNS server and deletes dynamically added host routes, continuing past errors.
 func (dp *darwinPolicy) Close() error {
 	var firstErr error
 	if dp.dnsSrv != nil {

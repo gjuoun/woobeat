@@ -24,9 +24,13 @@ func newUserspaceCarrier(name string, tdev tun.Device, dev *Device) *userspaceCa
 	return &userspaceCarrier{name: name, tdev: tdev, dev: dev}
 }
 
-func (u *userspaceCarrier) Name() string         { return u.name }
+// Name returns the interface name.
+func (u *userspaceCarrier) Name() string { return u.name }
+
+// Kind reports that this carrier is the embedded userspace wireguard-go device.
 func (u *userspaceCarrier) Kind() config.Carrier { return config.CarrierUserspace }
 
+// Status returns the listen port, RX overflow count, and peer stats parsed from the device's IpcGet dump.
 func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 	st := CarrierStatus{
 		Interface: u.name,
@@ -99,6 +103,7 @@ func normalizeUserspacePublicKey(s string) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
+// UpdatePeers adds, updates, and removes peers through the UAPI without restarting the device.
 func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {
 	if u.dev == nil {
 		return fmt.Errorf("userspace carrier: device is closed")
@@ -128,6 +133,7 @@ func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {
 	return nil
 }
 
+// Close brings the WireGuard device down, closes it, and closes the underlying TUN device.
 func (u *userspaceCarrier) Close() error {
 	var firstErr error
 	keep := func(err error) {

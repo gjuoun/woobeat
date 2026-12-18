@@ -250,6 +250,30 @@ func authQueryTCP(t *testing.T, addr, name string, qtype dnsmessage.Type, wait t
 	return ips, hdr.RCode, err
 }
 
+// TestNewAuthoritativeServerEphemeralPortPair repeatedly binds ephemeral-port
+// servers to check that TCP and UDP share one port and creation survives
+// transient cross-protocol port collisions.
+func TestNewAuthoritativeServerEphemeralPortPair(t *testing.T) {
+	for i := 0; i < 16; i++ {
+		srv, err := NewAuthoritativeServer(AuthoritativeOptions{
+			Listen: "127.0.0.1:0",
+			Suffix: "woobeat",
+		})
+		if err != nil {
+			t.Fatalf("iteration %d: NewAuthoritativeServer: %v", i, err)
+		}
+		udpAddr := srv.udpConn.LocalAddr().String()
+		tcpAddr := srv.tcpLn.Addr().String()
+		if udpAddr != tcpAddr {
+			_ = srv.Close()
+			t.Fatalf("iteration %d: udp %s != tcp %s", i, udpAddr, tcpAddr)
+		}
+		if err := srv.Close(); err != nil {
+			t.Fatalf("iteration %d: Close: %v", i, err)
+		}
+	}
+}
+
 func TestAuthoritativeHitAndNoData(t *testing.T) {
 	stub := startStubDNS(t, map[string]netip.Addr{
 		"external.example": netip.MustParseAddr("192.0.2.10"),

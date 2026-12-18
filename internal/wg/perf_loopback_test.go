@@ -1,3 +1,5 @@
+//go:build unix
+
 package wg
 
 // Pipelined loopback perf harness (test-only, env-gated by WOOBEAT_PERF).

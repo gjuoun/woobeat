@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -237,6 +238,33 @@ func TestLoadBootstrapTokenHashes(t *testing.T) {
 	}
 	if string(hashes[0]) != string(wantA[:]) || string(hashes[1]) != string(wantB[:]) {
 		t.Errorf("hashes do not match sha256 of trimmed tokens")
+	}
+}
+
+func TestLoadBootstrapTokenHashesRejectsPermissiveMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows synthesizes permissive mode bits; 0600 check is unix-only")
+	}
+	path := filepath.Join(t.TempDir(), "tokens.txt")
+	if err := os.WriteFile(path, []byte("token-a\n"), 0o644); err != nil {
+		t.Fatalf("write tokens: %v", err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatalf("chmod tokens: %v", err)
+	}
+	_, err := loadBootstrapTokenHashes(path)
+	if err == nil {
+		t.Fatal("loadBootstrapTokenHashes succeeded on a 0644 token file, want chmod 600 error")
+	}
+	if !strings.Contains(err.Error(), "chmod 600") || !strings.Contains(err.Error(), path) {
+		t.Errorf("error = %v, want it to name %s and chmod 600", err, path)
+	}
+	// The same file at 0600 is accepted.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatalf("chmod tokens 0600: %v", err)
+	}
+	if _, err := loadBootstrapTokenHashes(path); err != nil {
+		t.Errorf("loadBootstrapTokenHashes on 0600 file: %v", err)
 	}
 }
 

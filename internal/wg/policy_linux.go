@@ -445,6 +445,7 @@ func (lp *linuxPolicy) onDNSResolve(domain string, _ rules.Decision, ips []netip
 	lp.nftAddElement(DomainSetName6(ruleIdx, action), v6Elems)
 }
 
+// Close tears down the DNS watcher/server, nft table, ip rules, routes, and app cgroups, then restores route_localnet.
 func (lp *linuxPolicy) Close() error {
 	select {
 	case <-lp.stopCh:
