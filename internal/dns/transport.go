@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -18,6 +19,17 @@ import (
 )
 
 const dotALPN = "dns-identification"
+
+const (
+	// maxIdlePlainConns bounds idle pooled plain UDP/TCP sockets kept per
+	// upstream+mark. Active concurrent queries may exceed this; surplus sockets
+	// are closed on release.
+	maxIdlePlainConns = 16
+	// maxDoTConnsPerUpstream bounds resident TLS connections per DoT upstream.
+	// Multiple connections let concurrent queries proceed in parallel while
+	// each connection still carries one length-prefixed exchange at a time.
+	maxDoTConnsPerUpstream = 4
+)
 
 // dotTLSConfig builds the TLS client config used by encrypted DNS upstreams.
 // It is a package variable so tests can inject a self-signed root; production
@@ -46,24 +58,76 @@ func (s *Server) forwardInto(req []byte, network string, upstream config.Endpoin
 	}
 }
 
-func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoint, mark int, sc *queryScratch) ([]byte, error) {
+type connPoolKey struct {
+	network string
+	addr    string
+	mark    int
+}
+
+// plainConnPool reuses plain UDP/TCP upstream connections per network, address,
+// and firewall mark. Each connection is checked out by one query at a time; a
+// failed connection is discarded, never returned to the idle list.
+type plainConnPool struct {
+	mu   sync.Mutex
+	idle map[connPoolKey][]net.Conn
+}
+
+func (p *plainConnPool) get(key connPoolKey) net.Conn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	list := p.idle[key]
+	n := len(list)
+	if n == 0 {
+		return nil
+	}
+	c := list[n-1]
+	list[n-1] = nil
+	p.idle[key] = list[:n-1]
+	return c
+}
+
+func (p *plainConnPool) put(key connPoolKey, c net.Conn) {
+	p.mu.Lock()
+	if p.idle == nil {
+		p.idle = make(map[connPoolKey][]net.Conn)
+	}
+	list := p.idle[key]
+	if len(list) >= maxIdlePlainConns {
+		p.mu.Unlock()
+		_ = c.Close()
+		return
+	}
+	p.idle[key] = append(list, c)
+	p.mu.Unlock()
+}
+
+func (p *plainConnPool) closeAll() {
+	p.mu.Lock()
+	idle := p.idle
+	p.idle = nil
+	p.mu.Unlock()
+	for _, list := range idle {
+		for _, c := range list {
+			_ = c.Close()
+		}
+	}
+}
+
+func dialPlain(timeout time.Duration, network, addr string, mark int) (net.Conn, error) {
 	dialer := net.Dialer{
-		Timeout: s.timeout,
+		Timeout: timeout,
 		Control: dialerControl(mark),
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	conn, err := dialer.DialContext(ctx, network, upstream.Addr())
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+	return dialer.DialContext(ctx, network, addr)
+}
 
+func exchangePlain(conn net.Conn, req []byte, network string, timeout time.Duration, sc *queryScratch) ([]byte, error) {
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if network == "tcp" {
 		return exchangeTCPDNS(conn, req)
 	}
-
 	if _, err := conn.Write(req); err != nil {
 		return nil, err
 	}
@@ -75,35 +139,211 @@ func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoi
 	return buf[:n], nil
 }
 
-// dotUpstreamConn is one resident DoT connection for a single upstream,
-// serialized by mu. DNS-over-TCP exchanges are strictly length-prefixed
-// request/response, so one in-flight query at a time keeps frames aligned.
-type dotUpstreamConn struct {
-	mu   sync.Mutex
-	conn *tls.Conn
+// forwardPlainPooled performs one plain upstream exchange, reusing an idle
+// connection when available. Semantics match the old dial-per-query path: a
+// fresh connection failure is returned immediately; a reused connection that
+// was closed by the upstream while idle is redialed once (except on timeout,
+// where retrying would double the caller's latency budget).
+func forwardPlainPooled(pool *plainConnPool, timeout time.Duration, req []byte, network, addr string, mark int, sc *queryScratch) ([]byte, error) {
+	key := connPoolKey{network: network, addr: addr, mark: mark}
+	conn := pool.get(key)
+	reused := conn != nil
+	if conn == nil {
+		var err error
+		conn, err = dialPlain(timeout, network, addr, mark)
+		if err != nil {
+			return nil, err
+		}
+	}
+	reply, err := exchangePlain(conn, req, network, timeout, sc)
+	if err == nil {
+		pool.put(key, conn)
+		return reply, nil
+	}
+	_ = conn.Close()
+	if !reused {
+		return nil, err
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return nil, err
+	}
+	conn, err = dialPlain(timeout, network, addr, mark)
+	if err != nil {
+		return nil, err
+	}
+	reply, err = exchangePlain(conn, req, network, timeout, sc)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	pool.put(key, conn)
+	return reply, nil
 }
 
-func (c *dotUpstreamConn) closeLocked() {
-	if c.conn != nil {
-		_ = c.conn.Close()
-		c.conn = nil
+func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoint, mark int, sc *queryScratch) ([]byte, error) {
+	return forwardPlainPooled(&s.plainPool, s.timeout, req, network, upstream.Addr(), mark, sc)
+}
+
+// upstreamKey identifies a DoT/DoH upstream cache entry. path is only used by
+// DoH; DoT leaves it empty.
+type upstreamKey struct {
+	addr string
+	host string
+	path string
+	mark int
+}
+
+// dotUpstreamPool keeps up to maxDoTConnsPerUpstream resident TLS connections
+// for one DoT upstream. DNS-over-TCP frames are strictly length-prefixed, so
+// each individual connection carries one in-flight exchange at a time (a
+// checked-out connection is never shared); a small pool lets concurrent
+// queries use separate connections instead of serializing behind one mutex.
+type dotUpstreamPool struct {
+	mu     sync.Mutex
+	idle   []*tls.Conn
+	total  int
+	closed bool
+	notify chan struct{}
+}
+
+func newDotUpstreamPool() *dotUpstreamPool {
+	return &dotUpstreamPool{notify: make(chan struct{})}
+}
+
+func (p *dotUpstreamPool) signalLocked() {
+	if p.notify != nil {
+		close(p.notify)
+	}
+	p.notify = make(chan struct{})
+}
+
+func waitForPoolSignal(ch <-chan struct{}, deadline time.Time) error {
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return context.DeadlineExceeded
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return nil
+	case <-timer.C:
+		return context.DeadlineExceeded
 	}
 }
 
-func dotConnKey(upstream config.Endpoint, mark int) string {
-	return fmt.Sprintf("%s|%s|%d", upstream.Addr(), upstream.Host, mark)
+// acquire returns an idle connection (reused=true) or reserves a slot for a
+// fresh dial (reused=false, caller must dial and call abortSlot on failure).
+func (p *dotUpstreamPool) acquire(deadline time.Time) (*tls.Conn, bool, error) {
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, false, net.ErrClosed
+		}
+		if n := len(p.idle); n > 0 {
+			c := p.idle[n-1]
+			p.idle[n-1] = nil
+			p.idle = p.idle[:n-1]
+			p.mu.Unlock()
+			return c, true, nil
+		}
+		if p.total < maxDoTConnsPerUpstream {
+			p.total++
+			p.mu.Unlock()
+			return nil, false, nil
+		}
+		ch := p.notify
+		p.mu.Unlock()
+		if err := waitForPoolSignal(ch, deadline); err != nil {
+			return nil, false, err
+		}
+	}
 }
 
-func (s *Server) dotConnFor(upstream config.Endpoint, mark int) *dotUpstreamConn {
-	key := dotConnKey(upstream, mark)
+// reserveNew reserves a slot for a forced fresh dial, evicting an idle
+// connection when the pool is at capacity.
+func (p *dotUpstreamPool) reserveNew(deadline time.Time) error {
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return net.ErrClosed
+		}
+		if p.total < maxDoTConnsPerUpstream {
+			p.total++
+			p.mu.Unlock()
+			return nil
+		}
+		if n := len(p.idle); n > 0 {
+			c := p.idle[n-1]
+			p.idle[n-1] = nil
+			p.idle = p.idle[:n-1]
+			p.mu.Unlock()
+			_ = c.Close()
+			return nil
+		}
+		ch := p.notify
+		p.mu.Unlock()
+		if err := waitForPoolSignal(ch, deadline); err != nil {
+			return err
+		}
+	}
+}
+
+func (p *dotUpstreamPool) abortSlot() {
+	p.mu.Lock()
+	if p.total > 0 {
+		p.total--
+	}
+	p.signalLocked()
+	p.mu.Unlock()
+}
+
+func (p *dotUpstreamPool) release(c *tls.Conn, reusable bool) {
+	p.mu.Lock()
+	if reusable && !p.closed && len(p.idle) < maxDoTConnsPerUpstream {
+		p.idle = append(p.idle, c)
+		p.signalLocked()
+		p.mu.Unlock()
+		return
+	}
+	if p.total > 0 {
+		p.total--
+	}
+	p.signalLocked()
+	p.mu.Unlock()
+	_ = c.Close()
+}
+
+func (p *dotUpstreamPool) closeAll() {
+	p.mu.Lock()
+	p.closed = true
+	idle := p.idle
+	p.idle = nil
+	if p.total >= len(idle) {
+		p.total -= len(idle)
+	} else {
+		p.total = 0
+	}
+	p.signalLocked()
+	p.mu.Unlock()
+	for _, c := range idle {
+		_ = c.Close()
+	}
+}
+
+func (s *Server) dotPoolFor(upstream config.Endpoint, mark int) *dotUpstreamPool {
+	key := upstreamKey{addr: upstream.Addr(), host: upstream.Host, mark: mark}
 	s.dotMu.Lock()
 	defer s.dotMu.Unlock()
 	if s.dotConns == nil {
-		s.dotConns = make(map[string]*dotUpstreamConn)
+		s.dotConns = make(map[upstreamKey]*dotUpstreamPool)
 	}
 	pc := s.dotConns[key]
 	if pc == nil {
-		pc = &dotUpstreamConn{}
+		pc = newDotUpstreamPool()
 		s.dotConns[key] = pc
 	}
 	return pc
@@ -115,9 +355,7 @@ func (s *Server) closeDotConns() {
 	s.dotConns = nil
 	s.dotMu.Unlock()
 	for _, pc := range conns {
-		pc.mu.Lock()
-		pc.closeLocked()
-		pc.mu.Unlock()
+		pc.closeAll()
 	}
 }
 
@@ -149,36 +387,55 @@ func (s *Server) dialDoT(upstream config.Endpoint, mark int) (*tls.Conn, error) 
 }
 
 func (s *Server) forwardDoT(req []byte, upstream config.Endpoint, mark int) ([]byte, error) {
-	pc := s.dotConnFor(upstream, mark)
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-
-	// Reuse the upstream's single resident TLS connection. One mutex per
-	// upstream serializes framed exchanges; if the peer closed the idle
-	// connection we drop it and redial once, keeping exact frame alignment.
-	if pc.conn != nil {
-		_ = pc.conn.SetDeadline(time.Now().Add(s.timeout))
-		reply, err := exchangeTCPDNS(pc.conn, req)
-		if err == nil {
-			return reply, nil
-		}
-		pc.closeLocked()
-	}
-	conn, err := s.dialDoT(upstream, mark)
+	pool := s.dotPoolFor(upstream, mark)
+	conn, reused, err := pool.acquire(time.Now().Add(s.timeout))
 	if err != nil {
 		return nil, err
+	}
+	if !reused {
+		conn, err = s.dialDoT(upstream, mark)
+		if err != nil {
+			pool.abortSlot()
+			return nil, err
+		}
 	}
 	_ = conn.SetDeadline(time.Now().Add(s.timeout))
 	reply, err := exchangeTCPDNS(conn, req)
-	if err != nil {
-		_ = conn.Close()
+	if err == nil {
+		pool.release(conn, true)
+		return reply, nil
+	}
+	pool.release(conn, false)
+	if !reused {
 		return nil, err
 	}
-	pc.conn = conn
+	// The resident connection failed (for example the peer closed it while
+	// idle). Force one fresh dial and retry once, matching the old redial.
+	if err := pool.reserveNew(time.Now().Add(s.timeout)); err != nil {
+		return nil, err
+	}
+	conn, err = s.dialDoT(upstream, mark)
+	if err != nil {
+		pool.abortSlot()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+	reply, err = exchangeTCPDNS(conn, req)
+	if err != nil {
+		pool.release(conn, false)
+		return nil, err
+	}
+	pool.release(conn, true)
 	return reply, nil
 }
 
-func (s *Server) forwardDoH(req []byte, upstream config.Endpoint, mark int) ([]byte, error) {
+type dohUpstream struct {
+	client   *http.Client
+	tr       *http.Transport
+	endpoint string
+}
+
+func (s *Server) dohFor(upstream config.Endpoint, mark int) *dohUpstream {
 	path := upstream.URLPath
 	if path == "" {
 		path = config.DefaultDoHPath
@@ -186,16 +443,15 @@ func (s *Server) forwardDoH(req []byte, upstream config.Endpoint, mark int) ([]b
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	endpoint := (&url.URL{Scheme: "https", Host: upstream.Addr(), Path: path}).String()
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
-	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(req))
-	if err != nil {
-		return nil, err
+	key := upstreamKey{addr: upstream.Addr(), host: upstream.Host, path: path, mark: mark}
+	s.dohMu.Lock()
+	defer s.dohMu.Unlock()
+	if s.dohTransports == nil {
+		s.dohTransports = make(map[upstreamKey]*dohUpstream)
 	}
-	httpReq.Header.Set("Content-Type", "application/dns-message")
-	httpReq.Header.Set("Accept", "application/dns-message")
-
+	if u := s.dohTransports[key]; u != nil {
+		return u
+	}
 	dialer := &net.Dialer{
 		Timeout: s.timeout,
 		Control: dialerControl(mark),
@@ -212,11 +468,44 @@ func (s *Server) forwardDoH(req []byte, upstream config.Endpoint, mark int) ([]b
 		DialContext:         dialer.DialContext,
 		TLSClientConfig:     tlsCfg,
 		TLSHandshakeTimeout: s.timeout,
-		DisableKeepAlives:   true,
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
 	}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: s.timeout}
-	resp, err := client.Do(httpReq)
+	endpoint := (&url.URL{Scheme: "https", Host: upstream.Addr(), Path: path}).String()
+	u := &dohUpstream{
+		client:   &http.Client{Transport: tr, Timeout: s.timeout},
+		tr:       tr,
+		endpoint: endpoint,
+	}
+	s.dohTransports[key] = u
+	return u
+}
+
+func (s *Server) closeDoHTransports() {
+	s.dohMu.Lock()
+	transports := s.dohTransports
+	s.dohTransports = nil
+	s.dohMu.Unlock()
+	for _, u := range transports {
+		if u.tr != nil {
+			u.tr.CloseIdleConnections()
+		}
+	}
+}
+
+func (s *Server) forwardDoH(req []byte, upstream config.Endpoint, mark int) ([]byte, error) {
+	u := s.dohFor(upstream, mark)
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.endpoint, bytes.NewReader(req))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/dns-message")
+	httpReq.Header.Set("Accept", "application/dns-message")
+
+	resp, err := u.client.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}

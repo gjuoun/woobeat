@@ -48,7 +48,13 @@ type registryState struct {
 // Registry is the concurrency-safe coordination registry: node names,
 // public keys, tunnel IP allocation, credentials and versioned snapshots.
 type Registry struct {
-	mu              sync.Mutex
+	// mu protects the in-memory registry state. Reads take RLock; writers
+	// hold Lock only while validating/preparing a state transition and while
+	// committing it, never across disk I/O.
+	mu sync.RWMutex
+	// writeMu serializes state mutations across the lock-free persistence
+	// phase so persisted versions are written and committed in order.
+	writeMu         sync.Mutex
 	cfg             RegistryConfig
 	serverInfo      ServerInfo
 	version         int64
@@ -57,6 +63,12 @@ type Registry struct {
 	nodes           []nodeRecord
 	bootstrapHashes [][]byte
 	creds           map[string][]byte // normalized node name -> sha256(credential)
+	// credIndex maps string(credential hash) to node name for O(1)
+	// authentication. creds remains the source of truth; Authenticate
+	// re-checks the indexed credential with ConstantTimeCompare.
+	credIndex map[string]string
+	// nodeIndex maps normalized node name to its index in nodes.
+	nodeIndex map[string]int
 
 	// Snapshot and JSON caches are derived from version/nodes/cfg and
 	// invalidated whenever the version advances.
@@ -117,11 +129,13 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 			Pool:       cfg.Pool.String(),
 			DNSSuffix:  cfg.DNSSuffix,
 		},
-		reserved: reserved,
-		version:  0,
-		nextIP:   cfg.Pool.Addr().Next(),
-		nodes:    []nodeRecord{},
-		creds:    map[string][]byte{},
+		reserved:  reserved,
+		version:   0,
+		nextIP:    cfg.Pool.Addr().Next(),
+		nodes:     []nodeRecord{},
+		creds:     map[string][]byte{},
+		credIndex: map[string]string{},
+		nodeIndex: map[string]int{},
 	}
 
 	data, err := os.ReadFile(cfg.StatePath)
@@ -134,6 +148,9 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 		// Fresh registry: empty table, version 0.
 	default:
 		return nil, fmt.Errorf("coord: read state %s: %w", cfg.StatePath, err)
+	}
+	if r.snapETag == "" {
+		r.invalidateSnapshotLocked()
 	}
 	return r, nil
 }
@@ -231,7 +248,8 @@ func (r *Registry) loadState(data []byte) error {
 	r.nodes = nodes
 	r.bootstrapHashes = cloneHashes(st.BootstrapHashes)
 	r.creds = creds
-	r.invalidateSnapshotLocked()
+	r.nodeIndex = buildNodeIndex(nodes)
+	r.credIndex = buildCredIndex(creds)
 	// Snapshot-affecting config (direct-peers, expose-endpoints, server info)
 	// is not covered by registry mutations. If it changed since the state was
 	// saved, advance the version so the ETag changes and conditional pollers
@@ -242,6 +260,7 @@ func (r *Registry) loadState(data []byte) error {
 			return err
 		}
 	}
+	r.invalidateSnapshotLocked()
 	return nil
 }
 
@@ -288,7 +307,9 @@ func (r *Registry) stateLocked(version int64, nextIP netip.Addr, nodes []nodeRec
 }
 
 func (r *Registry) persistState(st registryState) error {
-	data, err := json.MarshalIndent(st, "", "  ")
+	// Compact JSON is schema-compatible with the old indented state files
+	// (loadState uses json.Unmarshal) and avoids writing whitespace padding.
+	data, err := json.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("coord: marshal state: %w", err)
 	}
@@ -345,10 +366,12 @@ func (r *Registry) persistState(st registryState) error {
 // AddBootstrapHashes appends bootstrap token hashes (skipping duplicates)
 // and persists state without bumping the version.
 func (r *Registry) AddBootstrapHashes(hashes [][]byte) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 
+	r.mu.RLock()
 	next := cloneHashes(r.bootstrapHashes)
+	r.mu.RUnlock()
 	changed := false
 	for _, h := range hashes {
 		if len(h) == 0 {
@@ -370,19 +393,25 @@ func (r *Registry) AddBootstrapHashes(hashes [][]byte) error {
 	if !changed {
 		return nil
 	}
+
+	r.mu.RLock()
 	st := r.stateLocked(r.version, r.nextIP, r.nodes, next, r.creds)
+	r.mu.RUnlock()
 	if err := r.persistState(st); err != nil {
 		return err
 	}
+
+	r.mu.Lock()
 	r.bootstrapHashes = next
+	r.mu.Unlock()
 	return nil
 }
 
 // ImportNode seeds a static node, enforcing uniqueness of name, public key
 // and address. It bumps the version and advances nextIP past addr.
 func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 
 	norm, err := NormalizeName(name)
 	if err != nil {
@@ -397,32 +426,42 @@ func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
 	if isReservedAddr(r.reserved, addr) {
 		return fmt.Errorf("coord: address %s is reserved", addr)
 	}
+
+	r.mu.RLock()
 	for _, n := range r.nodes {
 		if n.Name == norm {
+			r.mu.RUnlock()
 			return fmt.Errorf("coord: node name %q already exists", norm)
 		}
 		if n.PublicKey == pubkey {
+			r.mu.RUnlock()
 			return fmt.Errorf("coord: public key already registered")
 		}
 		existing, perr := netip.ParseAddr(n.AllowedIP)
 		if perr == nil && existing == addr {
+			r.mu.RUnlock()
 			return fmt.Errorf("coord: address %s already allocated", addr)
 		}
 	}
-
 	nextIP := r.nextIP
 	if !addr.Less(nextIP) {
 		nextIP = addr.Next()
 	}
 	nodes := append(cloneNodes(r.nodes), nodeRecord{Name: norm, PublicKey: pubkey, AllowedIP: addr.String()})
 	st := r.stateLocked(r.version+1, nextIP, nodes, r.bootstrapHashes, r.creds)
+	r.mu.RUnlock()
+
 	if err := r.persistState(st); err != nil {
 		return err
 	}
+
+	r.mu.Lock()
 	r.version++
 	r.nextIP = nextIP
 	r.nodes = nodes
+	r.nodeIndex[norm] = len(nodes) - 1
 	r.invalidateSnapshotLocked()
+	r.mu.Unlock()
 	return nil
 }
 
@@ -430,24 +469,28 @@ func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
 // Re-registering an existing public key is idempotent and returns the
 // existing node without consuming a bootstrap hash.
 func (r *Registry) Register(proposedName, pubkey string, bootstrapHash []byte) (RegisterResponse, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if pubkey == "" {
 		return RegisterResponse{}, errors.New("coord: empty public key")
 	}
+
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+
+	r.mu.RLock()
 	for _, n := range r.nodes {
 		if n.PublicKey == pubkey {
+			r.mu.RUnlock()
 			return RegisterResponse{
 				Name:      n.Name,
 				AllowedIP: n.AllowedIP,
 				NodeToken: "",
 				Created:   false,
-				Snapshot:  r.snapshotLocked(),
+				Snapshot:  r.Snapshot(),
 			}, nil
 		}
 	}
 	if len(bootstrapHash) == 0 {
+		r.mu.RUnlock()
 		return RegisterResponse{}, ErrUnauthorized
 	}
 
@@ -458,24 +501,29 @@ func (r *Registry) Register(proposedName, pubkey string, bootstrapHash []byte) (
 		}
 	}
 	if match < 0 {
+		r.mu.RUnlock()
 		return RegisterResponse{}, ErrUnauthorized
 	}
 
 	norm, err := NormalizeName(proposedName)
 	if err != nil {
+		r.mu.RUnlock()
 		return RegisterResponse{}, err
 	}
 	name, err := r.availableNameLocked(norm)
 	if err != nil {
+		r.mu.RUnlock()
 		return RegisterResponse{}, err
 	}
 	ip, nextIP, err := r.allocateIPLocked()
 	if err != nil {
+		r.mu.RUnlock()
 		return RegisterResponse{}, err
 	}
 
 	rawToken := make([]byte, 32)
 	if _, err := rand.Read(rawToken); err != nil {
+		r.mu.RUnlock()
 		return RegisterResponse{}, fmt.Errorf("coord: generate node token: %w", err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(rawToken)
@@ -488,23 +536,29 @@ func (r *Registry) Register(proposedName, pubkey string, bootstrapHash []byte) (
 	nextCreds[name] = append([]byte(nil), credHash[:]...)
 
 	st := r.stateLocked(r.version+1, nextIP, nextNodes, nextBootstrap, nextCreds)
+	r.mu.RUnlock()
+
 	if err := r.persistState(st); err != nil {
 		return RegisterResponse{}, err
 	}
 
+	r.mu.Lock()
 	r.version++
 	r.nextIP = nextIP
 	r.nodes = nextNodes
 	r.bootstrapHashes = nextBootstrap
 	r.creds = nextCreds
+	r.nodeIndex[name] = len(nextNodes) - 1
+	r.credIndex[string(credHash[:])] = name
 	r.invalidateSnapshotLocked()
+	r.mu.Unlock()
 
 	return RegisterResponse{
 		Name:      name,
 		AllowedIP: ip.String(),
 		NodeToken: token,
 		Created:   true,
-		Snapshot:  r.snapshotLocked(),
+		Snapshot:  r.Snapshot(),
 	}, nil
 }
 
@@ -643,32 +697,34 @@ func (r *Registry) SetNodeEndpoints(name string, eps []string) (bool, error) {
 		return false, err
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 
-	idx := -1
-	for i, n := range r.nodes {
-		if n.Name == norm {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+	r.mu.RLock()
+	idx, ok := r.nodeIndex[norm]
+	if !ok || idx < 0 || idx >= len(r.nodes) || r.nodes[idx].Name != norm {
+		r.mu.RUnlock()
 		return false, fmt.Errorf("coord: node %q not found", norm)
 	}
 	if endpointsEqual(r.nodes[idx].Endpoints, normalized) {
+		r.mu.RUnlock()
 		return false, nil
 	}
 
 	nextNodes := cloneNodes(r.nodes)
 	nextNodes[idx].Endpoints = normalized
 	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, r.creds)
+	r.mu.RUnlock()
+
 	if err := r.persistState(st); err != nil {
 		return false, err
 	}
+
+	r.mu.Lock()
 	r.version++
 	r.nodes = nextNodes
 	r.invalidateSnapshotLocked()
+	r.mu.Unlock()
 	return true, nil
 }
 
@@ -688,105 +744,260 @@ func (r *Registry) SetNodeObservedEndpoints(name string, eps []string) (bool, er
 		return false, err
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 
-	idx := -1
-	for i, n := range r.nodes {
-		if n.Name == norm {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+	r.mu.RLock()
+	idx, ok := r.nodeIndex[norm]
+	if !ok || idx < 0 || idx >= len(r.nodes) || r.nodes[idx].Name != norm {
+		r.mu.RUnlock()
 		return false, fmt.Errorf("coord: node %q not found", norm)
 	}
 	if endpointsEqual(r.nodes[idx].ObservedEndpoints, normalized) {
+		r.mu.RUnlock()
 		return false, nil
 	}
 
 	nextNodes := cloneNodes(r.nodes)
 	nextNodes[idx].ObservedEndpoints = normalized
 	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, r.creds)
+	r.mu.RUnlock()
+
 	if err := r.persistState(st); err != nil {
 		return false, err
 	}
+
+	r.mu.Lock()
 	r.version++
 	r.nodes = nextNodes
 	r.invalidateSnapshotLocked()
+	r.mu.Unlock()
 	return true, nil
 }
 
-// Authenticate returns the node owning credHash, comparing in constant time.
-func (r *Registry) Authenticate(credHash []byte) (Node, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// SetObservedEndpointsBatch applies server-observed endpoint updates for many
+// nodes in one transaction: all valid changed entries are persisted once and
+// bump the snapshot version once. Entries with invalid names/endpoints or
+// unknown nodes are skipped and reported in errs keyed by the requested name;
+// valid entries in the same batch still apply. A persistence failure is
+// returned as the final error and leaves in-memory state unchanged.
+func (r *Registry) SetObservedEndpointsBatch(updates map[string][]string) (bool, map[string]error, error) {
+	if len(updates) == 0 {
+		return false, nil, nil
+	}
 
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+
+	r.mu.RLock()
+	var errs map[string]error
+	var nextNodes []nodeRecord
+	for rawName, eps := range updates {
+		norm, err := NormalizeName(rawName)
+		if err != nil {
+			if errs == nil {
+				errs = make(map[string]error)
+			}
+			errs[rawName] = err
+			continue
+		}
+		normalized, err := normalizeEndpoints(eps)
+		if err != nil {
+			if errs == nil {
+				errs = make(map[string]error)
+			}
+			errs[rawName] = err
+			continue
+		}
+		idx, ok := r.nodeIndex[norm]
+		if !ok || idx < 0 || idx >= len(r.nodes) || r.nodes[idx].Name != norm {
+			if errs == nil {
+				errs = make(map[string]error)
+			}
+			errs[rawName] = fmt.Errorf("coord: node %q not found", norm)
+			continue
+		}
+		if endpointsEqual(r.nodes[idx].ObservedEndpoints, normalized) {
+			continue
+		}
+		if nextNodes == nil {
+			nextNodes = cloneNodes(r.nodes)
+		}
+		nextNodes[idx].ObservedEndpoints = normalized
+	}
+	var st registryState
+	changed := nextNodes != nil
+	if changed {
+		st = r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, r.creds)
+	}
+	r.mu.RUnlock()
+
+	if !changed {
+		return false, errs, nil
+	}
+	if err := r.persistState(st); err != nil {
+		return false, errs, err
+	}
+
+	r.mu.Lock()
+	r.version++
+	r.nodes = nextNodes
+	r.invalidateSnapshotLocked()
+	r.mu.Unlock()
+	return true, errs, nil
+}
+
+// Authenticate returns the node owning credHash, comparing the matched
+// credential in constant time.
+//
+// Lookup uses a map keyed by string(credHash), which makes authentication
+// O(1) instead of scanning every credential under the lock. Go map lookup
+// compares hashed keys in variable time, but the lookup key is already a
+// SHA-256 digest of the bearer token: timing only reveals map bucket/hash
+// behavior for candidate digests, not the token itself. The matched stored
+// digest is still re-checked with subtle.ConstantTimeCompare as defense in
+// depth and to preserve the equality semantics for arbitrary-length inputs.
+func (r *Registry) Authenticate(credHash []byte) (Node, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.authenticateRLocked(credHash)
+}
+
+func (r *Registry) authenticateRLocked(credHash []byte) (Node, bool) {
 	if len(credHash) == 0 {
 		return Node{}, false
 	}
-	matched := ""
-	for name, h := range r.creds {
-		if subtle.ConstantTimeCompare(h, credHash) == 1 {
-			matched = name
-		}
-	}
-	if matched == "" {
+	matched, ok := r.credIndex[string(credHash)]
+	if !ok {
 		return Node{}, false
 	}
-	for _, n := range r.nodes {
-		if n.Name == matched {
-			return Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}, true
-		}
+	h, ok := r.creds[matched]
+	if !ok || subtle.ConstantTimeCompare(h, credHash) != 1 {
+		return Node{}, false
 	}
-	return Node{}, false
+	idx, ok := r.nodeIndex[matched]
+	if !ok || idx < 0 || idx >= len(r.nodes) || r.nodes[idx].Name != matched {
+		return Node{}, false
+	}
+	n := r.nodes[idx]
+	return Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}, true
 }
 
 // Snapshot returns the current full snapshot; DNS is derived from nodes and
 // peers are sorted by AllowedIP. The sorted snapshot is cached per version and
 // cloned for callers so they cannot mutate registry state.
 func (r *Registry) Snapshot() Snapshot {
+	r.mu.RLock()
+	if r.snapValid {
+		snap := r.snap
+		r.mu.RUnlock()
+		return cloneSnapshot(snap)
+	}
+	r.mu.RUnlock()
+
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.snapshotLocked()
+	snap := *r.ensureSnapshotLocked()
+	r.mu.Unlock()
+	return cloneSnapshot(snap)
 }
 
 // ETag returns the current strong ETag derived from the snapshot version.
 func (r *Registry) ETag() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.etagLocked()
 }
 
 // SnapshotJSON returns the current ETag and the cached JSON encoding of the
 // current snapshot. The returned slice is read-only and must not be mutated.
 func (r *Registry) SnapshotJSON() (string, []byte, error) {
+	r.mu.RLock()
+	if r.snapValid && r.snapJSON != nil {
+		etag := r.etagLocked()
+		body := r.snapJSON
+		r.mu.RUnlock()
+		return etag, body, nil
+	}
+	r.mu.RUnlock()
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	body, err := r.snapshotJSONLocked()
+	if err != nil {
+		return "", nil, err
+	}
+	return r.etagLocked(), body, nil
+}
+
+func (r *Registry) snapshotJSONLocked() ([]byte, error) {
 	snap := r.ensureSnapshotLocked()
 	if r.snapJSON == nil {
 		data, err := json.Marshal(snap)
 		if err != nil {
-			return "", nil, fmt.Errorf("coord: marshal snapshot: %w", err)
+			return nil, fmt.Errorf("coord: marshal snapshot: %w", err)
 		}
 		data = append(data, '\n')
 		r.snapJSON = data
 	}
-	return r.etagLocked(), r.snapJSON, nil
+	return r.snapJSON, nil
+}
+
+type snapshotReply struct {
+	etag        string
+	body        []byte
+	notModified bool
+}
+
+// snapshotAuthenticated authenticates credHash and serves the snapshot reply in
+// one read-lock acquisition on the steady-state cache-hit path. If the cached
+// JSON is cold, it upgrades to the write lock to build and cache it. ok is
+// false for an invalid credential.
+func (r *Registry) snapshotAuthenticated(credHash []byte, ifNoneMatch string) (snapshotReply, bool, error) {
+	r.mu.RLock()
+	if _, ok := r.authenticateRLocked(credHash); !ok {
+		r.mu.RUnlock()
+		return snapshotReply{}, false, nil
+	}
+	etag := r.etagLocked()
+	if etagMatches(ifNoneMatch, etag) {
+		r.mu.RUnlock()
+		return snapshotReply{etag: etag, notModified: true}, true, nil
+	}
+	if r.snapValid && r.snapJSON != nil {
+		body := r.snapJSON
+		r.mu.RUnlock()
+		return snapshotReply{etag: etag, body: body}, true, nil
+	}
+	r.mu.RUnlock()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.authenticateRLocked(credHash); !ok {
+		return snapshotReply{}, false, nil
+	}
+	etag = r.etagLocked()
+	if etagMatches(ifNoneMatch, etag) {
+		return snapshotReply{etag: etag, notModified: true}, true, nil
+	}
+	body, err := r.snapshotJSONLocked()
+	if err != nil {
+		return snapshotReply{}, true, err
+	}
+	return snapshotReply{etag: r.etagLocked(), body: body}, true, nil
 }
 
 func (r *Registry) invalidateSnapshotLocked() {
 	r.snapValid = false
 	r.snap = Snapshot{}
 	r.snapJSON = nil
-	r.snapETag = ""
+	r.snapETag = fmt.Sprintf("\"v%d\"", r.version)
 }
 
 func (r *Registry) etagLocked() string {
-	if r.snapETag == "" {
-		r.snapETag = fmt.Sprintf("\"v%d\"", r.version)
+	if r.snapETag != "" {
+		return r.snapETag
 	}
-	return r.snapETag
+	return fmt.Sprintf("\"v%d\"", r.version)
 }
 
 func (r *Registry) ensureSnapshotLocked() *Snapshot {
@@ -796,10 +1007,6 @@ func (r *Registry) ensureSnapshotLocked() *Snapshot {
 		r.snapJSON = nil
 	}
 	return &r.snap
-}
-
-func (r *Registry) snapshotLocked() Snapshot {
-	return cloneSnapshot(*r.ensureSnapshotLocked())
 }
 
 func (r *Registry) buildSnapshotLocked() Snapshot {
@@ -815,14 +1022,16 @@ func (r *Registry) buildSnapshotLocked() Snapshot {
 		// server opts in, to avoid leaking node addresses to every peer.
 		// Server-observed endpoints are merged in only when DirectPeers is
 		// also enabled (the same two-switch gate as direct endpoint use).
+		//
+		// nodeRecord endpoint slices are immutable once published (mutations
+		// clone before assigning), so the cached snapshot may share them;
+		// Snapshot() clones before handing anything to a caller.
 		if r.cfg.ExposeEndpoints {
-			eps := n.Endpoints
 			if r.cfg.DirectPeers && len(n.ObservedEndpoints) > 0 {
-				eps = mergeEndpointSets(n.Endpoints, n.ObservedEndpoints)
-				nd.ObservedEndpoints = append([]string(nil), n.ObservedEndpoints...)
-			}
-			if len(eps) > 0 {
-				nd.Endpoints = append([]string(nil), eps...)
+				nd.Endpoints = mergeEndpointSets(n.Endpoints, n.ObservedEndpoints)
+				nd.ObservedEndpoints = n.ObservedEndpoints
+			} else if len(n.Endpoints) > 0 {
+				nd.Endpoints = n.Endpoints
 			}
 		}
 		addr, err := netip.ParseAddr(n.AllowedIP)
@@ -876,8 +1085,8 @@ func cloneSnapshot(s Snapshot) Snapshot {
 
 // Version returns the current monotonically increasing snapshot version.
 func (r *Registry) Version() int64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.version
 }
 
@@ -887,8 +1096,8 @@ func (r *Registry) Version() int64 {
 // reported, never observations. Unlike Snapshot, stored endpoints are
 // included regardless of ExposeEndpoints; this is the administrator view.
 func (r *Registry) Nodes() []Node {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 
 	type sortableNode struct {
 		node Node
@@ -920,38 +1129,61 @@ func (r *Registry) Nodes() []Node {
 // Remove deletes a node and its credential, bumping the version. Removing a
 // missing node returns an error. The IP allocation cursor never moves back.
 func (r *Registry) Remove(name string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	norm, err := NormalizeName(name)
 	if err != nil {
 		return err
 	}
-	idx := -1
-	for i, n := range r.nodes {
-		if n.Name == norm {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
+
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+
+	r.mu.RLock()
+	idx, ok := r.nodeIndex[norm]
+	if !ok || idx < 0 || idx >= len(r.nodes) || r.nodes[idx].Name != norm {
+		r.mu.RUnlock()
 		return fmt.Errorf("%w: node %q not found", ErrNodeNotFound, norm)
 	}
 	nextNodes := make([]nodeRecord, 0, len(r.nodes)-1)
 	nextNodes = append(nextNodes, cloneNodes(r.nodes[:idx])...)
 	nextNodes = append(nextNodes, cloneNodes(r.nodes[idx+1:])...)
 	nextCreds := cloneCreds(r.creds)
+	oldHash, hadCred := r.creds[norm]
 	delete(nextCreds, norm)
 
 	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, nextCreds)
+	r.mu.RUnlock()
+
 	if err := r.persistState(st); err != nil {
 		return err
 	}
+
+	r.mu.Lock()
 	r.version++
 	r.nodes = nextNodes
 	r.creds = nextCreds
+	r.nodeIndex = buildNodeIndex(nextNodes)
+	if hadCred {
+		delete(r.credIndex, string(oldHash))
+	}
 	r.invalidateSnapshotLocked()
+	r.mu.Unlock()
 	return nil
+}
+
+func buildNodeIndex(nodes []nodeRecord) map[string]int {
+	out := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		out[n.Name] = i
+	}
+	return out
+}
+
+func buildCredIndex(creds map[string][]byte) map[string]string {
+	out := make(map[string]string, len(creds))
+	for name, h := range creds {
+		out[string(h)] = name
+	}
+	return out
 }
 
 func cloneNodes(nodes []nodeRecord) []nodeRecord {

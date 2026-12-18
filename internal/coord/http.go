@@ -140,26 +140,24 @@ func (h *handler) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := sha256.Sum256([]byte(token))
-	if _, ok := h.reg.Authenticate(sum[:]); !ok {
+	reply, ok, err := h.reg.snapshotAuthenticated(sum[:], r.Header.Get("If-None-Match"))
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-
-	etag := h.reg.ETag()
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.Header().Set("ETag", etag)
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	etag, body, err := h.reg.SnapshotJSON()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
-	w.Header().Set("ETag", etag)
+	if reply.notModified {
+		w.Header().Set("ETag", reply.etag)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("ETag", reply.etag)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, _ = w.Write(reply.body)
 }
 
 type endpointsRequest struct {

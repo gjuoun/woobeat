@@ -238,7 +238,8 @@ const serverObservedEndpointInterval = 30 * time.Second
 
 // reportObservedEndpoints reads the server tunnel's live peer endpoints and
 // stores each non-empty endpoint under the registry node owning that public
-// key. Failures are logged and the next tick retries; observation problems
+// key. All peers are submitted in one batch so one state persist covers the
+// tick. Failures are logged and the next tick retries; observation problems
 // never interrupt the coordinator.
 func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) {
 	st, err := tunnel.Status()
@@ -253,6 +254,7 @@ func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) 
 	for _, n := range registry.Nodes() {
 		byKey[n.PublicKey] = n.Name
 	}
+	updates := make(map[string][]string)
 	for _, p := range st.Peers {
 		if p.Endpoint == "" {
 			continue
@@ -261,9 +263,17 @@ func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) 
 		if !ok {
 			continue
 		}
-		if _, err := registry.SetNodeObservedEndpoints(name, []string{p.Endpoint}); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: server observed endpoint %s for %s: %v\n", p.Endpoint, name, err)
-		}
+		updates[name] = []string{p.Endpoint}
+	}
+	if len(updates) == 0 {
+		return
+	}
+	_, updateErrs, err := registry.SetObservedEndpointsBatch(updates)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: server observed endpoints: %v\n", err)
+	}
+	for name, uerr := range updateErrs {
+		fmt.Fprintf(os.Stderr, "labctl: server observed endpoint for %s: %v\n", name, uerr)
 	}
 }
 

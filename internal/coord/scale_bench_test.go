@@ -9,8 +9,9 @@ import (
 )
 
 // Scale microbenchmarks for coord registry paths (M3-W1 lane S; perf §4.2):
-// Authenticate (full cred scan under one mutex), cached SnapshotJSON vs
-// Snapshot() deep clone, and SetNodeEndpoints incl. lock-held persist fsync.
+// Authenticate (hash-indexed lookup under the read lock), cached SnapshotJSON
+// vs Snapshot() defensive clone, SetNodeEndpoints incl. persist fsync, and
+// SetObservedEndpointsBatch.
 //
 // Setup populates nodes/creds directly instead of calling Register per node:
 // Register persists (MarshalIndent + file fsync + dir fsync) on every call,
@@ -60,6 +61,8 @@ func benchScaleRegistry(b *testing.B, n int) (*Registry, [][]byte) {
 			AllowedIP: addrAt(i).String(),
 		}
 	}
+	reg.credIndex = buildCredIndex(reg.creds)
+	reg.nodeIndex = buildNodeIndex(reg.nodes)
 	reg.version = int64(n)
 	reg.nextIP = addrAt(n)
 	return reg, hashes
@@ -69,9 +72,8 @@ func BenchmarkAuthenticateN(b *testing.B) {
 	for _, n := range []int{10, 100, 500} {
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			reg, hashes := benchScaleRegistry(b, n)
-			// Last node's credential: Authenticate scans every cred with
-			// ConstantTimeCompare (no early exit), so any hit costs the
-			// full O(N) scan under r.mu.
+			// Last node's credential (previously the worst case for the
+			// full ConstantTimeCompare scan; now a hash-index lookup).
 			cred := hashes[n-1]
 			node, ok := reg.Authenticate(cred)
 			if !ok || node.Name != fmt.Sprintf("node-%d", n-1) {
@@ -132,8 +134,9 @@ func BenchmarkSnapshotCloneN(b *testing.B) {
 }
 
 // BenchmarkEndpointUpdatePersistN measures one changing SetNodeEndpoints call
-// end to end: full clone + MarshalIndent persist + file fsync + dir fsync,
-// all under the registry lock. The result is therefore DISK-DEPENDENT
+// end to end: full clone + compact state persist + file fsync + dir fsync
+// (fsync now runs outside the registry read/write lock). The result is
+// therefore DISK-DEPENDENT
 // (fsync latency of b.TempDir()'s filesystem); compare only same-machine,
 // same-disk runs, and keep -benchtime small (the runner pins -benchtime=20x
 // -count=1). Each iteration uses a fresh port so the set always changes and
@@ -152,6 +155,37 @@ func BenchmarkEndpointUpdatePersistN(b *testing.B) {
 				}
 				if !changed {
 					b.Fatalf("iteration %d: endpoint set unexpectedly unchanged", i)
+				}
+				benchCoordSink++
+			}
+		})
+	}
+}
+
+// BenchmarkObservedEndpointsBatchN measures one changing batch update across
+// all nodes: one full clone + one compact state persist/fsync, replacing N
+// per-node persists. Disk-dependent like BenchmarkEndpointUpdatePersistN.
+func BenchmarkObservedEndpointsBatchN(b *testing.B) {
+	for _, n := range []int{10, 100} {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			reg, _ := benchScaleRegistry(b, n)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				ep := fmt.Sprintf("203.0.113.5:%d", 40000+(i%8192))
+				updates := make(map[string][]string, n)
+				for j := 0; j < n; j++ {
+					updates[fmt.Sprintf("node-%d", j)] = []string{ep}
+				}
+				changed, errs, err := reg.SetObservedEndpointsBatch(updates)
+				if err != nil {
+					b.Fatalf("SetObservedEndpointsBatch: %v", err)
+				}
+				if len(errs) != 0 {
+					b.Fatalf("SetObservedEndpointsBatch errs: %v", errs)
+				}
+				if !changed {
+					b.Fatalf("iteration %d: batch unexpectedly unchanged", i)
 				}
 				benchCoordSink++
 			}

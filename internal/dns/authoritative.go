@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,6 +56,8 @@ type AuthoritativeServer struct {
 	udpJobs    chan authUDPJob
 	udpReqPool sync.Pool
 	stopCh     chan struct{}
+
+	plainPool plainConnPool
 
 	hits      atomic.Uint64
 	forwarded atomic.Uint64
@@ -229,6 +230,7 @@ func (s *AuthoritativeServer) Close() error {
 		err1 := s.udpConn.Close()
 		err2 := s.tcpLn.Close()
 		s.wg.Wait()
+		s.plainPool.closeAll()
 		if err1 != nil {
 			err = err1
 		} else {
@@ -243,6 +245,7 @@ type authUDPJob struct {
 	n    int
 	peer netip.AddrPort
 	src  netip.Addr
+	pq   parsedQuery
 }
 
 func (s *AuthoritativeServer) serveUDP() {
@@ -260,7 +263,7 @@ func (s *AuthoritativeServer) serveUDP() {
 		// Fast path: rejection, malformed query, local zone answer, or
 		// upstream-less SERVFAIL complete inline with no goroutine. Only
 		// queries that actually forward upstream enter the bounded pool.
-		reply, handled := s.tryFastQuery(readBuf[:n], src, &scratch)
+		reply, pq, handled := s.tryFastQuery(readBuf[:n], src, &scratch)
 		if handled {
 			if len(reply) > 0 {
 				_, _ = s.udpConn.WriteToUDPAddrPort(reply, peer)
@@ -269,7 +272,7 @@ func (s *AuthoritativeServer) serveUDP() {
 		}
 		buf := s.udpReqPool.Get().(*[udpMaxPacket]byte)
 		cn := copy(buf[:], readBuf[:n])
-		job := authUDPJob{buf: buf, n: cn, peer: peer, src: src}
+		job := authUDPJob{buf: buf, n: cn, peer: peer, src: src, pq: pq}
 		select {
 		case s.udpJobs <- job:
 		case <-s.stopCh:
@@ -278,28 +281,29 @@ func (s *AuthoritativeServer) serveUDP() {
 	}
 }
 
-func (s *AuthoritativeServer) tryFastQuery(req []byte, src netip.Addr, sc *queryScratch) ([]byte, bool) {
+func (s *AuthoritativeServer) tryFastQuery(req []byte, src netip.Addr, sc *queryScratch) ([]byte, parsedQuery, bool) {
 	s.mu.RLock()
 	allowed := s.allowedSources
 	records := s.records
 	s.mu.RUnlock()
 	if len(allowed) > 0 && !sourceAllowed(src, allowed) {
 		s.rejected.Add(1)
-		return nil, true
+		return nil, parsedQuery{}, true
 	}
-	qname, _, _, err := ParseQuery(req)
+	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
-		return sc.setReply(s.servFailInto(req, sc.replyBuf())), true
+		return sc.setReply(s.servFailInto(req, sc.replyBuf())), parsedQuery{}, true
 	}
+	pq := parsedQuery{qname: qname, qtype: qtype, qid: qid}
 	if _, ok := zoneShortName(qname, s.suffix); ok {
-		return sc.setReply(s.answerLocalZone(req, qname, records, sc.replyBuf())), true
+		return sc.setReply(s.answerLocalZone(req, qname, records, sc.replyBuf())), pq, true
 	}
 	if len(s.opts.Upstreams) == 0 {
 		s.errCount.Add(1)
-		return sc.setReply(s.servFailInto(req, sc.replyBuf())), true
+		return sc.setReply(s.servFailInto(req, sc.replyBuf())), pq, true
 	}
-	return nil, false
+	return nil, pq, false
 }
 
 func (s *AuthoritativeServer) udpWorker() {
@@ -314,7 +318,7 @@ func (s *AuthoritativeServer) udpWorker() {
 			return
 		case job := <-s.udpJobs:
 			req := job.buf[:job.n]
-			reply := s.handleQueryBuf(req, job.src, &scratch)
+			reply := s.handleParsedQueryBuf(req, job.src, &scratch, job.pq)
 			s.udpReqPool.Put(job.buf)
 			if len(reply) > 0 {
 				_, _ = s.udpConn.WriteToUDPAddrPort(reply, job.peer)
@@ -424,6 +428,18 @@ func (s *AuthoritativeServer) handleQuery(req []byte, src netip.Addr) []byte {
 }
 
 func (s *AuthoritativeServer) handleQueryBuf(req []byte, src netip.Addr, sc *queryScratch) []byte {
+	qname, qtype, qid, err := ParseQuery(req)
+	if err != nil {
+		s.errCount.Add(1)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
+	}
+	return s.handleParsedQueryBuf(req, src, sc, parsedQuery{qname: qname, qtype: qtype, qid: qid})
+}
+
+// handleParsedQueryBuf is handleQueryBuf with the query already parsed. UDP
+// workers get the parsed form from the read-loop fast path so a forwarded
+// query is parsed once; TCP and direct callers parse in handleQueryBuf.
+func (s *AuthoritativeServer) handleParsedQueryBuf(req []byte, src netip.Addr, sc *queryScratch, pq parsedQuery) []byte {
 	s.mu.RLock()
 	allowed := s.allowedSources
 	records := s.records
@@ -432,11 +448,7 @@ func (s *AuthoritativeServer) handleQueryBuf(req []byte, src netip.Addr, sc *que
 		s.rejected.Add(1)
 		return nil
 	}
-	qname, _, _, err := ParseQuery(req)
-	if err != nil {
-		s.errCount.Add(1)
-		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
-	}
+	qname := pq.qname
 	if _, ok := zoneShortName(qname, s.suffix); ok {
 		return sc.setReply(s.answerLocalZone(req, qname, records, sc.replyBuf()))
 	}
@@ -462,46 +474,7 @@ func (s *AuthoritativeServer) handleQueryBuf(req []byte, src netip.Addr, sc *que
 }
 
 func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream string, sc *queryScratch) ([]byte, error) {
-	dialer := net.Dialer{Timeout: s.timeout}
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
-	defer cancel()
-	conn, err := dialer.DialContext(ctx, network, upstream)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(s.timeout))
-	if network == "tcp" {
-		var lenBuf [2]byte
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req))) //nolint:gosec // G115: len(req) came from a 2-byte TCP length prefix (<= 65535)
-		if _, err := conn.Write(lenBuf[:]); err != nil {
-			return nil, err
-		}
-		if _, err := conn.Write(req); err != nil {
-			return nil, err
-		}
-		if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
-			return nil, err
-		}
-		n := int(binary.BigEndian.Uint16(lenBuf[:]))
-		if n <= 0 || n > 65535 {
-			return nil, fmt.Errorf("invalid tcp dns reply length %d", n)
-		}
-		resp := make([]byte, n)
-		if _, err := io.ReadFull(conn, resp); err != nil {
-			return nil, err
-		}
-		return resp, nil
-	}
-	if _, err := conn.Write(req); err != nil {
-		return nil, err
-	}
-	buf := sc.upstreamReadBuf()
-	n, err := conn.Read(buf)
-	if err != nil {
-		return nil, err
-	}
-	return buf[:n], nil
+	return forwardPlainPooled(&s.plainPool, s.timeout, req, network, upstream, 0, sc)
 }
 
 // AuthoritativeRecords derives short-name records from server peers:
