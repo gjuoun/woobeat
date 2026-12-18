@@ -117,6 +117,7 @@ func (k *kernelCarrier) Status() (CarrierStatus, error) {
 			LastHandshake: p.LastHandshakeTime,
 			TransmitBytes: p.TransmitBytes,
 			ReceiveBytes:  p.ReceiveBytes,
+			Endpoint:      formatUDPEndpoint(p.Endpoint),
 		})
 	}
 	return st, nil

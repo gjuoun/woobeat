@@ -330,3 +330,106 @@ func TestEndpointsChangedAndSame(t *testing.T) {
 		t.Fatal("first non-empty report must be detected as changed")
 	}
 }
+
+func TestEndpointReportDecisionReportsOnlyOnListChange(t *testing.T) {
+	state := endpointRefreshState{advertise: true}
+	first := []string{"192.168.1.10:51820", "10.0.0.5:51820"}
+	report, desired := state.decide(first)
+	if !report {
+		t.Fatal("first sample must be reported")
+	}
+	want := []string{"10.0.0.5:51820", "192.168.1.10:51820"}
+	if !slices.Equal(desired, want) {
+		t.Fatalf("desired = %v, want %v", desired, want)
+	}
+	state.commit(desired)
+
+	// Same set in a different order/with duplicates must not PUT.
+	report, _ = state.decide([]string{" 10.0.0.5:51820 ", "192.168.1.10:51820", "10.0.0.5:51820"})
+	if report {
+		t.Fatal("unchanged reordered sample reported as changed")
+	}
+
+	// A changed list reports; an uncommitted (failed) report retries.
+	changed := []string{"10.0.0.5:51820"}
+	report, desired = state.decide(changed)
+	if !report || !slices.Equal(desired, changed) {
+		t.Fatalf("changed sample = (%v, %v), want (true, %v)", report, desired, changed)
+	}
+	report, desired = state.decide(changed)
+	if !report || !slices.Equal(desired, changed) {
+		t.Fatalf("retry after failed commit = (%v, %v), want (true, %v)", report, desired, changed)
+	}
+	state.commit(desired)
+	report, _ = state.decide(changed)
+	if report {
+		t.Fatal("committed sample reported twice")
+	}
+}
+
+func TestEndpointRefreshDisabledAdvertiseDoesNotReport(t *testing.T) {
+	state := endpointRefreshState{advertise: false}
+	// Existing opt-out behavior: withdraw earlier candidates once with an
+	// empty list, but never report local candidates.
+	report, desired := state.decide([]string{"10.0.0.5:51820"})
+	if !report || len(desired) != 0 {
+		t.Fatalf("initial withdrawal = (%v, %v), want (true, [])", report, desired)
+	}
+	state.commit(desired)
+
+	for i := 0; i < 5; i++ {
+		if state.onPeriodicTick() {
+			t.Fatal("periodic resample triggered while advertise is false")
+		}
+		report, desired := state.decide([]string{"10.0.0.5:51820"})
+		if report || len(desired) != 0 {
+			t.Fatalf("disabled advertise reported (%v, %v)", report, desired)
+		}
+	}
+	if state.resamples != 0 {
+		t.Fatalf("resamples = %d, want 0", state.resamples)
+	}
+}
+
+func TestEndpointRefreshPeriodicTriggerCount(t *testing.T) {
+	state := endpointRefreshState{advertise: true}
+	report, desired := state.decide([]string{"10.0.0.5:51820"})
+	if !report {
+		t.Fatal("initial sample must be reported")
+	}
+	state.commit(desired)
+
+	reports := 0
+	for i := 0; i < 10; i++ {
+		if !state.onPeriodicTick() {
+			t.Fatalf("periodic trigger %d skipped while advertise is true", i)
+		}
+		report, desired := state.decide([]string{"10.0.0.5:51820"})
+		if report {
+			reports++
+			state.commit(desired)
+		}
+	}
+	if state.resamples != 10 || reports != 0 {
+		t.Fatalf("unchanged ticks: resamples=%d reports=%d, want 10/0", state.resamples, reports)
+	}
+
+	// Candidate changes once among further ticks: exactly one PUT.
+	for i := 0; i < 5; i++ {
+		if !state.onPeriodicTick() {
+			t.Fatalf("periodic trigger %d skipped while advertise is true", i)
+		}
+		candidates := []string{"10.0.0.5:51820"}
+		if i >= 2 {
+			candidates = []string{"10.0.0.5:51820", "172.16.0.2:51820"}
+		}
+		report, desired := state.decide(candidates)
+		if report {
+			reports++
+			state.commit(desired)
+		}
+	}
+	if state.resamples != 15 || reports != 1 {
+		t.Fatalf("changed ticks: resamples=%d reports=%d, want 15/1", state.resamples, reports)
+	}
+}

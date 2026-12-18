@@ -2,6 +2,7 @@ package coord
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
@@ -776,6 +777,219 @@ func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 	}
 	if rFlip2.Version() != 2 {
 		t.Fatalf("second flipped reload version = %d, want 2 (idempotent)", rFlip2.Version())
+	}
+}
+
+func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	r := newTestRegistry(t, cfg)
+	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	if _, err := r.Register("bob", "pub-b", hashOf("b2")); err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
+	before := r.Version()
+
+	changed, err := r.SetNodeObservedEndpoints("Alice", []string{
+		"198.51.100.20:51820",
+		"203.0.113.7:51820",
+		"198.51.100.20:51820",
+	})
+	if err != nil || !changed {
+		t.Fatalf("SetNodeObservedEndpoints = %v, %v; want changed", changed, err)
+	}
+	if r.Version() != before+1 {
+		t.Fatalf("version = %d, want %d", r.Version(), before+1)
+	}
+
+	// Same normalized set must not bump the version or rewrite state.
+	stateBefore, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	changed, err = r.SetNodeObservedEndpoints("alice", []string{
+		"203.0.113.7:51820",
+		"198.51.100.20:51820",
+	})
+	if err != nil || changed {
+		t.Fatalf("repeat SetNodeObservedEndpoints = %v, %v; want unchanged", changed, err)
+	}
+	if r.Version() != before+1 {
+		t.Fatalf("version after repeat = %d, want %d", r.Version(), before+1)
+	}
+	stateAfter, err := os.ReadFile(cfg.StatePath)
+	if err != nil {
+		t.Fatalf("read state after repeat: %v", err)
+	}
+	if string(stateBefore) != string(stateAfter) {
+		t.Fatal("unchanged observed endpoints rewrote state file")
+	}
+
+	// Persisted state carries observed endpoints sorted, separately from reported.
+	var persisted registryState
+	if err := json.Unmarshal(stateAfter, &persisted); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if len(persisted.Nodes) != 2 {
+		t.Fatalf("persisted nodes = %+v, want 2", persisted.Nodes)
+	}
+	alice := persisted.Nodes[0]
+	if alice.Name != "alice" {
+		alice = persisted.Nodes[1]
+	}
+	want := []string{"198.51.100.20:51820", "203.0.113.7:51820"}
+	if len(alice.ObservedEndpoints) != len(want) || alice.ObservedEndpoints[0] != want[0] || alice.ObservedEndpoints[1] != want[1] {
+		t.Fatalf("persisted observed endpoints = %v, want %v", alice.ObservedEndpoints, want)
+	}
+	if len(alice.Endpoints) != 0 {
+		t.Fatalf("persisted reported endpoints = %v, want none", alice.Endpoints)
+	}
+
+	// Reload keeps observations hidden from snapshot while switches are off.
+	r2, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got := r2.Snapshot().Peers[0].Endpoints; len(got) != 0 {
+		t.Fatalf("reloaded hidden snapshot endpoints = %v, want none", got)
+	}
+
+	// Clearing observations is a change; clearing again is not.
+	changed, err = r2.SetNodeObservedEndpoints("alice", nil)
+	if err != nil || !changed {
+		t.Fatalf("clear SetNodeObservedEndpoints = %v, %v; want changed", changed, err)
+	}
+	clearVersion := r2.Version()
+	changed, err = r2.SetNodeObservedEndpoints("alice", []string{})
+	if err != nil || changed || r2.Version() != clearVersion {
+		t.Fatalf("repeat clear = %v, %v version=%d; want unchanged", changed, err, r2.Version())
+	}
+
+	// Same validation rules as reported endpoints.
+	ver := r2.Version()
+	bad := []struct {
+		name string
+		eps  []string
+	}{
+		{"loopback", []string{"127.0.0.1:51820"}},
+		{"unspecified", []string{"0.0.0.0:51820"}},
+		{"multicast", []string{"224.0.0.1:51820"}},
+		{"broadcast", []string{"255.255.255.255:51820"}},
+		{"no port", []string{"203.0.113.7"}},
+		{"port zero", []string{"203.0.113.7:0"}},
+		{"empty", []string{""}},
+		{"garbage", []string{"not-an-address"}},
+	}
+	for _, tt := range bad {
+		if changed, err := r2.SetNodeObservedEndpoints("alice", tt.eps); err == nil || changed {
+			t.Errorf("%s: SetNodeObservedEndpoints = %v, %v; want error", tt.name, changed, err)
+		}
+		if r2.Version() != ver {
+			t.Fatalf("%s bumped version to %d, want %d", tt.name, r2.Version(), ver)
+		}
+	}
+	if changed, err := r2.SetNodeObservedEndpoints("missing", []string{"203.0.113.7:51820"}); err == nil || changed {
+		t.Fatalf("missing node SetNodeObservedEndpoints = %v, %v; want error", changed, err)
+	}
+	if changed, err := r2.SetNodeObservedEndpoints("alice", []string{"203.0.113.7:51820"}); err != nil || !changed {
+		t.Fatalf("valid SetNodeObservedEndpoints = %v, %v; want changed", changed, err)
+	}
+	reloaded, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("reload after valid observed: %v", err)
+	}
+	if got := reloaded.Nodes(); len(got) != 2 || got[0].Name != "alice" || len(got[0].Endpoints) != 0 {
+		t.Fatalf("admin nodes = %+v, want alice with no reported endpoints", got)
+	}
+}
+
+func TestSnapshotObservedEndpointGating(t *testing.T) {
+	reported := []string{"192.168.1.20:51820"}
+	observed := []string{"203.0.113.9:51820"}
+	tests := []struct {
+		name     string
+		expose   bool
+		direct   bool
+		want     []string
+		wantNone bool
+	}{
+		{"both off", false, false, nil, true},
+		{"direct only", false, true, nil, true},
+		{"expose only", true, false, reported, false},
+		{"expose and direct", true, true, []string{"192.168.1.20:51820", "203.0.113.9:51820"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+			cfg.ExposeEndpoints = tt.expose
+			cfg.DirectPeers = tt.direct
+			r := newTestRegistry(t, cfg)
+			_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+			if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
+				t.Fatalf("Register: %v", err)
+			}
+			if changed, err := r.SetNodeEndpoints("alice", reported); err != nil || !changed {
+				t.Fatalf("SetNodeEndpoints = %v, %v", changed, err)
+			}
+			if changed, err := r.SetNodeObservedEndpoints("alice", observed); err != nil || !changed {
+				t.Fatalf("SetNodeObservedEndpoints = %v, %v", changed, err)
+			}
+			snap := r.Snapshot()
+			if len(snap.Peers) != 1 {
+				t.Fatalf("peers = %+v, want 1", snap.Peers)
+			}
+			got := snap.Peers[0].Endpoints
+			if tt.wantNone {
+				if len(got) != 0 {
+					t.Fatalf("snapshot endpoints = %v, want none", got)
+				}
+			} else if len(got) != len(tt.want) {
+				t.Fatalf("snapshot endpoints = %v, want %v", got, tt.want)
+			} else {
+				for i := range got {
+					if got[i] != tt.want[i] {
+						t.Fatalf("snapshot endpoints = %v, want %v", got, tt.want)
+					}
+				}
+			}
+			// Admin view never includes observed endpoints.
+			nodes := r.Nodes()
+			if len(nodes) != 1 || len(nodes[0].Endpoints) != 1 || nodes[0].Endpoints[0] != reported[0] {
+				t.Fatalf("admin nodes = %+v, want reported only %v", nodes, reported)
+			}
+		})
+	}
+}
+
+func TestLoadOldStateWithoutObservedEndpoints(t *testing.T) {
+	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
+	cfg.ExposeEndpoints = true
+	cfg.DirectPeers = true
+	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	// Pre-WP2 state: node records have endpoints but no observed_endpoints.
+	old := `{"version":1,"next_ip":"10.0.0.3","nodes":[{"name":"alice","public_key":"pub-a","allowed_ip":"10.0.0.2","endpoints":["192.168.1.20:51820"]}],"bootstrap_hashes":[],"cred_hashes":[]}`
+	if err := os.WriteFile(cfg.StatePath, []byte(old), 0o600); err != nil {
+		t.Fatalf("write old state: %v", err)
+	}
+	r, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("NewRegistry old state: %v", err)
+	}
+	snap := r.Snapshot()
+	if len(snap.Peers) != 1 || len(snap.Peers[0].Endpoints) != 1 || snap.Peers[0].Endpoints[0] != "192.168.1.20:51820" {
+		t.Fatalf("old state snapshot endpoints = %+v, want reported only", snap.Peers)
+	}
+	if changed, err := r.SetNodeObservedEndpoints("alice", []string{"203.0.113.9:51820"}); err != nil || !changed {
+		t.Fatalf("SetNodeObservedEndpoints after old load = %v, %v", changed, err)
+	}
+	snap = r.Snapshot()
+	want := []string{"192.168.1.20:51820", "203.0.113.9:51820"}
+	if len(snap.Peers[0].Endpoints) != len(want) || snap.Peers[0].Endpoints[0] != want[0] || snap.Peers[0].Endpoints[1] != want[1] {
+		t.Fatalf("snapshot after observation = %v, want %v", snap.Peers[0].Endpoints, want)
 	}
 }
 

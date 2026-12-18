@@ -24,6 +24,11 @@ type nodeRecord struct {
 	PublicKey string   `json:"public_key"`
 	AllowedIP string   `json:"allowed_ip"`
 	Endpoints []string `json:"endpoints,omitempty"`
+	// ObservedEndpoints are endpoints the server's WireGuard device observed
+	// for this node (e.g. the NAT-mapped source address learned via roaming).
+	// They are stored separately from client-reported Endpoints and only
+	// merged into snapshots when both ExposeEndpoints and DirectPeers are on.
+	ObservedEndpoints []string `json:"observed_endpoints,omitempty"`
 }
 
 type credRecord struct {
@@ -190,6 +195,12 @@ func (r *Registry) loadState(data []byte) error {
 		}
 		// Old state files omit endpoints; normalizeEndpoints maps nil to nil.
 		n.Endpoints = eps
+		obs, err := normalizeEndpoints(n.ObservedEndpoints)
+		if err != nil {
+			return corrupt("node %q has invalid observed endpoints: %v", n.Name, err)
+		}
+		// Old state files omit observed_endpoints; nil stays nil.
+		n.ObservedEndpoints = obs
 		names[n.Name] = true
 		pubkeys[n.PublicKey] = true
 		ips[addr] = true
@@ -582,6 +593,31 @@ func normalizeEndpoints(eps []string) ([]string, error) {
 	return out, nil
 }
 
+// mergeEndpointSets returns the sorted, de-duplicated union of two normalized
+// endpoint sets. Inputs come from normalizeEndpoints, so the result stays
+// canonical without re-validating or applying the per-set size limit.
+func mergeEndpointSets(a, b []string) []string {
+	if len(a) == 0 {
+		return append([]string(nil), b...)
+	}
+	if len(b) == 0 {
+		return append([]string(nil), a...)
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, eps := range [][]string{a, b} {
+		for _, ep := range eps {
+			if _, dup := seen[ep]; dup {
+				continue
+			}
+			seen[ep] = struct{}{}
+			out = append(out, ep)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func endpointsEqual(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -626,6 +662,51 @@ func (r *Registry) SetNodeEndpoints(name string, eps []string) (bool, error) {
 
 	nextNodes := cloneNodes(r.nodes)
 	nextNodes[idx].Endpoints = normalized
+	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, r.creds)
+	if err := r.persistState(st); err != nil {
+		return false, err
+	}
+	r.version++
+	r.nodes = nextNodes
+	r.invalidateSnapshotLocked()
+	return true, nil
+}
+
+// SetNodeObservedEndpoints replaces the server-observed endpoint set for
+// name. Validation and normalization match SetNodeEndpoints (host:port,
+// rejecting loopback/unspecified/multicast/broadcast/port 0); an empty list
+// clears the observations. When the normalized set is unchanged it returns
+// changed=false without bumping the version or persisting; a change persists
+// state and bumps the version exactly like SetNodeEndpoints.
+func (r *Registry) SetNodeObservedEndpoints(name string, eps []string) (bool, error) {
+	norm, err := NormalizeName(name)
+	if err != nil {
+		return false, err
+	}
+	normalized, err := normalizeEndpoints(eps)
+	if err != nil {
+		return false, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	idx := -1
+	for i, n := range r.nodes {
+		if n.Name == norm {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false, fmt.Errorf("coord: node %q not found", norm)
+	}
+	if endpointsEqual(r.nodes[idx].ObservedEndpoints, normalized) {
+		return false, nil
+	}
+
+	nextNodes := cloneNodes(r.nodes)
+	nextNodes[idx].ObservedEndpoints = normalized
 	st := r.stateLocked(r.version+1, r.nextIP, nextNodes, r.bootstrapHashes, r.creds)
 	if err := r.persistState(st); err != nil {
 		return false, err
@@ -732,8 +813,17 @@ func (r *Registry) buildSnapshotLocked() Snapshot {
 		nd := Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
 		// Endpoints stay stored regardless; they are only exposed when the
 		// server opts in, to avoid leaking node addresses to every peer.
-		if r.cfg.ExposeEndpoints && len(n.Endpoints) > 0 {
-			nd.Endpoints = append([]string(nil), n.Endpoints...)
+		// Server-observed endpoints are merged in only when DirectPeers is
+		// also enabled (the same two-switch gate as direct endpoint use).
+		if r.cfg.ExposeEndpoints {
+			eps := n.Endpoints
+			if r.cfg.DirectPeers && len(n.ObservedEndpoints) > 0 {
+				eps = mergeEndpointSets(n.Endpoints, n.ObservedEndpoints)
+				nd.ObservedEndpoints = append([]string(nil), n.ObservedEndpoints...)
+			}
+			if len(eps) > 0 {
+				nd.Endpoints = append([]string(nil), eps...)
+			}
 		}
 		addr, err := netip.ParseAddr(n.AllowedIP)
 		entries[i] = sortableNode{node: nd, addr: addr, ok: err == nil}
@@ -764,7 +854,15 @@ func (r *Registry) buildSnapshotLocked() Snapshot {
 func cloneSnapshot(s Snapshot) Snapshot {
 	out := s
 	out.Peers = make([]Node, len(s.Peers))
-	copy(out.Peers, s.Peers)
+	for i := range s.Peers {
+		out.Peers[i] = s.Peers[i]
+		if s.Peers[i].Endpoints != nil {
+			out.Peers[i].Endpoints = append([]string(nil), s.Peers[i].Endpoints...)
+		}
+		if s.Peers[i].ObservedEndpoints != nil {
+			out.Peers[i].ObservedEndpoints = append([]string(nil), s.Peers[i].ObservedEndpoints...)
+		}
+	}
 	if s.DNS != nil {
 		out.DNS = make(map[string]string, len(s.DNS))
 		for k, v := range s.DNS {
@@ -783,8 +881,10 @@ func (r *Registry) Version() int64 {
 	return r.version
 }
 
-// Nodes returns every registered node with its stored endpoints, sorted
-// by AllowedIP like a snapshot. Unlike Snapshot, stored endpoints are
+// Nodes returns every registered node with its stored client-reported
+// endpoints, sorted by AllowedIP like a snapshot. Server-observed endpoints
+// are deliberately excluded: admin GET /v1/nodes reports only what clients
+// reported, never observations. Unlike Snapshot, stored endpoints are
 // included regardless of ExposeEndpoints; this is the administrator view.
 func (r *Registry) Nodes() []Node {
 	r.mu.Lock()
@@ -860,6 +960,9 @@ func cloneNodes(nodes []nodeRecord) []nodeRecord {
 	for i := range out {
 		if len(out[i].Endpoints) > 0 {
 			out[i].Endpoints = append([]string(nil), out[i].Endpoints...)
+		}
+		if len(out[i].ObservedEndpoints) > 0 {
+			out[i].ObservedEndpoints = append([]string(nil), out[i].ObservedEndpoints...)
 		}
 	}
 	return out

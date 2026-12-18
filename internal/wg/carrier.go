@@ -43,6 +43,13 @@ type PeerStats struct {
 	LastHandshake time.Time
 	TransmitBytes int64
 	ReceiveBytes  int64
+	// Endpoint is the peer's current UDP endpoint in host:port form (IPv6
+	// bracketed), as last configured or learned via WireGuard roaming. The
+	// zero value "" means unknown or unavailable: the backend has no endpoint
+	// for this peer (for example no inbound packet has been seen yet, or the
+	// carrier does not expose one). An empty Endpoint never clears an
+	// existing endpoint; callers should skip empty values.
+	Endpoint string
 }
 
 // CarrierStatus is a carrier-agnostic snapshot of a live WireGuard interface.
@@ -74,6 +81,31 @@ type Carrier interface {
 	// keys absent from peers are removed.
 	UpdatePeers(peers []config.Peer) error
 	Close() error
+}
+
+// formatUDPEndpoint renders a carrier's *net.UDPAddr endpoint as host:port
+// (IPv6 bracketed). A nil address yields the zero value "", meaning unknown.
+func formatUDPEndpoint(ep *net.UDPAddr) string {
+	if ep == nil {
+		return ""
+	}
+	return ep.String()
+}
+
+// Status queries live peer stats (including endpoints learned via roaming)
+// from the server tunnel's active carrier. A nil carrier yields an empty
+// status without error.
+func (t *ServerTunnel) Status() (CarrierStatus, error) {
+	if t == nil {
+		return CarrierStatus{}, nil
+	}
+	t.mu.Lock()
+	c := t.carrier
+	t.mu.Unlock()
+	if c == nil {
+		return CarrierStatus{}, nil
+	}
+	return c.Status()
 }
 
 // validateDarwinCarrier enforces that darwin never silently downgrades an
