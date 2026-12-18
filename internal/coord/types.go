@@ -22,6 +22,13 @@ type Node struct {
 	PublicKey string   `json:"public_key"`
 	AllowedIP string   `json:"allowed_ip"`
 	Endpoints []string `json:"endpoints,omitempty"`
+	// ObservedEndpoints are the server-observed endpoints for this node
+	// (the source addresses the server's WireGuard device learned for the
+	// node's socket via roaming). They are populated only when both
+	// ExposeEndpoints and DirectPeers are enabled, alongside the merged
+	// Endpoints union, so direct-peer clients can rank srv-observed
+	// candidates above other advertised ones. Admin views never carry it.
+	ObservedEndpoints []string `json:"observed_endpoints,omitempty"`
 }
 
 // ServerInfo describes the coordination server in a snapshot.

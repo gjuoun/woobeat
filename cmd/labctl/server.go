@@ -193,7 +193,24 @@ func cmdSrv(args []string) int {
 	}
 	fmt.Printf("labctl: state %s (pid %d)\n", wg.ServerStatePath, state.PID)
 
-	<-signals
+	var observedTicker *time.Ticker
+	var observedTick <-chan time.Time
+	if registry != nil {
+		observedTicker = time.NewTicker(serverObservedEndpointInterval)
+		observedTick = observedTicker.C
+	}
+	waiting := true
+	for waiting {
+		select {
+		case <-signals:
+			waiting = false
+		case <-observedTick:
+			reportObservedEndpoints(tunnel, registry)
+		}
+	}
+	if observedTicker != nil {
+		observedTicker.Stop()
+	}
 	fmt.Println("labctl: teardown requested")
 	if coordServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -214,6 +231,41 @@ func cmdSrv(args []string) int {
 	}
 	fmt.Printf("labctl: interface %s down\n", state.Interface)
 	return 0
+}
+
+// serverObservedEndpointInterval is how often srv reads its own WireGuard
+// peers' current endpoints and writes them back to the coordinator registry.
+const serverObservedEndpointInterval = 30 * time.Second
+
+// reportObservedEndpoints reads the server tunnel's live peer endpoints and
+// stores each non-empty endpoint under the registry node owning that public
+// key. Failures are logged and the next tick retries; observation problems
+// never interrupt the coordinator.
+func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) {
+	st, err := tunnel.Status()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: server observed endpoints: %v\n", err)
+		return
+	}
+	if len(st.Peers) == 0 {
+		return
+	}
+	byKey := make(map[string]string)
+	for _, n := range registry.Nodes() {
+		byKey[n.PublicKey] = n.Name
+	}
+	for _, p := range st.Peers {
+		if p.Endpoint == "" {
+			continue
+		}
+		name, ok := byKey[p.PublicKey]
+		if !ok {
+			continue
+		}
+		if _, err := registry.SetNodeObservedEndpoints(name, []string{p.Endpoint}); err != nil {
+			fmt.Fprintf(os.Stderr, "labctl: server observed endpoint %s for %s: %v\n", p.Endpoint, name, err)
+		}
+	}
 }
 
 // coordListenIP parses the IP literal from server.coord.listen.

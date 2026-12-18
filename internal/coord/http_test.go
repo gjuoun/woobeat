@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -631,6 +632,40 @@ func TestAdminEndpointsAuthAndList(t *testing.T) {
 	}
 }
 
+// TestAdminEndpointsExcludeObserved pins that GET /v1/nodes reports only
+// client-reported endpoints and never the server's observed endpoints.
+func TestAdminEndpointsExcludeObserved(t *testing.T) {
+	fx := w5bNewAdminFixture(t, true)
+	changed, err := fx.reg.SetNodeObservedEndpoints("node-a", []string{"198.51.100.9:51820"})
+	if err != nil || !changed {
+		t.Fatalf("SetNodeObservedEndpoints = %v, %v; want changed", changed, err)
+	}
+	rec := w3bRequest(t, fx.h, http.MethodGet, "/v1/nodes", fx.adminToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin GET /v1/nodes: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "198.51.100.9:51820") {
+		t.Fatalf("GET /v1/nodes leaked observed endpoint: %s", rec.Body.String())
+	}
+	var resp struct {
+		Nodes   []w5bAdminNodeView `json:"nodes"`
+		Version int64              `json:"version"`
+	}
+	w3bDecodeJSON(t, rec.Body.Bytes(), &resp)
+	if resp.Version != fx.reg.Version() {
+		t.Fatalf("GET /v1/nodes version = %d, want %d", resp.Version, fx.reg.Version())
+	}
+	var a *w5bAdminNodeView
+	for i := range resp.Nodes {
+		if resp.Nodes[i].Name == "node-a" {
+			a = &resp.Nodes[i]
+		}
+	}
+	if a == nil || len(a.Endpoints) != 1 || a.Endpoints[0] != "203.0.113.7:51820" {
+		t.Fatalf("node-a admin view = %+v, want reported [203.0.113.7:51820]", a)
+	}
+}
+
 // TestAdminNodesEmptyListCarriesVersion verifies GET /v1/nodes keeps
 // reporting the current version once every node has been removed.
 func TestAdminNodesEmptyListCarriesVersion(t *testing.T) {
@@ -719,5 +754,76 @@ func TestAdminDeleteNode(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("DELETE %s: status=%d, want 404", path, rec.Code)
 		}
+	}
+}
+
+// TestSnapshotObservedEndpointsDownlinkMatrix pins the WP3 downlink gating:
+// Node.ObservedEndpoints appears in authenticated snapshots only when both
+// ExposeEndpoints and DirectPeers are on (with Endpoints keeping the merged
+// union), and admin GET /v1/nodes never carries observed values.
+func TestSnapshotObservedEndpointsDownlinkMatrix(t *testing.T) {
+	reported := []string{"192.168.1.20:51820"}
+	observed := []string{"203.0.113.9:51820"}
+	tests := []struct {
+		name      string
+		expose    bool
+		direct    bool
+		wantObs   []string
+		wantUnion []string
+	}{
+		{"both on", true, true, observed, []string{"192.168.1.20:51820", "203.0.113.9:51820"}},
+		{"expose only", true, false, nil, reported},
+		{"direct only", false, true, nil, nil},
+		{"both off", false, false, nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := w3bRegistryConfig(t, "10.42.0.0/24", "10.42.0.1")
+			cfg.ExposeEndpoints = tt.expose
+			cfg.DirectPeers = tt.direct
+			reg := w3bNewRegistry(t, cfg)
+			w3bAddBootstrap(t, reg, "boot-a")
+			h := NewHandler(reg, HandlerOptions{AdminTokenHashes: [][]byte{w3bHash("admin-token")}})
+			rec := w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-a", []byte("{\"name\":\"node-a\",\"public_key\":\"pubkey-a\"}"), nil)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("register: status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			var rr RegisterResponse
+			w3bDecodeJSON(t, rec.Body.Bytes(), &rr)
+			rec = w3bRequest(t, h, http.MethodPut, "/v1/endpoints", rr.NodeToken, []byte("{\"endpoints\":[\"192.168.1.20:51820\"]}"), nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("put endpoints: status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if changed, err := reg.SetNodeObservedEndpoints("node-a", observed); err != nil || !changed {
+				t.Fatalf("SetNodeObservedEndpoints = %v, %v; want changed", changed, err)
+			}
+			rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", rr.NodeToken, nil, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("snapshot: status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			var snap Snapshot
+			w3bDecodeJSON(t, rec.Body.Bytes(), &snap)
+			if len(snap.Peers) != 1 {
+				t.Fatalf("snapshot peers = %+v, want 1", snap.Peers)
+			}
+			node := snap.Peers[0]
+			if !slices.Equal(node.ObservedEndpoints, tt.wantObs) {
+				t.Errorf("observed_endpoints = %v, want %v", node.ObservedEndpoints, tt.wantObs)
+			}
+			if !slices.Equal(node.Endpoints, tt.wantUnion) {
+				t.Errorf("endpoints union = %v, want %v", node.Endpoints, tt.wantUnion)
+			}
+			hasKey := strings.Contains(rec.Body.String(), "\"observed_endpoints\"")
+			if hasKey != (len(tt.wantObs) > 0) {
+				t.Errorf("snapshot body observed_endpoints present=%v, want %v: %s", hasKey, len(tt.wantObs) > 0, rec.Body.String())
+			}
+			rec = w3bRequest(t, h, http.MethodGet, "/v1/nodes", "admin-token", nil, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("admin nodes: status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "203.0.113.9:51820") || strings.Contains(rec.Body.String(), "observed") {
+				t.Fatalf("GET /v1/nodes leaked observed endpoint: %s", rec.Body.String())
+			}
+		})
 	}
 }

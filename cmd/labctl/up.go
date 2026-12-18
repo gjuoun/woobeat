@@ -115,9 +115,9 @@ func cmdUp(args []string) int {
 				// are merged on top and installed at bring-up so their host
 				// routes exist from the start.
 				directBasePeers = mergePeerLists(activeConf.Peers, staticPeers)
-				var desired []config.Peer
+				var desired []directPeerCandidate
 				if snap.DirectPeers {
-					desired = directPeersFromSnapshot(snap, ownPubStr, localInterfaceAddrs())
+					desired = directCandidatesFromSnapshot(snap, ownPubStr, localInterfaceAddrs())
 				}
 				tracker.Observe(time.Now(), desired, nil)
 				activeConf.Peers = mergePeerLists(directBasePeers, tracker.ActivePeers())
@@ -140,31 +140,50 @@ func cmdUp(args []string) int {
 	if client != nil {
 		c := client
 		confForPoll := activeConf
-		var lastReported []string
-		haveReported := false
-		reportEndpoints := func(ctx context.Context) {
+		var endpointMu sync.Mutex
+		endpointState := endpointRefreshState{advertise: advertiseEndpoints}
+		reportEndpoints := func(ctx context.Context, periodic bool) {
+			endpointMu.Lock()
+			defer endpointMu.Unlock()
+			if periodic && !endpointState.onPeriodicTick() {
+				return
+			}
 			var current []string
 			if advertiseEndpoints {
 				current = endpointCandidateStrings(tunnel.EndpointCandidates())
-			} else {
-				// Opting out withdraws candidates advertised by an earlier
-				// run; otherwise stale endpoints stay in every snapshot.
-				current = []string{}
 			}
-			if haveReported && !endpointsChanged(lastReported, current) {
+			report, desired := endpointState.decide(current)
+			if !report {
 				return
 			}
-			if err := c.ReportEndpoints(ctx, current); err != nil {
+			if err := c.ReportEndpoints(ctx, desired); err != nil {
 				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator report endpoints: %v\n", err)
 				return
 			}
-			lastReported = current
-			haveReported = true
+			endpointState.commit(desired)
 		}
-		reportEndpoints(context.Background())
+		reportEndpoints(context.Background(), false)
+		if advertiseEndpoints {
+			// Local interface changes never bump the snapshot version, so
+			// resample on a fixed ticker independent of Poll's onChange and
+			// the 1s direct-peer status ticker (which only runs when
+			// direct-peers is enabled).
+			go func() {
+				ticker := time.NewTicker(endpointResampleInterval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-pollCtx.Done():
+						return
+					case <-ticker.C:
+						reportEndpoints(pollCtx, true)
+					}
+				}
+			}()
+		}
 		go func() {
 			err := c.Poll(pollCtx, func(s coord.Snapshot) {
-				defer reportEndpoints(pollCtx)
+				defer reportEndpoints(pollCtx, false)
 				peer, err := serverPeerFromSnapshotWithRoutes(s, tunnelDestinationCIDRs(confForPoll))
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
@@ -177,9 +196,9 @@ func cmdUp(args []string) int {
 					directMu.Lock()
 					defer directMu.Unlock()
 					directBasePeers = mergePeerLists([]config.Peer{peer}, staticPeers)
-					var desired []config.Peer
+					var desired []directPeerCandidate
 					if s.DirectPeers {
-						desired = directPeersFromSnapshot(s, ownPubStr, localInterfaceAddrs())
+						desired = directCandidatesFromSnapshot(s, ownPubStr, localInterfaceAddrs())
 					}
 					tracker.Observe(time.Now(), desired, nil)
 					return tunnel.UpdatePeers(mergePeerLists(directBasePeers, tracker.ActivePeers()))
@@ -217,9 +236,9 @@ func cmdUp(args []string) int {
 							handshakes[ps.PublicKey] = ps.LastHandshake
 						}
 						directMu.Lock()
-						add, remove := tracker.Observe(now, tracker.lastDesired(), handshakes)
+						add, remove, changed := tracker.Observe(now, tracker.lastDesired(), handshakes)
 						var updateErr error
-						if len(add) > 0 || len(remove) > 0 {
+						if len(add) > 0 || len(remove) > 0 || changed {
 							updateErr = tunnel.UpdatePeers(mergePeerLists(directBasePeers, tracker.ActivePeers()))
 						}
 						directMu.Unlock()

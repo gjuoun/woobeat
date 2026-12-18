@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
@@ -56,6 +57,61 @@ func sameEndpointList(a, b []string) bool {
 // the last successfully reported one.
 func endpointsChanged(last, current []string) bool {
 	return !sameEndpointList(last, current)
+}
+
+// endpointResampleInterval is how often the client re-enumerates local
+// interface addresses. Local network changes do not bump the coordinator
+// snapshot version, so without a periodic trigger new candidates would never
+// be reported. 30s keeps snapshot candidates fresh within the 35s acceptance
+// bound while avoiding constant interface enumeration.
+const endpointResampleInterval = 30 * time.Second
+
+// endpointRefreshState tracks one client's endpoint advertisement decisions.
+// Methods are pure state transitions (no I/O) so periodic trigger behavior is
+// unit-testable.
+type endpointRefreshState struct {
+	advertise    bool
+	lastReported []string
+	haveReported bool
+	resamples    int
+}
+
+// endpointReportDecision decides whether the sampled candidate list must be
+// PUT to the coordinator. With advertising enabled only a normalized change
+// from the last successful report triggers a PUT. With advertising disabled
+// the desired list is empty, so an earlier run's candidates are withdrawn
+// once and nothing is reported afterwards.
+func endpointReportDecision(advertise bool, candidates, lastReported []string, haveReported bool) (report bool, desired []string) {
+	desired = []string{}
+	if advertise {
+		desired = normalizeEndpointStrings(candidates)
+	}
+	if haveReported && !endpointsChanged(lastReported, desired) {
+		return false, desired
+	}
+	return true, desired
+}
+
+// decide returns whether (and with what list) the sampled candidates must be
+// reported now.
+func (s *endpointRefreshState) decide(candidates []string) (report bool, desired []string) {
+	return endpointReportDecision(s.advertise, candidates, s.lastReported, s.haveReported)
+}
+
+// onPeriodicTick records a periodic resample trigger. It returns false when
+// advertisement is disabled so the caller neither samples nor reports.
+func (s *endpointRefreshState) onPeriodicTick() bool {
+	if !s.advertise {
+		return false
+	}
+	s.resamples++
+	return true
+}
+
+// commit records a successful report so identical samples are not re-PUT.
+func (s *endpointRefreshState) commit(desired []string) {
+	s.lastReported = append([]string(nil), desired...)
+	s.haveReported = true
 }
 
 // loadBootstrapTokenHashes reads one bootstrap token per line, trims
@@ -162,6 +218,27 @@ func peersFromSnapshot(snap coord.Snapshot) []config.Peer {
 			continue
 		}
 		out = append(out, config.Peer{Name: node.Name, PublicKey: key, AllowedIPs: allowed})
+	}
+	return out
+}
+
+// directCandidatesFromSnapshot builds the ordered direct-peer candidate
+// queues from a coordinator snapshot. The local node (matched by public
+// key) and peers without any usable endpoint are skipped. Queue order is
+// same-subnet advertised > server-observed > remaining advertised (see
+// orderedDirectEndpoints); the tracker installs the queue head first.
+func directCandidatesFromSnapshot(snap coord.Snapshot, ownPub string, localAddrs []netip.Addr) []directPeerCandidate {
+	ownPub = strings.TrimSpace(ownPub)
+	out := make([]directPeerCandidate, 0, len(snap.Peers))
+	for _, node := range snap.Peers {
+		if ownPub != "" && strings.TrimSpace(node.PublicKey) == ownPub {
+			continue
+		}
+		cand := directPeerCandidatesFromNode(node, localAddrs)
+		if cand == nil {
+			continue
+		}
+		out = append(out, *cand)
 	}
 	return out
 }

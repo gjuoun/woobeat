@@ -1,0 +1,114 @@
+[host] repo=/Users/junguo/.layerfs/home/sandbox/host/workspaces/m2w4-wp3 arch=arm64
+[host] running inner precheck ...
+== env ==
+Linux ea1644542142 7.2.12-orbstack-00394-gbecdd6130068 #1 SMP PREEMPT Thu Oct 22 22:17:17 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+ip utility, iproute2-6.1.0, libbpf 1.3.0
+wireguard-tools v1.0.20210914 - https://git.zx2c4.com/wireguard-tools/
+kernel_wireguard=available
+== keys ==
+Warning: writing to world accessible file.
+Consider setting the umask to 077 and trying again.
+Warning: writing to world accessible file.
+Consider setting the umask to 077 and trying again.
+a_pub=Vao5jHGZas0MBUHLwHMTJ5lLCBJPW3gX3l2VKSBV3jk=
+b_pub=O+uQp1wpwNRTzXRhuHob3JCiWMnzt4kib1h7CXMPnlQ=
+== topology ==
+outer_ping_pre=ok
+outer_ping_alias_pre=ok
+== configs (static) ==
+pids a=393 b=394
+--- upA.log ---
+netlink: add wireguard link woobeat mtu 1420
+netlink: addr add 10.88.0.2/32 dev woobeat
+wgctrl: configure device woobeat fwmark=0x51820 peers=1
+netlink: link set woobeat up
+run: ip route add 10.88.0.3/32 dev woobeat
+labctl: interface woobeat up (addr 10.88.0.2/32, 1 routes)
+labctl: carrier kernel (rules=0, dns=false)
+labctl: state /tmp/woobeat-state.json (pid 393)
+--- upB.log ---
+netlink: add wireguard link woobeat mtu 1420
+netlink: addr add 10.88.0.3/32 dev woobeat
+wgctrl: configure device woobeat fwmark=0x51820 peers=1
+netlink: link set woobeat up
+run: ip route add 10.88.0.2/32 dev woobeat
+labctl: interface woobeat up (addr 10.88.0.3/32, 1 routes)
+labctl: carrier kernel (rules=0, dns=false)
+labctl: state /tmp/woobeat-state.json (pid 394)
+carrierA=kernel
+carrierB=kernel
+== initial handshake + ping ==
+ping_initial=1
+--- wg show A (initial) ---
+interface: woobeat
+  public key: Vao5jHGZas0MBUHLwHMTJ5lLCBJPW3gX3l2VKSBV3jk=
+  private key: (hidden)
+  listening port: 51831
+  fwmark: 0x51820
+
+peer: O+uQp1wpwNRTzXRhuHob3JCiWMnzt4kib1h7CXMPnlQ=
+  endpoint: 10.77.0.2:51832
+  allowed ips: 10.88.0.3/32
+  latest handshake: Now
+  transfer: 252 B received, 308 B sent
+  persistent keepalive: every 25 seconds
+--- wg show B (initial) ---
+interface: woobeat
+  public key: O+uQp1wpwNRTzXRhuHob3JCiWMnzt4kib1h7CXMPnlQ=
+  private key: (hidden)
+  listening port: 51832
+  fwmark: 0x51820
+
+peer: Vao5jHGZas0MBUHLwHMTJ5lLCBJPW3gX3l2VKSBV3jk=
+  endpoint: 10.77.0.1:51831
+  allowed ips: 10.88.0.2/32
+  latest handshake: Now
+  transfer: 308 B received, 400 B sent
+  persistent keepalive: every 25 seconds
+hs_a_pre=1797572922
+== break old endpoint (delete B primary outer addr) ==
+2 packets transmitted, 0 received, 100% packet loss, time 1021ms
+
+--- wg show A (broken) ---
+interface: woobeat
+  public key: Vao5jHGZas0MBUHLwHMTJ5lLCBJPW3gX3l2VKSBV3jk=
+  private key: (hidden)
+  listening port: 51831
+  fwmark: 0x51820
+
+peer: O+uQp1wpwNRTzXRhuHob3JCiWMnzt4kib1h7CXMPnlQ=
+  endpoint: 10.77.0.2:51832
+  allowed ips: 10.88.0.3/32
+  latest handshake: 5 seconds ago
+  transfer: 252 B received, 564 B sent
+  persistent keepalive: every 25 seconds
+== phase1: hot update in A -> 10.77.0.22:51832 ==
+path=wgctrl ConfigureDevice UpdateOnly+ReplaceAllowedIPs (kernelPeerConfigs shape via carrier.UpdatePeers)
+ConfigureDevice(UpdateOnly, endpoint=10.77.0.22:51832) ok
+readback endpoint=10.77.0.22:51832 last_handshake=2026-12-18T05:48:42Z
+--- wg show A (after hotupdate) ---
+interface: woobeat
+  public key: Vao5jHGZas0MBUHLwHMTJ5lLCBJPW3gX3l2VKSBV3jk=
+  private key: (hidden)
+  listening port: 51831
+  fwmark: 0x51820
+
+peer: O+uQp1wpwNRTzXRhuHob3JCiWMnzt4kib1h7CXMPnlQ=
+  endpoint: 10.77.0.22:51832
+  allowed ips: 10.88.0.3/32
+  latest handshake: 5 seconds ago
+  transfer: 252 B received, 564 B sent
+  persistent keepalive: every 25 seconds
+endpoint_a_after=10.77.0.22:51832
+ping_phase1=0
+hs_a_phase1=1797572922
+== phase2: restart B (fresh device); fresh handshake to hot-updated endpoint ==
+netlink: add wireguard link woobeat mtu 1420
+netlink: addr add 10.88.0.3/32 dev woobeat
+wgctrl: configure device woobeat fwmark=0x51820 peers=1
+netlink: link set woobeat up
+run: ip route add 10.88.0.2/32 dev woobeat
+labctl: interface woobeat up (addr 10.88.0.3/32, 1 routes)
+labctl: carrier kernel (rules=0, dns=false)
+labctl: state /tmp/woobeat-state.json (pid 570)
+[host] inner_exit=137

@@ -40,7 +40,16 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 	if err != nil {
 		return st, err
 	}
-	st.ListenPort = parseListenPort(raw)
+	st.ListenPort, st.Peers = parseUserspaceStatus(raw)
+	return st, nil
+}
+
+// parseUserspaceStatus parses a wireguard-go IpcGet dump into the live listen
+// port and per-peer stats. The endpoint= line is emitted by wireguard-go only
+// when the peer has an endpoint; its absence leaves PeerStats.Endpoint empty,
+// matching wireguard-go's rendering.
+func parseUserspaceStatus(raw string) (int, []PeerStats) {
+	var peers []PeerStats
 	var cur *PeerStats
 	for _, line := range strings.Split(raw, "\n") {
 		k, v, ok := strings.Cut(line, "=")
@@ -49,8 +58,8 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 		}
 		switch k {
 		case "public_key":
-			st.Peers = append(st.Peers, PeerStats{PublicKey: normalizeUserspacePublicKey(v)})
-			cur = &st.Peers[len(st.Peers)-1]
+			peers = append(peers, PeerStats{PublicKey: normalizeUserspacePublicKey(v)})
+			cur = &peers[len(peers)-1]
 		case "last_handshake_time_sec":
 			if cur != nil {
 				if sec, err := strconv.ParseInt(v, 10, 64); err == nil && sec > 0 {
@@ -69,9 +78,13 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 					cur.ReceiveBytes = n
 				}
 			}
+		case "endpoint":
+			if cur != nil {
+				cur.Endpoint = strings.TrimSpace(v)
+			}
 		}
 	}
-	return st, nil
+	return parseListenPort(raw), peers
 }
 
 // normalizeUserspacePublicKey converts the hex key rendered by wireguard-go
