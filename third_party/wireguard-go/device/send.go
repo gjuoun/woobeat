@@ -64,6 +64,7 @@ type QueueOutboundElementsContainer struct {
 	// barrier used by the sender and the queue flushers.
 	encryptNext   atomic.Int32
 	encryptTokens atomic.Int32
+	encryptChunk  int32
 }
 
 func (device *Device) NewOutboundElement() *QueueOutboundElement {
@@ -440,6 +441,24 @@ func calculatePaddingSize(packetSize, mtu int) int {
 	return paddedSize - lastUnit
 }
 
+func (device *Device) nextEncryption(id int, spinUntil *time.Time) (*QueueOutboundElementsContainer, bool) {
+	if id <= 4 && time.Now().Before(*spinUntil) {
+		for {
+			select {
+			case c, ok := <-device.queue.encryption.c:
+				return c, ok
+			default:
+			}
+			if time.Now().After(*spinUntil) {
+				break
+			}
+			runtime.Gosched()
+		}
+	}
+	c, ok := <-device.queue.encryption.c
+	return c, ok
+}
+
 /* Encrypts the elements in the queue
  * and marks them for sequential consumption (by releasing the mutex)
  *
@@ -452,43 +471,52 @@ func (device *Device) RoutineEncryption(id int) {
 	defer device.log.Verbosef("Routine: encryption worker %d - stopped", id)
 	device.log.Verbosef("Routine: encryption worker %d - started", id)
 
-	for elemsContainer := range device.queue.encryption.c {
+	var spinUntil time.Time
+	for {
+		elemsContainer, ok := device.nextEncryption(id, &spinUntil)
+		if !ok {
+			return
+		}
 		// Multiple workers may hold tokens for the same container; each one
-		// claims elements one at a time from the shared cursor until the
-		// container is exhausted. Elements are independent buffers, so
-		// out-of-order completion is safe; the sequential consumer only sees
-		// the container after the last token releases the mutex.
-		for {
-			i := int(elemsContainer.encryptNext.Add(1)) - 1
-			if i >= len(elemsContainer.elems) {
-				break
+		// claims a contiguous chunk from the shared cursor. Elements are
+		// independent buffers, so out-of-order completion is safe; the
+		// sequential consumer only sees the container after the last token
+		// releases the mutex.
+		chunk := int(elemsContainer.encryptChunk)
+		start := int(elemsContainer.encryptNext.Add(int32(chunk))) - chunk
+		if start < len(elemsContainer.elems) {
+			end := start + chunk
+			if end > len(elemsContainer.elems) {
+				end = len(elemsContainer.elems)
 			}
-			elem := elemsContainer.elems[i]
+			for i := start; i < end; i++ {
+				elem := elemsContainer.elems[i]
 
-			// populate header fields
-			header := elem.buffer[:MessageTransportHeaderSize]
+				// populate header fields
+				header := elem.buffer[:MessageTransportHeaderSize]
 
-			fieldType := header[0:4]
-			fieldReceiver := header[4:8]
-			fieldNonce := header[8:16]
+				fieldType := header[0:4]
+				fieldReceiver := header[4:8]
+				fieldNonce := header[8:16]
 
-			binary.LittleEndian.PutUint32(fieldType, MessageTransportType)
-			binary.LittleEndian.PutUint32(fieldReceiver, elem.keypair.remoteIndex)
-			binary.LittleEndian.PutUint64(fieldNonce, elem.nonce)
+				binary.LittleEndian.PutUint32(fieldType, MessageTransportType)
+				binary.LittleEndian.PutUint32(fieldReceiver, elem.keypair.remoteIndex)
+				binary.LittleEndian.PutUint64(fieldNonce, elem.nonce)
 
-			// pad content to multiple of 16
-			paddingSize := calculatePaddingSize(len(elem.packet), int(device.tun.mtu.Load()))
-			elem.packet = append(elem.packet, paddingZeros[:paddingSize]...)
+				// pad content to multiple of 16
+				paddingSize := calculatePaddingSize(len(elem.packet), int(device.tun.mtu.Load()))
+				elem.packet = append(elem.packet, paddingZeros[:paddingSize]...)
 
-			// encrypt content and release to consumer
+				// encrypt content and release to consumer
 
-			binary.LittleEndian.PutUint64(nonce[4:], elem.nonce)
-			elem.packet = elem.keypair.send.Seal(
-				header,
-				nonce[:],
-				elem.packet,
-				nil,
-			)
+				binary.LittleEndian.PutUint64(nonce[4:], elem.nonce)
+				elem.packet = elem.keypair.send.Seal(
+					header,
+					nonce[:],
+					elem.packet,
+					nil,
+				)
+			}
 		}
 		// Each token contributes one decrement; the worker retiring the last
 		// token releases the container to the sequential consumer. The atomic
@@ -497,6 +525,7 @@ func (device *Device) RoutineEncryption(id int) {
 		if elemsContainer.encryptTokens.Add(-1) == 0 {
 			elemsContainer.Unlock()
 		}
+		spinUntil = time.Now().Add(10 * time.Millisecond)
 	}
 }
 
@@ -507,6 +536,9 @@ func (device *Device) RoutineEncryption(id int) {
 // the last token releases it.
 func (device *Device) dispatchEncryption(elemsContainer *QueueOutboundElementsContainer) {
 	tokens := len(elemsContainer.elems)
+	if len(elemsContainer.elems) > 10 && tokens > 3 {
+		tokens = 3
+	}
 	if workers := runtime.NumCPU(); tokens > workers {
 		tokens = workers
 	}
@@ -514,8 +546,11 @@ func (device *Device) dispatchEncryption(elemsContainer *QueueOutboundElementsCo
 		elemsContainer.Unlock()
 		return
 	}
+	chunk := (len(elemsContainer.elems) + tokens - 1) / tokens
+	tokens = (len(elemsContainer.elems) + chunk - 1) / chunk
 	elemsContainer.encryptNext.Store(0)
 	elemsContainer.encryptTokens.Store(int32(tokens))
+	elemsContainer.encryptChunk = int32(chunk)
 	for i := 0; i < tokens; i++ {
 		device.queue.encryption.c <- elemsContainer
 	}

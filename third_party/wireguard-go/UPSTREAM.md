@@ -25,6 +25,7 @@ Every local patch to this fork must be listed here.
 | `tun/tun_linux_test.go` | Linux tests for direct in-place `NativeTun.Read` and byte-equality of staging vs in-place `handleVirtioRead` GSO splits. | C | yes — tests for the tun patches |
 | `tun/checksum_test.go` | Tests for reused pseudo-header base across lengths and zero-alloc assertions for checksum helpers. | C | yes — tests for the checksum patch |
 | `device/pools_test.go` | Test that `WaitPool` reserve serves a Get after GC without new allocations. | C | yes — test for the pool patch |
+| `device/send.go` (chunk/spin) | Group token work into contiguous chunks (three tokens for containers over 10 elements) and let encryption workers 1–4 briefly spin up to 10 ms (with `runtime.Gosched`) for the next token to cut channel wakeup latency; container mutex barrier, nonce order and FIFO send order unchanged. | W2 | Candidate — incremental on the parallel-encryption patch |
 
 ## Maintenance rules
 
