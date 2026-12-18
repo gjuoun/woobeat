@@ -91,3 +91,41 @@ native and rules-off legs must show no pre-seeded rules (else EVIDENCE-INCOMPLET
 - `DARWIN-REAL-UTUN=blocked`, `SLAB-RX=blocked` (needs wireguard-go API change),
   `DNS-COUNTERPART=undefined`, `CACHE-OFF=blocked` (no config toggle),
   `L5-COORD-SNAPSHOT=blocked-manual`.
+
+## M2 harness additions (2026-12-18, M2-P0)
+
+Entry point unchanged (`scripts/perf-race.sh`). Lane suites share
+`suite_userspace_common` (`legs: wu-base wu knat aa-wu-base`):
+
+```bash
+bash experiments/perf-race-2026-12-16/scripts/perf-race.sh \
+  --lane L2 --suite userspace-bind --repo "$CAND_WORKTREE" \
+  --base-dir "$BASE_WORKTREE" --mtu 1420,8920 --streams p1,p4 \
+  --evidence-root experiments/perf-race-2026-12-16
+# L3: --lane L3 --suite userspace-tun (same suite_userspace_common)
+```
+
+- **Explicit baseline (M2 acceptance mandatory)**: orchestrator MUST pass
+  `--base-dir` (or `--base-bin`) for M2 lane/final gate evidence. Omitting it
+  preserves the legacy pure A/A copy (`base=cand`) but now prints an explicit
+  stderr warning `base=cand (A/A only)` and records
+  `base_mode=base=cand (A/A only)` in `env.txt`; such runs are A/A controls
+  only, never candidate-vs-baseline gates.
+- **Reverse legs (diagnostic only, audit §5-2)**: `PERF_REVERSE=1` adds
+  `*-rev` cells. `run_iperf` passes `-R`, records `reverse=1` in
+  `raw/cpu-<tag>.txt` and logs `iperf <tag> done (reverse=1)`. Reverse cells
+  are excluded from every 95%/lane gate; default off, forward behavior unchanged.
+- **UDP 8920 variants (diagnostic only, audit §5-3)**: default UDP cells remain
+  `udp<size>|1500|1420`. `PERF_UDP_JUMBO=1` adds
+  `udp<size>-j8920|9000|8920` cells, excluded from the default gates.
+- **Snapshots (audit §5-4/§5-5)**: per-leg `leg_snapshots` also writes:
+  `raw/offload-<tag>.txt` (`ss -u -i`, `netstat -s`, `/proc/net/snmp*`;
+  missing tools recorded `unavailable`), `raw/offload-gro-<tag>.txt`
+  (verbatim `UDP_GRO`/`UDP_SEGMENT` related lines, else `none`),
+  `raw/status-<tag>.txt` (raw `labctl-cand/base status`),
+  `raw/overflow-<tag>.txt` (grep `overflow|rxqueue|rx_queue` from status;
+  records `overflow/rxqueue: n/a` until L2/L3 expose the getter).
+- **Evidence root unchanged**:
+  `experiments/perf-race-2026-12-16/<LANE-DIR>/<run-id>/`; M1 evidence is
+  never overwritten. Bench execution stays orchestrator-serial under
+  `.perf-race.lock`.

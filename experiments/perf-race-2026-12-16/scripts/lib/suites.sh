@@ -34,6 +34,19 @@ set_mtu() {
 # loaded ping on the last rep, snapshots, stop, cooldown.
 run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   local cell=$1 leg=$2 r=$3 mtu=$4 par=$5 extra=$6
+  # extra tokens (separated by +): reverse | udp:<size>:<rate_m>
+  local reverse=0 udp_spec="" tok
+  if [ -n "$extra" ]; then
+    local oldifs=$IFS
+    IFS='+'
+    for tok in $extra; do
+      case "$tok" in
+        reverse) reverse=1 ;;
+        udp:*) udp_spec=$tok ;;
+      esac
+    done
+    IFS=$oldifs
+  fi
   leg_start "$leg" "$mtu"
   [ "$r" -eq 1 ] && run_ping "$cell-$leg-idle" 0
 
@@ -49,13 +62,19 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   for rep in $(seq 1 "$IPERF_RUNS"); do
     local tag="$cell-$leg-r$r-i$rep"
     if [ "$rep" -eq "$IPERF_RUNS" ]; then run_ping "$tag-load" 1; fi
-    case "$extra" in
-      udp:*)
-        local size=${extra#udp:}; size=${size%%:*}
-        local rate=${extra##*:}
-        run_iperf "$tag" 1 -u -b "${rate}M" -l "$size" ;;
-      *) run_iperf "$tag" "$par" ;;
-    esac
+    if [ -n "$udp_spec" ]; then
+      local size=${udp_spec#udp:}; size=${size%%:*}
+      local rate=${udp_spec##*:}
+      if [ "$reverse" = "1" ]; then
+        IPERF_REVERSE=1 run_iperf "$tag" 1 -u -b "${rate}M" -l "$size"
+      else
+        run_iperf "$tag" 1 -u -b "${rate}M" -l "$size"
+      fi
+    elif [ "$reverse" = "1" ]; then
+      IPERF_REVERSE=1 run_iperf "$tag" "$par"
+    else
+      run_iperf "$tag" "$par"
+    fi
   done
   fetch_loaded_ping "$cell-$leg-r$r-i$IPERF_RUNS-load"
   leg_snapshots "$cell-$leg-r$r"
@@ -104,6 +123,9 @@ suite_kernel_policy() {
       # jumbo is -P1 only per protocol; skip p4 on 8920 unless forced
       if [ "$m" = "8920" ] && [ "$s" != "1" ] && [ -z "${PERF_JUMBO_P4:-}" ]; then continue; fi
       add_cell "m${m}-p${s}|${veth}|${m}|${s}|"
+      if [ "${PERF_REVERSE:-0}" = "1" ]; then
+        add_cell "m${m}-p${s}-rev|${veth}|${m}|${s}|reverse"
+      fi
     done
   done
 }
@@ -116,11 +138,17 @@ suite_userspace_common() { # shared by userspace-bind / userspace-tun
     for s in $(expand_streams "$STREAMS"); do
       if [ "$m" = "8920" ] && [ "$s" != "1" ] && [ -z "${PERF_JUMBO_P4:-}" ]; then continue; fi
       add_cell "m${m}-p${s}|${veth}|${m}|${s}|"
+      if [ "${PERF_REVERSE:-0}" = "1" ]; then
+        add_cell "m${m}-p${s}-rev|${veth}|${m}|${s}|reverse"
+      fi
     done
   done
   for size in $(echo "${UDP_SIZES:-}" | tr ',' ' '); do
     [ -z "$size" ] && continue
     add_cell "udp${size}|1500|1420|1|udp:${size}:${UDP_RATE_M:-500}"
+    if [ "${PERF_UDP_JUMBO:-0}" = "1" ]; then
+      add_cell "udp${size}-j8920|9000|8920|1|udp:${size}:${UDP_RATE_M:-500}"
+    fi
   done
 }
 
@@ -309,5 +337,10 @@ suite_final() {
   add_cell "m1420-p1|1500|1420|1|"
   add_cell "m1420-p4|1500|1420|4|"
   add_cell "j8920-p1|9000|8920|1|"
+  if [ "${PERF_REVERSE:-0}" = "1" ]; then
+    add_cell "m1420-p1-rev|1500|1420|1|reverse"
+    add_cell "m1420-p4-rev|1500|1420|4|reverse"
+    add_cell "j8920-p1-rev|9000|8920|1|reverse"
+  fi
   run_cells
 }

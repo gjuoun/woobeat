@@ -28,6 +28,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/netip"
 	"os"
@@ -53,6 +54,12 @@ const (
 	sizeOfGSOData          = 2
 	gsoTailSentinelSize    = 1
 	stickySrcBufSize       = unix.SizeofCmsghdr + 24 // >= CmsgSpace(Inet4/6Pktinfo) on Linux
+
+	// Runtime offload switches, read once per Open (bench legs restart the
+	// process; M2 audit §3 M2-L2 / L2-10). Unset, "1" and invalid values keep
+	// the stock behavior (offload enabled); only "0" disables it.
+	envUDPGRO = "WOOBEAT_UDP_GRO"
+	envUDPGSO = "WOOBEAT_UDP_GSO"
 )
 
 var (
@@ -113,6 +120,10 @@ type linuxBind struct {
 
 	rxOverflow4 rxOverflowTracker
 	rxOverflow6 rxOverflowTracker
+
+	endpointMu  sync.Mutex
+	endpoints   map[*linuxEndpoint]struct{}
+	routeListen *netlinkRouteListener
 }
 
 // rxOverflowTracker converts the kernel's cumulative SO_RXQ_OVFL counter
@@ -147,6 +158,7 @@ func (t *rxOverflowTracker) observe(raw uint32) {
 
 type linuxEndpoint struct {
 	netip.AddrPort
+	srcMu  sync.RWMutex // guards src against concurrent route-listener ClearSrc
 	src    []byte
 	srcBuf [stickySrcBufSize]byte
 }
@@ -204,15 +216,23 @@ func (b *linuxBind) publishStateLocked() {
 	})
 }
 
-func (*linuxBind) ParseEndpoint(s string) (conn.Endpoint, error) {
+func (b *linuxBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	e, err := netip.ParseAddrPort(s)
 	if err != nil {
 		return nil, err
 	}
-	return &linuxEndpoint{AddrPort: e}, nil
+	ep := &linuxEndpoint{AddrPort: e}
+	b.registerEndpoint(ep)
+	return ep, nil
 }
 
 func (e *linuxEndpoint) ClearSrc() {
+	e.srcMu.Lock()
+	e.clearSrcLocked()
+	e.srcMu.Unlock()
+}
+
+func (e *linuxEndpoint) clearSrcLocked() {
 	if e.src != nil {
 		e.src = e.src[:0]
 	}
@@ -223,6 +243,8 @@ func (e *linuxEndpoint) DstToString() string { return e.AddrPort.String() }
 func (e *linuxEndpoint) DstToBytes() []byte  { b, _ := e.AddrPort.MarshalBinary(); return b }
 
 func (e *linuxEndpoint) SrcIP() netip.Addr {
+	e.srcMu.RLock()
+	defer e.srcMu.RUnlock()
 	switch len(e.src) {
 	case unix.CmsgSpace(unix.SizeofInet4Pktinfo):
 		info := (*unix.Inet4Pktinfo)(unsafe.Pointer(&e.src[unix.CmsgLen(0)]))
@@ -236,7 +258,7 @@ func (e *linuxEndpoint) SrcIP() netip.Addr {
 
 func (e *linuxEndpoint) SrcToString() string { return e.SrcIP().String() }
 
-func (b *linuxBind) listenConfig() *net.ListenConfig {
+func (b *linuxBind) listenConfig(groEnabled bool) *net.ListenConfig {
 	return &net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
 			var ctlErr error
@@ -259,7 +281,7 @@ func (b *linuxBind) listenConfig() *net.ListenConfig {
 				default:
 					ctlErr = fmt.Errorf("unhandled network: %s: %w", network, unix.EINVAL)
 				}
-				if ctlErr == nil {
+				if ctlErr == nil && groEnabled {
 					major, minor := linuxKernelVersion()
 					if major > 5 || (major == 5 && minor >= 12) {
 						_ = unix.SetsockoptInt(ifd, unix.IPPROTO_UDP, unix.UDP_GRO, 1)
@@ -273,8 +295,8 @@ func (b *linuxBind) listenConfig() *net.ListenConfig {
 	}
 }
 
-func (b *linuxBind) listenNet(network string, port int) (*net.UDPConn, int, error) {
-	pc, err := b.listenConfig().ListenPacket(context.Background(), network, ":"+strconv.Itoa(port))
+func (b *linuxBind) listenNet(network string, port int, groEnabled bool) (*net.UDPConn, int, error) {
+	pc, err := b.listenConfig(groEnabled).ListenPacket(context.Background(), network, ":"+strconv.Itoa(port))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -312,18 +334,21 @@ func (b *linuxBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 		return nil, 0, conn.ErrBindAlreadyOpen
 	}
 
+	groEnabled := udpOffloadEnabled(envUDPGRO)
+	gsoEnabled := udpOffloadEnabled(envUDPGSO)
+
 	var tries int
 again:
 	port := int(uport)
 	var v4conn, v6conn *net.UDPConn
 	var err error
 
-	v4conn, port, err = b.listenNet("udp4", port)
+	v4conn, port, err = b.listenNet("udp4", port, groEnabled)
 	if err != nil && !errors.Is(err, syscall.EAFNOSUPPORT) {
 		return nil, 0, err
 	}
 
-	v6conn, port, err = b.listenNet("udp6", port)
+	v6conn, port, err = b.listenNet("udp6", port, groEnabled)
 	if uport == 0 && errors.Is(err, syscall.EADDRINUSE) && tries < 100 {
 		if v4conn != nil {
 			v4conn.Close()
@@ -341,6 +366,9 @@ again:
 	var fns []conn.ReceiveFunc
 	if v4conn != nil {
 		b.ipv4TxOffload, b.ipv4RxOffload = probeUDPOffload(v4conn)
+		if !gsoEnabled {
+			b.ipv4TxOffload = false
+		}
 		b.ipv4PC = ipv4.NewPacketConn(v4conn)
 		b.ipv4 = v4conn
 		pc, rx := b.ipv4PC, b.ipv4RxOffload
@@ -350,6 +378,9 @@ again:
 	}
 	if v6conn != nil {
 		b.ipv6TxOffload, b.ipv6RxOffload = probeUDPOffload(v6conn)
+		if !gsoEnabled {
+			b.ipv6TxOffload = false
+		}
 		b.ipv6PC = ipv6.NewPacketConn(v6conn)
 		b.ipv6 = v6conn
 		pc, rx := b.ipv6PC, b.ipv6RxOffload
@@ -365,12 +396,14 @@ again:
 	b.rxOverflow4.reset()
 	b.rxOverflow6.reset()
 	b.publishStateLocked()
+	b.startRouteListener()
 	return fns, uint16(port), nil
 }
 
 func (b *linuxBind) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.stopRouteListener()
 	var err1, err2 error
 	if b.ipv4 != nil {
 		err1 = b.ipv4.Close()
@@ -491,12 +524,7 @@ func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overfl
 		if err != nil {
 			return 0, err
 		}
-		if raw > 0 && overflow != nil {
-			tail := &(*msgs)[readAt+raw-1]
-			if rawOverflow, ok, perr := getRXQOverflow(tail.OOB[:tail.NN]); perr == nil && ok {
-				overflow.observe(rawOverflow)
-			}
-		}
+		observeRXQOverflows((*msgs)[readAt:readAt+raw], overflow)
 		numMsgs, err = splitCoalescedMessages(*msgs, readAt)
 		if err != nil {
 			return 0, err
@@ -506,12 +534,7 @@ func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overfl
 		if err != nil {
 			return 0, err
 		}
-		if numMsgs > 0 && overflow != nil {
-			tail := &(*msgs)[numMsgs-1]
-			if rawOverflow, ok, perr := getRXQOverflow(tail.OOB[:tail.NN]); perr == nil && ok {
-				overflow.observe(rawOverflow)
-			}
-		}
+		observeRXQOverflows((*msgs)[:numMsgs], overflow)
 	}
 	// conn.Endpoint values escape ReceiveFunc: wireguard-go stores them on
 	// peers and inbound elements, so a synchronous free pool is unsafe. Use a
@@ -536,6 +559,25 @@ func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overfl
 		eps[i] = ep
 	}
 	return numMsgs, nil
+}
+
+// observeRXQOverflows advances overflow for every received message in the
+// batch. GRO recvmmsg batches can return several coalesced messages and the
+// kernel only attaches SO_RXQ_OVFL to datagrams that observed drops, so
+// sampling only the tail message can miss updates carried by earlier ones.
+func observeRXQOverflows(msgs []ipv6.Message, overflow *rxOverflowTracker) {
+	if overflow == nil {
+		return
+	}
+	for i := range msgs {
+		m := &msgs[i]
+		if m.NN == 0 {
+			continue
+		}
+		if raw, ok, err := getRXQOverflow(m.OOB[:m.NN]); err == nil && ok {
+			overflow.observe(raw)
+		}
+	}
 }
 
 // RXQueueOverflows reports how many datagrams the kernel dropped because the
@@ -870,8 +912,9 @@ func getRXQOverflow(control []byte) (uint32, bool, error) {
 	return 0, false, nil
 }
 
+// getSrcFromControl fills a freshly allocated (not yet shared) endpoint.
 func getSrcFromControl(control []byte, ep *linuxEndpoint) {
-	ep.ClearSrc()
+	ep.clearSrcLocked()
 	var (
 		hdr  unix.Cmsghdr
 		data []byte
@@ -909,6 +952,8 @@ func getSrcFromControl(control []byte, ep *linuxEndpoint) {
 }
 
 func setSrcControl(control *[]byte, ep *linuxEndpoint) {
+	ep.srcMu.RLock()
+	defer ep.srcMu.RUnlock()
 	if cap(*control) < len(ep.src) {
 		return
 	}
@@ -977,3 +1022,202 @@ func gsoEqualTailNeeded(major, minor, patch int) bool {
 }
 
 var gsoEqualTailWorkaround = gsoEqualTailNeeded(linuxKernelVersionFull())
+
+// parseUDPOffloadEnv interprets a WOOBEAT_UDP_GRO/WOOBEAT_UDP_GSO switch
+// value. Unset, "1" and any unrecognized value keep the stock behavior
+// (offload enabled); only an explicit "0" disables it.
+func parseUDPOffloadEnv(value string) bool {
+	return value != "0"
+}
+
+// udpOffloadEnabled reads a WOOBEAT_UDP_* switch from the environment once at
+// Open time (bench legs restart the process per configuration).
+func udpOffloadEnabled(name string) bool {
+	v, ok := os.LookupEnv(name)
+	if !ok {
+		return true
+	}
+	return parseUDPOffloadEnv(v)
+}
+
+// netlinkRouteGroups subscribes to routing-table, link, and address changes:
+// any of them can move the kernel's preferred source address for an existing
+// peer endpoint.
+const netlinkRouteGroups = uint32(unix.RTMGRP_LINK | unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV6_ROUTE | unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV6_IFADDR)
+
+// netlinkRouteListener is the bind-owned sticky-source watcher (upstream
+// device.sticky_linux only starts one for *conn.StdNetBind, which never
+// matches this custom bind). Recvmsg buffers are parsed by the pure helper
+// netlinkBufferRequiresSrcClear; any link/route/address change clears cached
+// IP_PKTINFO sources on registered endpoints.
+type netlinkRouteListener struct {
+	fd        int
+	stopR     int
+	stopW     int
+	done      chan struct{}
+	closeOnce sync.Once
+	clear     func()
+}
+
+func newNetlinkRouteListener(clear func()) (*netlinkRouteListener, error) {
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: netlinkRouteGroups}); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	var pipe [2]int
+	if err := unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	rl := &netlinkRouteListener{
+		fd:    fd,
+		stopR: pipe[0],
+		stopW: pipe[1],
+		done:  make(chan struct{}),
+		clear: clear,
+	}
+	go rl.run()
+	return rl, nil
+}
+
+func (rl *netlinkRouteListener) run() {
+	defer close(rl.done)
+	buf := make([]byte, 1<<16)
+	pfds := []unix.PollFd{
+		{Fd: int32(rl.fd), Events: unix.POLLIN},
+		{Fd: int32(rl.stopR), Events: unix.POLLIN},
+	}
+	for {
+		pfds[0].Revents = 0
+		pfds[1].Revents = 0
+		if _, err := unix.Poll(pfds, -1); err != nil {
+			if err == unix.EINTR {
+				continue
+			}
+			return
+		}
+		if pfds[1].Revents != 0 {
+			return
+		}
+		if pfds[0].Revents&(unix.POLLIN|unix.POLLERR) == 0 {
+			continue
+		}
+		n, _, _, _, err := unix.Recvmsg(rl.fd, buf, nil, unix.MSG_DONTWAIT)
+		if err != nil {
+			if err == unix.EAGAIN || err == unix.EWOULDBLOCK || err == unix.EINTR {
+				continue
+			}
+			return
+		}
+		if n > 0 && rl.clear != nil && netlinkBufferRequiresSrcClear(buf[:n]) {
+			rl.clear()
+		}
+	}
+}
+
+func (rl *netlinkRouteListener) close() {
+	if rl == nil {
+		return
+	}
+	rl.closeOnce.Do(func() {
+		_, _ = unix.Write(rl.stopW, []byte{0})
+		<-rl.done
+		unix.Close(rl.fd)
+		unix.Close(rl.stopR)
+		unix.Close(rl.stopW)
+	})
+}
+
+func (b *linuxBind) startRouteListener() {
+	rl, err := newNetlinkRouteListener(b.clearRegisteredEndpointSrc)
+	if err != nil {
+		// Best effort, matching upstream sticky sockets: an unprivileged or
+		// restricted netlink socket must not block Open.
+		log.Printf("wg: sticky route listener unavailable: %v", err)
+		return
+	}
+	b.routeListen = rl
+}
+
+func (b *linuxBind) stopRouteListener() {
+	if b.routeListen != nil {
+		b.routeListen.close()
+		b.routeListen = nil
+	}
+}
+
+// registerEndpoint records a peer endpoint so route changes can ClearSrc it.
+// ParseEndpoint performs the wiring available inside the bind; device.go (L3)
+// may call registerEndpoint/unregisterEndpoint when a peer adopts a new
+// endpoint to extend coverage to RX-learned LinuxEndpoint values.
+func (b *linuxBind) registerEndpoint(ep *linuxEndpoint) {
+	if ep == nil {
+		return
+	}
+	b.endpointMu.Lock()
+	if b.endpoints == nil {
+		b.endpoints = make(map[*linuxEndpoint]struct{})
+	}
+	b.endpoints[ep] = struct{}{}
+	b.endpointMu.Unlock()
+}
+
+func (b *linuxBind) unregisterEndpoint(ep *linuxEndpoint) {
+	if ep == nil {
+		return
+	}
+	b.endpointMu.Lock()
+	delete(b.endpoints, ep)
+	b.endpointMu.Unlock()
+}
+
+// clearRegisteredEndpointSrc calls ClearSrc on every registered endpoint. It
+// snapshots the map so ClearSrc runs without holding endpointMu and is safe
+// concurrently with Send.
+func (b *linuxBind) clearRegisteredEndpointSrc() {
+	b.endpointMu.Lock()
+	eps := make([]*linuxEndpoint, 0, len(b.endpoints))
+	for ep := range b.endpoints {
+		eps = append(eps, ep)
+	}
+	b.endpointMu.Unlock()
+	for _, ep := range eps {
+		ep.ClearSrc()
+	}
+}
+
+// netlinkBufferRequiresSrcClear reports whether a buffer of concatenated
+// netlink messages reports a link, address, or route change that may
+// invalidate cached IP_PKTINFO source addresses. Short or malformed trailing
+// messages are ignored without panicking.
+func netlinkBufferRequiresSrcClear(buf []byte) bool {
+	for len(buf) >= unix.SizeofNlMsghdr {
+		hdr := *(*unix.NlMsghdr)(unsafe.Pointer(&buf[0]))
+		if uint(hdr.Len) < uint(unix.SizeofNlMsghdr) || uint(hdr.Len) > uint(len(buf)) {
+			return false
+		}
+		if netlinkMessageTypeRequiresSrcClear(hdr.Type) {
+			return true
+		}
+		next := (int(hdr.Len) + 3) &^ 3
+		if next > len(buf) {
+			return false
+		}
+		buf = buf[next:]
+	}
+	return false
+}
+
+func netlinkMessageTypeRequiresSrcClear(typ uint16) bool {
+	switch typ {
+	case unix.RTM_NEWROUTE, unix.RTM_DELROUTE,
+		unix.RTM_NEWLINK, unix.RTM_DELLINK,
+		unix.RTM_NEWADDR, unix.RTM_DELADDR:
+		return true
+	}
+	return false
+}

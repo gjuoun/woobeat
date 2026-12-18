@@ -231,7 +231,13 @@ gates = []
 def gate(name, verdict, detail):
     gates.append({"gate": name, "verdict": verdict, "detail": detail})
 
-TCP_CELLS = {c: l for c, l in cells.items() if not c.startswith("udp")}
+def is_diag_cell(cell):
+    # Diagnostic cells (reverse -R legs, 8920 UDP jumbo variants) stay out of
+    # every 95%/lane gate; they are recorded for attribution only.
+    return cell.endswith("-rev") or "-rev-" in cell or "-j8920" in cell or cell.endswith("-diag")
+
+TCP_CELLS = {c: l for c, l in cells.items() if not c.startswith("udp") and not is_diag_cell(c)}
+DIAG_CELLS = sorted(c for c in cells if is_diag_cell(c))
 REF_473 = {"value_mib_s": 473.27, "status": "REFERENCE_ONLY",
            "note": "1.5x round-2 1420 baseline; never a gate. Same-round native "
                    "below it marks CEILING_LIMITED."}
@@ -276,6 +282,7 @@ if SUITE in ("kernel-policy", "final"):
 
 if SUITE in ("userspace-bind", "userspace-tun"):
     for cell, legs in cells.items():
+        if is_diag_cell(cell): continue
         if "wu" not in legs or "wu-base" not in legs: continue
         aa, floor = noise_floor(cell, "wu-base", "aa-wu-base")
         gate("G-AA[%s]" % cell, "INFO", aa)
@@ -374,6 +381,7 @@ summary = {
     "env": {k: v[-1] if len(v) == 1 else v for k, v in env.items()},
     "cells": cells, "dns_cells": dns_runs, "nft_counts": nft_counts,
     "gates": gates, "overall": overall, "ref_473": REF_473,
+    "diagnostic_cells": DIAG_CELLS,
     "native_fwmark": envv("native_fwmark", "0x51820"),
     "fwmark_evidence_files": sorted(f for f in os.listdir(RAW) if f.startswith("fwmark-")),
 }
@@ -393,6 +401,7 @@ manifest = {
     "cells": {c: sorted(legs.keys()) for c, legs in cells.items()},
     "blocked": {k: v[-1] for k, v in env.items()
                 if k.endswith("blocked") or k.endswith("undefined")},
+    "diagnostic_cells": DIAG_CELLS,
     "gates": gates, "overall": overall,
 }
 with open(os.path.join(RUN_DIR, "manifest.json"), "w") as f:
@@ -409,7 +418,10 @@ lines = ["# perf-race report", "",
 for g in gates:
     d = json.dumps(g["detail"], ensure_ascii=False)
     lines.append("| %s | %s | %s |" % (g["gate"], g["verdict"], d[:160]))
-lines += ["", "**overall: %s**" % overall, "", "## Same-round cells (median MiB/s; per-round in summary.json)", "",
+lines += ["", "**overall: %s**" % overall, ""]
+if DIAG_CELLS:
+    lines.append("- diagnostic cells (excluded from gates): %s" % ", ".join(DIAG_CELLS))
+lines += ["", "## Same-round cells (median MiB/s; per-round in summary.json)", "",
           "| cell | leg | rounds | med | min | max | cpu_s/GiB |", "|---|---|---|---|---|---|---|"]
 for cell, legs in sorted(cells.items()):
     for leg, s_ in sorted(legs.items()):

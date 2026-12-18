@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/curve25519"
+	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -21,18 +22,23 @@ type Device struct {
 	conf *config.Config
 	tun  tun.Device
 	dev  *device.Device
+	// bind retains the newBind handle passed to device.NewDevice (the
+	// concrete *linuxBind on Linux) so carrier observability can reach
+	// bind-side getters such as RXQueueOverflows.
+	bind conn.Bind
 }
 
 // New builds the device and applies conf to it. The TUN interface itself is
 // created by the caller (see internal/wg/tun_*.go), which keeps this
 // constructor usable from tests with an in-memory TUN.
 func New(conf *config.Config, tdev tun.Device) (*Device, error) {
-	dev := device.NewDevice(tdev, newBind(conf), device.NewLogger(device.LogLevelError, "wg: "))
+	bind := newBind(conf)
+	dev := device.NewDevice(tdev, bind, device.NewLogger(device.LogLevelError, "wg: "))
 	if err := dev.IpcSet(UAPIFromConfig(conf)); err != nil {
 		dev.Close()
 		return nil, fmt.Errorf("apply config: %w", err)
 	}
-	return &Device{conf: conf, tun: tdev, dev: dev}, nil
+	return &Device{conf: conf, tun: tdev, dev: dev, bind: bind}, nil
 }
 
 // Up starts the device: bind opens and peers begin handshaking.
@@ -43,6 +49,21 @@ func (d *Device) Down() error { return d.dev.Down() }
 
 // Close releases the device goroutines and the bind.
 func (d *Device) Close() { d.dev.Close() }
+
+// RXQueueOverflows reports how many datagrams the kernel dropped because the
+// bind's receive queue was full (SO_RXQ_OVFL). On Linux the retained bind is a
+// *linuxBind, so its RXQueueOverflows getter is surfaced unchanged; binds or
+// platforms without overflow telemetry (e.g. the darwin default bind) return 0.
+func (d *Device) RXQueueOverflows() uint64 {
+	if d == nil {
+		return 0
+	}
+	b, ok := d.bind.(interface{ RXQueueOverflows() uint64 })
+	if !ok {
+		return 0
+	}
+	return b.RXQueueOverflows()
+}
 
 // IpcGet returns the wireguard-go UAPI state dump (peer handshake counters,
 // transfer totals, allowed IPs).
