@@ -27,6 +27,10 @@ func main() {
 }
 
 func run(args []string) int {
+	if _, err := startPProfFromEnv(); err != nil {
+		fmt.Fprintf(os.Stderr, "labctl: %s: %v\n", envPProfAddr, err)
+		return 2
+	}
 	if len(args) == 0 {
 		fmt.Print(usage)
 		return 0

@@ -232,9 +232,12 @@ def gate(name, verdict, detail):
     gates.append({"gate": name, "verdict": verdict, "detail": detail})
 
 def is_diag_cell(cell):
-    # Diagnostic cells (reverse -R legs, 8920 UDP jumbo variants) stay out of
-    # every 95%/lane gate; they are recorded for attribution only.
-    return cell.endswith("-rev") or "-rev-" in cell or "-j8920" in cell or cell.endswith("-diag")
+    # Diagnostic cells (reverse -R legs, 8920 UDP jumbo variants, M3 knob
+    # matrix cells) stay out of every 95%/lane gate; they are recorded for
+    # attribution only.
+    return (cell.endswith("-rev") or "-rev-" in cell or "-j8920" in cell
+            or cell.endswith("-diag")
+            or re.search(r'-kd\d+-gro\d+-gso\d+$', cell) is not None)
 
 TCP_CELLS = {c: l for c, l in cells.items() if not c.startswith("udp") and not is_diag_cell(c)}
 DIAG_CELLS = sorted(c for c in cells if is_diag_cell(c))
@@ -373,15 +376,119 @@ def envv(k, d="unrecorded"):
     v = env.get(k); return v[-1] if v else d
 
 import hashlib
-overall = "PASS" if gates and all(g["verdict"] in ("PASS", "INFO", "BLOCKED") for g in gates) \
-          else ("FAIL" if any(g["verdict"] == "FAIL" for g in gates) else "INCONCLUSIVE")
+DIAGNOSTIC_SUITE = SUITE == "m3-knobs"
+
+# ---- M3 pprof / stats artifact inventory ---------------------------------------
+pprof_dir = os.path.join(RUN_DIR, "pprof")
+pprof_files = []
+if os.path.isdir(pprof_dir):
+    for root, dirs, files in os.walk(pprof_dir):
+        dirs.sort()
+        for fn in sorted(files):
+            rel = os.path.relpath(os.path.join(root, fn), RUN_DIR)
+            pprof_files.append(rel.replace(os.sep, "/"))
+pprof_enabled = envv("pprof", "0") == "1"
+pprof_addr = envv("pprof_addr", "")
+pprof_info = {"enabled": pprof_enabled, "addr": pprof_addr,
+              "dir": "pprof", "files": pprof_files}
+
+def pprof_stat_scan(obj):
+    out = {}
+    pat = re.compile(r'drain|overflow|rx_?queue|gro|gso', re.I)
+    def walk(o, prefix="", in_match=False):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                key = "%s.%s" % (prefix, k) if prefix else str(k)
+                km = in_match or pat.search(str(k)) is not None
+                if isinstance(v, (dict, list)):
+                    walk(v, key, km)
+                elif km:
+                    out[key] = v
+        elif isinstance(o, list):
+            if (in_match or pat.search(prefix)) and all(not isinstance(x, (dict, list)) for x in o):
+                out[prefix] = o
+                return
+            for i, v in enumerate(o):
+                if isinstance(v, (dict, list)):
+                    walk(v, "%s[%d]" % (prefix, i), in_match or pat.search(prefix) is not None)
+    walk(obj)
+    return out
+
+stats_counters = {}
+for rel in pprof_files:
+    base = rel.rsplit("/", 1)[-1]
+    if not (base.startswith("stats-") and base.endswith(".json")):
+        continue
+    try:
+        with open(os.path.join(RUN_DIR, rel)) as f:
+            data = json.load(f)
+    except Exception:
+        continue
+    sel = pprof_stat_scan(data)
+    if not sel:
+        continue
+    parts = rel.split("/")
+    leg = parts[1] if len(parts) > 2 and parts[0] == "pprof" else "unknown"
+    stats_counters.setdefault(leg, {}).update(sel)
+
+# ---- M3 knob matrix attribution table (diagnostic only, never a gate) ----------
+KNOB_RE = re.compile(r'^(m\d+-p\d+)-kd(\d+)-gro(\d+)-gso(\d+)$')
+attribution_rows = []
+if DIAGNOSTIC_SUITE:
+    ref = {}
+    for cell, legs in cells.items():
+        m = KNOB_RE.match(cell)
+        if not m:
+            continue
+        base = m.group(1)
+        for leg, s_ in legs.items():
+            val = s_.get("mib_s_median_of_rounds")
+            if (m.group(2), m.group(3), m.group(4)) == ("16", "0", "0") and val:
+                ref[(base, leg)] = val
+    for cell, legs in cells.items():
+        m = KNOB_RE.match(cell)
+        base = m.group(1) if m else cell
+        knobs = ({"tun_drain": int(m.group(2)), "udp_gro": int(m.group(3)),
+                  "udp_gso": int(m.group(4))} if m else None)
+        for leg, s_ in legs.items():
+            val = s_.get("mib_s_median_of_rounds")
+            row = {"cell": cell, "param": base, "knobs": knobs, "leg": leg,
+                   "mib_s_median": val, "mib_s_min": s_.get("mib_s_min"),
+                   "mib_s_max": s_.get("mib_s_max"),
+                   "cpu_s_per_GiB_total_median": s_.get("cpu_s_per_GiB_total_median"),
+                   "rounds": len(s_.get("rounds", {}))}
+            rv = ref.get((base, leg))
+            if rv and val is not None:
+                row["rel_to_kd16_gro0_gso0_pct"] = round(100.0 * (val - rv) / rv, 2)
+            else:
+                row["rel_to_kd16_gro0_gso0_pct"] = None
+            attribution_rows.append(row)
+    attribution_rows.sort(key=lambda r: (
+        r["param"],
+        (r["knobs"] or {}).get("tun_drain", -1),
+        (r["knobs"] or {}).get("udp_gro", -1),
+        (r["knobs"] or {}).get("udp_gso", -1),
+        r["leg"]))
+
+if DIAGNOSTIC_SUITE:
+    overall = "DIAGNOSTIC"
+else:
+    overall = "PASS" if gates and all(g["verdict"] in ("PASS", "INFO", "BLOCKED") for g in gates) \
+              else ("FAIL" if any(g["verdict"] == "FAIL" for g in gates) else "INCONCLUSIVE")
 
 summary = {
     "run_id": os.path.basename(RUN_DIR), "lane": LANE, "suite": SUITE,
     "env": {k: v[-1] if len(v) == 1 else v for k, v in env.items()},
     "cells": cells, "dns_cells": dns_runs, "nft_counts": nft_counts,
     "gates": gates, "overall": overall, "ref_473": REF_473,
+    "diagnostic": DIAGNOSTIC_SUITE,
+    "gate_mode": "diagnostic" if DIAGNOSTIC_SUITE else "product-gate",
+    "diagnostic_note": ("DIAGNOSTIC / attribution only; no 95%/lane/L4/L5 product gate is evaluated"
+                        if DIAGNOSTIC_SUITE else None),
     "diagnostic_cells": DIAG_CELLS,
+    "pprof": pprof_info,
+    "stats_counters": stats_counters,
+    "attribution": attribution_rows,
     "native_fwmark": envv("native_fwmark", "0x51820"),
     "fwmark_evidence_files": sorted(f for f in os.listdir(RAW) if f.startswith("fwmark-")),
 }
@@ -402,6 +509,10 @@ manifest = {
     "blocked": {k: v[-1] for k, v in env.items()
                 if k.endswith("blocked") or k.endswith("undefined")},
     "diagnostic_cells": DIAG_CELLS,
+    "diagnostic": DIAGNOSTIC_SUITE,
+    "gate_mode": "diagnostic" if DIAGNOSTIC_SUITE else "product-gate",
+    "pprof": pprof_info,
+    "stats_counters": stats_counters,
     "gates": gates, "overall": overall,
 }
 with open(os.path.join(RUN_DIR, "manifest.json"), "w") as f:
@@ -413,14 +524,32 @@ lines = ["# perf-race report", "",
          "- cand=%s base=%s" % (envv("cand_sha"), envv("base_dir", "(== cand)")),
          "- kernel=%s clk_tck=%s nproc=%s" % (envv("container_kernel"), envv("clk_tck"), envv("nproc_container")),
          "- native fwmark required: %s (evidence: %d fwmark-*.txt files)" % (summary["native_fwmark"], len(summary["fwmark_evidence_files"])),
-         "", "## Gates", "",
-         "| gate | verdict | detail |", "|---|---|---|"]
-for g in gates:
-    d = json.dumps(g["detail"], ensure_ascii=False)
-    lines.append("| %s | %s | %s |" % (g["gate"], g["verdict"], d[:160]))
-lines += ["", "**overall: %s**" % overall, ""]
+         "- pprof capture: %s (addr=%s; files=%d)" % ("enabled" if pprof_enabled else "disabled", pprof_addr or "n/a", len(pprof_files)),
+         "", "## Gates", ""]
+if DIAGNOSTIC_SUITE:
+    lines += ["> **DIAGNOSTIC / attribution run — NOT a product gate.** "
+              "No 95% / lane / L4 / L5 gate is evaluated for this suite.", ""]
+else:
+    lines += ["| gate | verdict | detail |", "|---|---|---|"]
+    for g in gates:
+        d = json.dumps(g["detail"], ensure_ascii=False)
+        lines.append("| %s | %s | %s |" % (g["gate"], g["verdict"], d[:160]))
+if DIAGNOSTIC_SUITE:
+    lines += ["", "**overall: DIAGNOSTIC (attribution only; NOT a product gate)**", ""]
+else:
+    lines += ["", "**overall: %s**" % overall, ""]
 if DIAG_CELLS:
     lines.append("- diagnostic cells (excluded from gates): %s" % ", ".join(DIAG_CELLS))
+if attribution_rows:
+    lines += ["", "## Attribution — env knob matrix (DIAGNOSTIC, no gate)", "",
+              "| cell | drain | gro | gso | leg | med MiB/s | min | max | cpu_s/GiB | rel to kd16-gro0-gso0 |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+    for row in attribution_rows:
+        k = row.get("knobs") or {}
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            row["cell"], k.get("tun_drain", "-"), k.get("udp_gro", "-"), k.get("udp_gso", "-"),
+            row["leg"], row.get("mib_s_median"), row.get("mib_s_min"), row.get("mib_s_max"),
+            row.get("cpu_s_per_GiB_total_median"), row.get("rel_to_kd16_gro0_gso0_pct")))
 lines += ["", "## Same-round cells (median MiB/s; per-round in summary.json)", "",
           "| cell | leg | rounds | med | min | max | cpu_s/GiB |", "|---|---|---|---|---|---|---|"]
 for cell, legs in sorted(cells.items()):
@@ -442,7 +571,19 @@ lines += ["", "## CPU accounting", "",
           "- cpu_scope.cpu_stat_exists=%s; missing => CPU_SCOPE=blocked" % envv("cpu_scope.cpu_stat_exists"),
           "- process cpu: /proc/<pid>/stat utime+stime summed over all matching pids (userspace legs; kernel legs = n/a)",
           "- /proc/stat recorded per-field (user nice system idle iowait irq softirq steal), diagnostic only; old 'CPU s/MiB sys' convention is dead",
-          "", "## Blocked / reference-only", ""]
+          "", "## pprof / stats diagnostics", "",
+          "- pprof enabled=%s addr=%s (attribution only; pprof runs are never gate evidence)" % (pprof_enabled, pprof_addr or "n/a"),
+          "- captured files: %d under pprof/<leg>/ (full list in summary.json / manifest.json)" % len(pprof_files)]
+if pprof_files:
+    legs_pprof = sorted({parts[1] for parts in (rel.split("/") for rel in pprof_files) if len(parts) > 2})
+    for leg in legs_pprof:
+        n = sum(1 for rel in pprof_files if rel.startswith("pprof/%s/" % leg))
+        lines.append("- pprof/%s/: %d files" % (leg, n))
+if stats_counters:
+    lines += ["", "### stats counters extracted (drain/overflow/rxqueue/gro/gso)", ""]
+    for leg, vals in sorted(stats_counters.items()):
+        lines.append("- %s: %s" % (leg, json.dumps(vals, ensure_ascii=False, sort_keys=True)[:500]))
+lines += ["", "## Blocked / reference-only", ""]
 for k, v in env.items():
     if k.endswith("blocked") or k.endswith("undefined"):
         lines.append("- %s=%s" % (k, v[-1]))
@@ -451,5 +592,7 @@ lines.append("")
 with open(os.path.join(RUN_DIR, "REPORT.md"), "w") as f:
     f.write("\n".join(lines))
 
-print("summarize: overall=%s gates=%d cells=%d" % (overall, len(gates), len(cells)))
+print("summarize: overall=%s gates=%d cells=%d pprof_files=%d" % (overall, len(gates), len(cells), len(pprof_files)))
+if DIAGNOSTIC_SUITE:
+    sys.exit(0)
 sys.exit(0 if overall == "PASS" else 1)

@@ -34,8 +34,10 @@ set_mtu() {
 # loaded ping on the last rep, snapshots, stop, cooldown.
 run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   local cell=$1 leg=$2 r=$3 mtu=$4 par=$5 extra=$6
-  # extra tokens (separated by +): reverse | udp:<size>:<rate_m>
-  local reverse=0 udp_spec="" tok
+  # extra tokens (separated by +): reverse | udp:<size>:<rate_m> |
+  # knobs:<drain>:<gro>:<gso>
+  local reverse=0 udp_spec="" tok kspec
+  LEG_KNOB_DRAIN=""; LEG_KNOB_GRO=""; LEG_KNOB_GSO=""
   if [ -n "$extra" ]; then
     local oldifs=$IFS
     IFS='+'
@@ -43,11 +45,17 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
       case "$tok" in
         reverse) reverse=1 ;;
         udp:*) udp_spec=$tok ;;
+        knobs:*)
+          kspec=${tok#knobs:}
+          LEG_KNOB_DRAIN=${kspec%%:*}; kspec=${kspec#*:}
+          LEG_KNOB_GRO=${kspec%%:*}; LEG_KNOB_GSO=${kspec##*:}
+          ;;
       esac
     done
     IFS=$oldifs
   fi
   leg_start "$leg" "$mtu"
+  pprof_leg_pre "$leg" "$cell-$leg-r$r"
   [ "$r" -eq 1 ] && run_ping "$cell-$leg-idle" 0
 
   # warmup: disposable iperf3 run whose output is dropped (P6 2.1.4)
@@ -62,6 +70,8 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   for rep in $(seq 1 "$IPERF_RUNS"); do
     local tag="$cell-$leg-r$r-i$rep"
     if [ "$rep" -eq "$IPERF_RUNS" ]; then run_ping "$tag-load" 1; fi
+    # CPU profile covers the final rep's steady-state window (attribution only)
+    if [ "$rep" -eq "$IPERF_RUNS" ]; then pprof_start_cpu "$leg" "$tag"; fi
     if [ -n "$udp_spec" ]; then
       local size=${udp_spec#udp:}; size=${size%%:*}
       local rate=${udp_spec##*:}
@@ -75,8 +85,10 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
     else
       run_iperf "$tag" "$par"
     fi
+    if [ "$rep" -eq "$IPERF_RUNS" ]; then pprof_wait_cpu "$leg" "$tag"; fi
   done
   fetch_loaded_ping "$cell-$leg-r$r-i$IPERF_RUNS-load"
+  pprof_leg_post "$leg" "$cell-$leg-r$r"
   leg_snapshots "$cell-$leg-r$r"
   dcsh "cat /root/m/up-$leg.log 2>/dev/null || true" > "$RUN_DIR_RAW/up-$cell-$leg-r$r.log"
   leg_stop "$leg"
@@ -149,6 +161,32 @@ suite_userspace_common() { # shared by userspace-bind / userspace-tun
     if [ "${PERF_UDP_JUMBO:-0}" = "1" ]; then
       add_cell "udp${size}-j8920|9000|8920|1|udp:${size}:${UDP_RATE_M:-500}"
     fi
+  done
+}
+
+# ---- M3 env knob matrix (DIAGNOSTIC / attribution only) --------------------------
+# WOOBEAT_TUN_DRAIN (16/64/128) x WOOBEAT_UDP_GRO (0/1) x WOOBEAT_UDP_GSO (0/1).
+# Defaults MTU/streams produce m8920-p1, m1420-p1, m1420-p4 (8920-p4 skipped
+# unless PERF_JUMBO_P4=1). No product gate: summarize.py marks this suite
+# DIAGNOSTIC and emits attribution rows only.
+suite_m3_knobs() {
+  LEGS=(wu-base wu knat aa-wu-base)
+  local drains="${PERF_KNOB_DRAINS:-16,64,128}"
+  local gros="${PERF_KNOB_GROS:-0,1}"
+  local gsos="${PERF_KNOB_GSOS:-0,1}"
+  local m s drain_v gro_v gso_v veth
+  for m in $(echo "$MTUS" | tr ',' ' '); do
+    veth=1500; [ "$m" = "8920" ] && veth=9000
+    for s in $(expand_streams "$STREAMS"); do
+      if [ "$m" = "8920" ] && [ "$s" != "1" ] && [ -z "${PERF_JUMBO_P4:-}" ]; then continue; fi
+      for drain_v in $(echo "$drains" | tr ',' ' '); do
+        for gro_v in $(echo "$gros" | tr ',' ' '); do
+          for gso_v in $(echo "$gsos" | tr ',' ' '); do
+            add_cell "m${m}-p${s}-kd${drain_v}-gro${gro_v}-gso${gso_v}|${veth}|${m}|${s}|knobs:${drain_v}:${gro_v}:${gso_v}"
+          done
+        done
+      done
+    done
   done
 }
 
