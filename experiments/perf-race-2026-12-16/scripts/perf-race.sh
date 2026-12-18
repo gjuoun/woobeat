@@ -12,7 +12,7 @@
 #
 # Options:
 #   --repo PATH          candidate worktree to build labctl from (required for runs)
-#   --base-dir PATH      baseline worktree; when omitted, A/A only (cand==base)
+#   --base-dir PATH      baseline worktree; when omitted, A/A only (cand==base) + stderr warning
 #   --base-bin PATH      prebuilt linux/arm64 baseline binary (overrides --base-dir)
 #   --evidence-root DIR  must resolve under experiments/perf-race-2026-12-16
 #   --mtu 1420,8920      MTU cells (default 1420,8920 for throughput suites)
@@ -173,7 +173,7 @@ RUN_DIR_RAW="$RUN_DIR/raw"
 RUN_DIR_KEYS="$RUN_DIR/raw/keys"
 mkdir -p "$RUN_DIR_RAW" "$RUN_DIR_KEYS"
 LOG="$RUN_DIR/run.log"
-exec > >(tee -a "$LOG") 2>&1
+exec > >(tee -a "$LOG") 2> >(tee -a "$LOG" >&2)
 
 cleanup() {
   local rc=$?
@@ -211,9 +211,14 @@ HOST_LOAD_PRE=$(loadavg)
   [ -n "$BASE_DIR" ] && echo "base_dir=$BASE_DIR"
   [ -n "$BASE_DIR" ] && echo "base_sha=$(git_sha "$BASE_DIR")"
   [ -n "$BASE_BIN" ] && echo "base_bin=$BASE_BIN"
+  if [ -n "$BASE_DIR" ]; then echo "base_mode=explicit-dir"
+  elif [ -n "$BASE_BIN" ]; then echo "base_mode=explicit-bin"
+  else echo "base_mode=base=cand (A/A only)"; fi
   echo "native_fwmark=$NATIVE_FWMARK"
   echo "mtus=$MTUS"
   echo "streams=$STREAMS"
+  echo "reverse_cells=${PERF_REVERSE:-0}"
+  echo "udp_jumbo=${PERF_UDP_JUMBO:-0}"
   echo "rules=$RULES"
   echo "iperf_runs=$IPERF_RUNS"
   echo "iperf_secs=$IPERF_SECS"
@@ -243,6 +248,7 @@ elif [ -n "$BASE_DIR" ]; then
 else
   cp "$RUN_DIR_RAW/labctl-cand" "$RUN_DIR_RAW/labctl-base"
   BASE_SHA=$CAND_SHA
+  echo "perf-race: WARN: --base-dir/--base-bin omitted; base=cand (A/A only)" >&2
 fi
 log "binaries: cand=$CAND_SHA base=$BASE_SHA"
 
@@ -303,10 +309,6 @@ left=$(container_leftovers)
 [ -n "$left" ] && { log "WARN post-run leftovers: $left"; cleanup_leftovers; }
 
 log "summarizing -> $RUN_DIR/summary.json"
-python3 "$SCRIPT_DIR/lib/summarize.py" "$RUN_DIR" "$LANE" "$SUITE" \
-  && VERDICT=0 || VERDICT=$?
-log "done: run_dir=$RUN_DIR verdict_rc=$VERDICT"
-exit "$VERDICT"
 python3 "$SCRIPT_DIR/lib/summarize.py" "$RUN_DIR" "$LANE" "$SUITE" \
   && VERDICT=0 || VERDICT=$?
 log "done: run_dir=$RUN_DIR verdict_rc=$VERDICT"
