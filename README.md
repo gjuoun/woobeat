@@ -98,7 +98,7 @@ curl -s http://127.0.0.1:9127/healthz   # {"status":"ok"}
 
 `labctl srv` turns a Linux host into a tunnel egress node: clients dial in
 passively, reach the internet through the host's outbound interface, and
-resolve tunnel names from the server itself. Copy
+resolve tunnel names from the server itself. The platform contract — deployment shape, `up` vs `srv`, egress/NAT/`ip_forward` behaviour and the coordinator switch — is [docs/server.md](docs/server.md). Copy
 `configs/server.yaml.example` to `configs/server.yaml` (0600, real keys),
 then run it in the foreground:
 

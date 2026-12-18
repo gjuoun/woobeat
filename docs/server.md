@@ -1,0 +1,56 @@
+# Server mode (Linux only)
+
+`labctl srv` is the egress-node mode: passive peers dial in to a fixed WireGuard port, resolve tunnel names from the server itself, and reach the outside through the server host's egress interface (masqueraded). This is a Linux-only platform contract. On darwin, `labctl srv` fails explicitly (see "Darwin behaviour") instead of silently degrading to a userspace tunnel that cannot forward. The decision record is `experiments/wave5-darwin-server-decision-2026-12-16.md`.
+
+## Deployment shape
+
+- **Host:** a Linux host (bare metal, VM or root-capable container) with the kernel WireGuard carrier, the `nft` binary, and a writable `/proc/sys/net/ipv4/ip_forward`. Bring-up requires root; a non-root run prints the sudo command and exits `77`, same as client mode.
+- **Process:** foreground. `sudo ./labctl srv -c configs/server.yaml` holds the tunnel, the authoritative DNS listener and (optionally) the coordinator until Ctrl-C / SIGTERM, which reverses bring-up in full.
+- **Config:** `configs/server.yaml.example` copied to a `0600` real file. `interface.listen-port` is required and fixed - peers are passive and dial in, so an ephemeral port `0` would be unreachable.
+- **State:** `/tmp/woobeat-server-state.json` (`kind: server`) records the interface, egress, listen port, the original `ip_forward` value (only when bring-up changed it) and the NAT table name, so `labctl down` can clean leftovers after a crashed `srv` process.
+
+## up vs srv
+
+|  | `labctl up` (client) | `labctl srv` (server) |
+|---|---|---|
+| Config selector | `mode` omitted or `client` | top-level `mode: server` (required) |
+| Role | active initiator: dials out to its peers | passive egress node: peers dial in, server never dials out |
+| Platforms | darwin + Linux | **Linux only** |
+| Carrier | darwin: userspace wireguard-go only (explicit `carrier: kernel` is rejected); Linux: `auto`/`kernel`/`userspace` | `carrier: kernel` only |
+| Config sections | `dns:` / `rules:` are client-only | `server:` section (`egress`, `upstream-dns`, `dns-suffix`); top-level `dns:`/`rules:` are rejected |
+| Peers | may carry dialled `endpoint`s | no `endpoint`; `name` plus exactly one `allowed-ips` `/32` (the peer's tunnel IP) |
+| Routes / forwarding | installs route entries for tunnel CIDRs via its own interface | installs no client routes; forwards peer traffic out `server.egress` |
+| DNS | split-DNS forwarder / tunnel upstream per client config | authoritative `<peer>.<dns-suffix>` at the server tunnel IP port 53, other names forwarded to `server.upstream-dns` |
+| Privileged footprint | utun/kernel interface + address + routes | kernel interface + `ip_forward` + the `woobeat_srv` nft table + DNS listener |
+
+## Egress, NAT and ip_forward
+
+Underlying bring-up is `internal/wg/server_linux.go`; a failure at any step rolls the earlier steps back.
+
+1. **Kernel carrier** interface `woobeat-srv` with the server address and static peers (or the coordinator snapshot) applied.
+2. **ip_forward** - reads `/proc/sys/net/ipv4/ip_forward`: value `0` writes `1` and records the original `0` in state; value `1` leaves it alone and records nothing (teardown must not undo a switch somebody else enabled); any other value is an error with the interface rolled back.
+3. **nftables** - one dedicated table `table inet woobeat_srv`, deleted as a unit at teardown: `input` accepts UDP/TCP port 53 arriving on the tunnel interface (authoritative DNS ingress); `forward` drops between peer tunnel addresses (peer isolation: a peer can resolve `<other>.woobeat` but packets to it are dropped) then accepts tunnel-interface to egress forwarding; `postrouting` masquerades out `server.egress`, so replies return to the server host rather than to unroutable tunnel addresses.
+4. **Authoritative DNS** on `<first tunnel address>:53` (zone `server.dns-suffix`, records and allowed sources derived from peers).
+
+Teardown (signal handler, or `labctl down` leftover cleanup) reverses this: stop DNS, delete the whole `woobeat_srv` table, restore `ip_forward` only if bring-up recorded an original value, delete the interface, remove the state file. IPv6 egress is not in the current scope.
+
+## Coordinator switch
+
+The coordinator is an optional switch **inside** the server config (`server.coord:`, see [docs/coord.md](coord.md)); it is not a separate darwin service, and enabling it does not make `srv` work anywhere it did not before.
+
+| `server.coord` | Behaviour |
+|---|---|
+| absent (default) | Static `peers:` only. No coordinator listener; peer changes need a restart. |
+| present | `srv` additionally hosts the TLS coordinator on the literal intranet `coord.listen` address, allocates one `/32` per node from `coord.pool`, and applies each new snapshot live via `ServerTunnel.UpdatePeers` (carrier, then nft, then DNS). |
+
+Because the coordinator is hosted by `srv`, it is Linux-hosted too. Darwin client nodes are unaffected: they consume the coordinator through `labctl up` (`coordinator:` client block, certificate pinning, cached snapshot fallback - all in [docs/coord.md](coord.md)).
+
+## Darwin behaviour
+
+Darwin is a client platform (`up` on a userspace-carrier utun). A root run of `srv` on darwin stops at bring-up with:
+
+```text
+server mode needs Linux + kernel carrier only: server bring-up is Linux-only (kernel carrier + nft NAT + ip_forward); darwin srv is unsupported — run the server on Linux, see docs/server.md
+```
+
+No interface, route or forwarding state is created, and there is no silent fallback to a userspace "server" that would accept handshakes but could not forward traffic. (A non-root darwin `srv` run reports the usual sudo guidance and exits `77` before reaching this check.)
