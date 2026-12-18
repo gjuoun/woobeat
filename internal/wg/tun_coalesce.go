@@ -105,6 +105,11 @@ func wrapCoalescingTUNAdaptive(inner tun.Device, batchSize int, adaptiveWindow t
 // zero-wait drain in Read then batches already-queued packets into one device
 // container without adding any payload copy. The advertised BatchSize stays at
 // least inner.BatchSize() so GSO splits are never truncated.
+//
+// The Linux drain target defaults to 16 (WOOBEAT_TUN_DRAIN) and deliberately
+// stays below the advertised BatchSize=128: the advertised value is kept high
+// only so upstream GSO splits are never truncated, while the drain target
+// bounds how many zero-wait poll+Read probes one wrapper Read performs.
 func wrapCoalescingTUNForced(inner tun.Device, batchSize int, window time.Duration) tun.Device {
 	if inner == nil || batchSize <= 1 {
 		return inner

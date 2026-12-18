@@ -54,7 +54,13 @@ type CarrierStatus struct {
 	// It differs from the configured listen-port when the config allows 0
 	// (kernel/userspace pick an ephemeral port); 0 means unknown/unavailable.
 	ListenPort int
-	Peers      []PeerStats
+	// RXOverflows is the cumulative count of datagrams dropped because the
+	// bind's kernel receive queue overflowed (SO_RXQ_OVFL). It is populated by
+	// the userspace carrier when its bind exposes RXQueueOverflows (Linux);
+	// the kernel carrier does not report it and platforms without the
+	// telemetry leave it at zero, so zero means "none seen or unavailable".
+	RXOverflows uint64
+	Peers       []PeerStats
 }
 
 // Carrier abstracts the WireGuard data plane (Linux kernel wireguard.ko vs

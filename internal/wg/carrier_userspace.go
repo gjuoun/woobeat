@@ -35,6 +35,7 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 	if u.dev == nil {
 		return st, nil
 	}
+	st.RXOverflows = u.dev.RXQueueOverflows()
 	raw, err := u.dev.IpcGet()
 	if err != nil {
 		return st, err

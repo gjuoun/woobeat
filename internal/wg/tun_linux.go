@@ -28,15 +28,40 @@ const (
 	// Keep it under IFNAMSIZ (15 chars).
 	tunName = clientInterfaceName
 
-	// linuxCoalesceBatchSize bounds how many already-queued TUN packets one
-	// coalesced Read drains. Upstream Linux NativeTun advertises BatchSize=128
-	// with IFF_VNET_HDR, but its Read returns a single packet per syscall for
-	// non-GSO traffic; draining queued packets into one device container lets
-	// wireguard-go stage/encrypt/SendBuffers them together (bind_linux then
-	// coalesces equal-sized packets into UDP_SEGMENT sends). The drain is
-	// zero-wait poll(2) only, never a timer, so idle latency is unchanged.
-	linuxCoalesceBatchSize = 16
+	// defaultLinuxCoalesceBatchSize bounds how many already-queued TUN packets
+	// one coalesced Read drains when WOOBEAT_TUN_DRAIN is unset or invalid.
+	// Upstream Linux NativeTun advertises BatchSize=128 with IFF_VNET_HDR, but
+	// its Read returns a single packet per syscall for non-GSO traffic;
+	// draining queued packets into one device container lets wireguard-go
+	// stage/encrypt/SendBuffers them together (bind_linux then coalesces
+	// equal-sized packets into UDP_SEGMENT sends). The drain is zero-wait
+	// poll(2) only, never a timer, so idle latency is unchanged.
+	defaultLinuxCoalesceBatchSize = 16
+
+	// envTunDrain overrides the TUN drain target with a positive integer
+	// (capped at conn.IdealBatchSize by capCoalesceBatchSize). It is read at
+	// the single wrap point in openUserspaceLinux; bench legs restart the
+	// process per configuration (M2 audit §3 M2-L3 / L3-1).
+	envTunDrain = "WOOBEAT_TUN_DRAIN"
 )
+
+// linuxCoalesceBatchSize is the single read point for the WOOBEAT_TUN_DRAIN
+// knob: a positive integer selects the drain target, while unset or invalid
+// values keep the stock default 16.
+func linuxCoalesceBatchSize() int {
+	return parseTunDrainEnv(os.Getenv(envTunDrain))
+}
+
+func parseTunDrainEnv(value string) int {
+	if value == "" {
+		return defaultLinuxCoalesceBatchSize
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return defaultLinuxCoalesceBatchSize
+	}
+	return n
+}
 
 // Tunnel is a live WireGuard interface backed by either the Linux kernel
 // wireguard module (carrier: kernel) or embedded wireguard-go (carrier: userspace).
@@ -172,7 +197,7 @@ func openUserspaceLinux(conf *config.Config, runner *Runner) (*userspaceCarrier,
 	// Upstream already reports BatchSize 128 via IFF_VNET_HDR, so
 	// wrapCoalescingTUN would leave it unwrapped; force the zero-wait drain
 	// wrapper so non-GSO single-packet Reads still produce device batches.
-	tdev = wrapCoalescingTUNForced(tdev, linuxCoalesceBatchSize, 0)
+	tdev = wrapCoalescingTUNForced(tdev, linuxCoalesceBatchSize(), 0)
 	name, err := tdev.Name()
 	if err != nil {
 		tdev.Close()
