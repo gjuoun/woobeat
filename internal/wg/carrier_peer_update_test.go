@@ -143,3 +143,14 @@ func TestUAPIPeerUpdatesText(t *testing.T) {
 		t.Errorf("uapiPeerUpdates endpoint lines = %d, want 1:\n%s", n, got)
 	}
 }
+
+func TestNormalizeUserspacePublicKeyMatchesConfigKey(t *testing.T) {
+	_, pub := genKey(t)
+	hexKey := hex.EncodeToString(pub.Bytes())
+	if got := normalizeUserspacePublicKey(hexKey); got != pub.String() {
+		t.Fatalf("normalizeUserspacePublicKey(%q) = %q, want %q", hexKey, got, pub.String())
+	}
+	if got := normalizeUserspacePublicKey("not-a-key"); got != "not-a-key" {
+		t.Fatalf("normalizeUserspacePublicKey(malformed) = %q, want unchanged", got)
+	}
+}
