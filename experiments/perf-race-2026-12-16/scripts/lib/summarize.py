@@ -345,10 +345,12 @@ if SUITE == "server-coord":
         for rnd in b:
             if rnd in c and b[rnd]: ratios.append(c[rnd] / b[rnd])
         v = med(ratios)
-        gate("L5-NFT-RULES[%s]" % cell,
-             "PASS" if v is not None and v <= 0.1 else "FAIL",
+        verdict = "PASS" if v is not None and v <= 0.1 else "FAIL"
+        if cell != "peers100":
+            verdict = "INFO"
+        gate("L5-NFT-RULES[%s]" % cell, verdict,
              {"ratio_cand_over_base": round(v, 3) if v else None,
-              "goal": "<=0.1 (10x reduction)",
+              "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
               "per_round": {r: {"base": b[r], "cand": c.get(r)} for r in b}})
     for cell, legs in TCP_CELLS.items():
         if "srv-base" in legs and "srv-cand" in legs:

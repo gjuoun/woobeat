@@ -436,7 +436,7 @@ func TestServerLocalRecordsIntegration(t *testing.T) {
 	cfg, eng := testEngine(t, stub.Addr(), stub.Addr())
 
 	var observed atomic.Int32
-	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
 		observed.Add(1)
 	})
 	srv, err := NewServer(Options{

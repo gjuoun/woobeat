@@ -349,7 +349,7 @@ v6_drop_counter() {
   local src=$1 dst=$2
   dcsh 'ip netns exec wgsrv nft list table inet woobeat_srv' 2>/dev/null \
     | awk -v s="$src" -v d="$dst" '
-      index($0, "ip6 saddr " s) && index($0, "ip6 daddr " d) && index($0, "drop") {
+      index($0, "ip6 saddr @wb_peers_v6") && index($0, "ip6 daddr @wb_peers_v6") && index($0, "drop") {
         for (i=1; i<=NF; i++) if ($i=="packets") { print $(i+1); found=1; exit }
       }
       END { if (!found) print 0 }'

@@ -58,7 +58,7 @@ func startDarwinPolicy(iface string, conf *config.Config, runner *Runner, audit 
 	return dp, nil
 }
 
-func (dp *darwinPolicy) onDNSResolve(_ string, dec rules.Decision, ips []netip.Addr, _ time.Duration) {
+func (dp *darwinPolicy) onDNSResolve(_ string, _ int, dec rules.Decision, ips []netip.Addr, _ time.Duration) {
 	if dec != rules.Route {
 		return
 	}

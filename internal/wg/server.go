@@ -155,58 +155,259 @@ func serverEgress(conf *config.Config) string {
 	return ""
 }
 
+// serverPeerAddrs holds one peer's normalized (masked, 4-in-6 unmapped),
+// deduplicated, sorted v4/v6 prefix lists.
 type serverPeerAddrs struct {
-	v4 []string
-	v6 []string
+	v4 []netip.Prefix
+	v6 []netip.Prefix
+}
+
+// serverNFTModel is the single collect result consumed by both the nft
+// signature and the script renderer, so an update collects peer addresses
+// and resolves relay rules exactly once.
+type serverNFTModel struct {
+	egress string
+	peers  []serverPeerAddrs
+	relay  []serverRelayRule
+}
+
+func collectServerNFTModel(conf *config.Config, peers []config.Peer) serverNFTModel {
+	addrs := collectServerPeerAddrs(peers)
+	m := serverNFTModel{
+		egress: serverEgress(conf),
+		peers:  addrs,
+	}
+	m.relay = serverRelayRules(conf, peers, addrs)
+	return m
 }
 
 func collectServerPeerAddrs(peers []config.Peer) []serverPeerAddrs {
 	addrs := make([]serverPeerAddrs, len(peers))
 	for i, p := range peers {
+		seen4 := make(map[string]bool)
+		seen6 := make(map[string]bool)
 		for _, prefix := range p.AllowedIPs.Prefixes() {
+			if !prefix.IsValid() {
+				continue
+			}
 			prefix = normalizeServerPrefix(prefix).Masked()
 			raw := prefix.String()
 			switch {
 			case prefix.Addr().Is4():
-				addrs[i].v4 = appendUniqueAddr(addrs[i].v4, raw)
+				if !seen4[raw] {
+					seen4[raw] = true
+					addrs[i].v4 = append(addrs[i].v4, prefix)
+				}
 			case prefix.Addr().Is6():
-				addrs[i].v6 = appendUniqueAddr(addrs[i].v6, raw)
+				if !seen6[raw] {
+					seen6[raw] = true
+					addrs[i].v6 = append(addrs[i].v6, prefix)
+				}
 			}
 		}
+		sortServerPrefixes(addrs[i].v4)
+		sortServerPrefixes(addrs[i].v6)
 	}
 	return addrs
 }
 
-func appendUniqueAddr(dst []string, addr string) []string {
-	for _, existing := range dst {
-		if existing == addr {
-			return dst
+func sortServerPrefixes(prefixes []netip.Prefix) {
+	sort.Slice(prefixes, func(i, j int) bool {
+		if c := prefixes[i].Addr().Compare(prefixes[j].Addr()); c != 0 {
+			return c < 0
+		}
+		return prefixes[i].Bits() < prefixes[j].Bits()
+	})
+}
+
+// unionServerPrefixes merges the union of all peer prefixes into a
+// non-overlapping sorted list (adjacent blocks coalesced). nft interval
+// sets reject conflicting (overlapping) elements, so the all-peers sets
+// must be emitted merged; semantics (address claimed by >=1 peer) are
+// unchanged.
+func unionServerPrefixes(addrs []serverPeerAddrs, pick func(serverPeerAddrs) []netip.Prefix) []netip.Prefix {
+	seen := make(map[string]bool)
+	var all []netip.Prefix
+	for _, pa := range addrs {
+		for _, p := range pick(pa) {
+			raw := p.String()
+			if !seen[raw] {
+				seen[raw] = true
+				all = append(all, p)
+			}
 		}
 	}
-	return append(dst, addr)
+	sortServerPrefixes(all)
+	return mergeServerPrefixes(all)
+}
+
+// mergeServerPrefixes coalesces overlapping or adjacent blocks in a
+// sorted list. Result blocks are pairwise disjoint and non-adjacent,
+// which nft interval sets accept.
+func mergeServerPrefixes(prefixes []netip.Prefix) []netip.Prefix {
+	if len(prefixes) == 0 {
+		return nil
+	}
+	out := []netip.Prefix{prefixes[0]}
+	for _, p := range prefixes[1:] {
+		last := out[len(out)-1]
+		if merged, ok := mergeTwoServerPrefixes(last, p); ok {
+			out[len(out)-1] = merged
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func mergeTwoServerPrefixes(a, b netip.Prefix) (netip.Prefix, bool) {
+	if a.Bits() <= b.Bits() && a.Contains(b.Addr()) {
+		return a, true
+	}
+	if b.Bits() < a.Bits() && b.Contains(a.Addr()) {
+		return b, true
+	}
+	if a.Bits() == b.Bits() && a.Bits() > 0 {
+		// Adjacent equal-size blocks in sorted order coalesce iff they are
+		// the two halves of their shared parent.
+		parent := parentServerPrefix(a)
+		if parent.Contains(b.Addr()) {
+			halves := splitServerPrefix(parent)
+			if halves[0] == a && halves[1] == b {
+				return parent, true
+			}
+		}
+	}
+	return a, false
+}
+
+func parentServerPrefix(p netip.Prefix) netip.Prefix {
+	if p.Bits() == 0 {
+		return p
+	}
+	return netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
+}
+
+func exclusiveServerPrefixes(addrs []serverPeerAddrs, pick func(serverPeerAddrs) []netip.Prefix) [][]netip.Prefix {
+	out := make([][]netip.Prefix, len(addrs))
+	for i := range addrs {
+		// Subtract each other peer's prefixes in place, one at a time,
+		// without materializing an O(N) others slice per peer. Disjoint
+		// subtrahends are skipped by prefixSubtractOne without copying.
+		result := append([]netip.Prefix(nil), pick(addrs[i])...)
+		for j := range addrs {
+			if j == i {
+				continue
+			}
+			for _, sub := range pick(addrs[j]) {
+				result = prefixSubtractOne(result, sub)
+				if len(result) == 0 {
+					break
+				}
+			}
+			if len(result) == 0 {
+				break
+			}
+		}
+		sortServerPrefixes(result)
+		out[i] = mergeServerPrefixes(result)
+	}
+	return out
+}
+
+// prefixSubtractOne returns mine minus sub. Prefixes are CIDR blocks: two
+// blocks are either disjoint or nested, so a partially overlapping
+// subtrahend strictly inside a mine prefix splits that prefix into halves
+// recursively (prefixSplitExcluding). Subtrahends disjoint from every
+// surviving piece are skipped without copying (the common disjoint /32
+// case then costs only containment checks).
+func prefixSubtractOne(mine []netip.Prefix, sub netip.Prefix) []netip.Prefix {
+	overlaps := false
+	for _, p := range mine {
+		if p.Addr().Is4() == sub.Addr().Is4() && (p.Contains(sub.Addr()) || sub.Contains(p.Addr())) {
+			overlaps = true
+			break
+		}
+	}
+	if !overlaps {
+		return mine
+	}
+	var next []netip.Prefix
+	for _, p := range mine {
+		next = append(next, prefixSubtract(p, sub)...)
+	}
+	return next
+}
+
+func prefixSubtract(p, sub netip.Prefix) []netip.Prefix {
+	if p.Addr().Is4() != sub.Addr().Is4() {
+		return []netip.Prefix{p}
+	}
+	if !p.Contains(sub.Addr()) && !sub.Contains(p.Addr()) {
+		return []netip.Prefix{p}
+	}
+	if sub.Bits() <= p.Bits() {
+		return nil
+	}
+	return prefixSplitExcluding(p, sub)
+}
+
+func prefixSplitExcluding(p, sub netip.Prefix) []netip.Prefix {
+	// Disjoint check first: equal-bit disjoint prefixes must survive.
+	if !p.Contains(sub.Addr()) && !sub.Contains(p.Addr()) {
+		return []netip.Prefix{p}
+	}
+	if sub.Bits() <= p.Bits() {
+		return nil
+	}
+	halves := splitServerPrefix(p)
+	var out []netip.Prefix
+	for _, h := range halves {
+		out = append(out, prefixSplitExcluding(h, sub)...)
+	}
+	return out
+}
+
+func splitServerPrefix(p netip.Prefix) [2]netip.Prefix {
+	bits := p.Bits() + 1
+	first := netip.PrefixFrom(p.Addr(), bits)
+	buf := p.Addr().AsSlice()
+	buf[(bits-1)/8] |= 1 << (7 - uint((bits-1)%8))
+	secondAddr, ok := netip.AddrFromSlice(buf)
+	if !ok {
+		return [2]netip.Prefix{first, first}
+	}
+	return [2]netip.Prefix{first, netip.PrefixFrom(secondAddr, bits)}
 }
 
 // serverNftScriptForPeers renders the deterministic server-side nftables
 // ruleset for an explicit peer list: tunnel DNS ingress, whitelisted hub-relay
-// accepts, peer isolation drops, egress forwarding, and masquerade.
-//
-// Peer isolation is rendered as one drop rule per source peer whose
-// destination set is the union of every other peer's addresses. Because all
-// isolation rules are drops, this is the same set of (source, destination)
-// pairs as the pairwise O(N^2) expansion, with O(N) rules instead.
+// accepts, peer isolation, egress forwarding, and masquerade. It collects
+// the shared model once and renders from it.
 func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
-	egress := serverEgress(conf)
-	addrs := collectServerPeerAddrs(peers)
-	v4 := make([][]string, len(addrs))
-	v6 := make([][]string, len(addrs))
-	for i := range addrs {
-		v4[i] = addrs[i].v4
-		v6[i] = addrs[i].v6
-	}
-	relayRules := serverRelayRules(conf, peers, addrs)
+	return serverNftScriptForModel(collectServerNFTModel(conf, peers))
+}
 
+// serverNftScriptForModel renders a previously collected model. Total
+// rendered elements are O(total prefixes): the all-peers sets hold the union
+// once, and each per-peer exclusive set holds that peer's own prefixes minus
+// every other peer's prefixes.
+func serverNftScriptForModel(m serverNFTModel) string {
+	// Sets are derived here (render-only); the signature over the same
+	// model needs only egress + per-peer lists + resolved relay rules.
+	allV4 := unionServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v4 })
+	allV6 := unionServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v6 })
+	exclV4 := exclusiveServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v4 })
+	exclV6 := exclusiveServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v6 })
 	var b strings.Builder
+	b.Grow(serverNFTScriptSizeHint(m, allV4, allV6, exclV4, exclV6))
 	fmt.Fprintf(&b, "table inet %s {\n", ServerNFTTableName)
+	writeServerNFTSet(&b, "wb_peers_v4", "ipv4_addr", allV4)
+	writeServerNFTSet(&b, "wb_peers_v6", "ipv6_addr", allV6)
+	for i := range m.peers {
+		writeServerNFTSet(&b, fmt.Sprintf("wb_peer_%d_v4", i), "ipv4_addr", exclV4[i])
+		writeServerNFTSet(&b, fmt.Sprintf("wb_peer_%d_v6", i), "ipv6_addr", exclV6[i])
+	}
 
 	b.WriteString("    chain input {\n")
 	b.WriteString("        type filter hook input priority filter; policy accept;\n")
@@ -216,27 +417,92 @@ func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 
 	b.WriteString("    chain forward {\n")
 	b.WriteString("        type filter hook forward priority filter; policy accept;\n")
-	writeServerRelayAccepts(&b, relayRules)
-	writeServerIsolationDrops(&b, "ip", v4)
-	writeServerIsolationDrops(&b, "ip6", v6)
-	fmt.Fprintf(&b, "        iifname %q oifname %q ct state established,related accept\n", serverInterfaceName, egress)
-	fmt.Fprintf(&b, "        iifname %q oifname %q accept\n", serverInterfaceName, egress)
+	writeServerRelayAccepts(&b, m.relay)
+	writeServerIsolationJump(&b, allV4, allV6)
+	fmt.Fprintf(&b, "        iifname %q oifname %q ct state established,related accept\n", serverInterfaceName, m.egress)
+	fmt.Fprintf(&b, "        iifname %q oifname %q accept\n", serverInterfaceName, m.egress)
 	b.WriteString("    }\n")
+
+	writeServerIsolationChain(&b, m, allV4, allV6, exclV4, exclV6)
 
 	b.WriteString("    chain postrouting {\n")
 	b.WriteString("        type nat hook postrouting priority srcnat; policy accept;\n")
-	fmt.Fprintf(&b, "        oifname %q masquerade\n", egress)
+	fmt.Fprintf(&b, "        oifname %q masquerade\n", m.egress)
 	b.WriteString("    }\n")
 
 	b.WriteString("}\n")
 	return b.String()
 }
 
+func serverNFTScriptSizeHint(m serverNFTModel, allV4, allV6 []netip.Prefix, exclV4, exclV6 [][]netip.Prefix) int {
+	n := 1024 + len(allV4)*20 + len(allV6)*24 + len(m.relay)*160
+	for i := range m.peers {
+		n += len(exclV4[i])*20 + len(exclV6[i])*24 + 80
+	}
+	return n
+}
+
+func writeServerNFTSet(b *strings.Builder, name, fam string, prefixes []netip.Prefix) {
+	if len(prefixes) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "    set %s {\n", name)
+	fmt.Fprintf(b, "        type %s\n", fam)
+	b.WriteString("        flags interval\n")
+	b.WriteString("        elements = { ")
+	for i, p := range prefixes {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(p.String())
+	}
+	b.WriteString(" }\n")
+	b.WriteString("    }\n")
+}
+
+// writeServerIsolationJump emits the forward-chain jump into peer_isolation
+// only when at least one family has an all-peers set.
+func writeServerIsolationJump(b *strings.Builder, allV4, allV6 []netip.Prefix) {
+	if len(allV4) == 0 && len(allV6) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "        iifname %q jump peer_isolation\n", serverInterfaceName)
+}
+
+// writeServerIsolationChain renders the peer_isolation chain: one return per
+// peer/family whose exclusive set is non-empty, then one final drop per
+// family with a non-empty all-peers set. Return exits peer_isolation back
+// to forward after the jump (legacy own-peer fall-through); non-exclusive
+// peer traffic falls through to the drops.
+func writeServerIsolationChain(b *strings.Builder, m serverNFTModel, allV4, allV6 []netip.Prefix, exclV4, exclV6 [][]netip.Prefix) {
+	if len(allV4) == 0 && len(allV6) == 0 {
+		return
+	}
+	b.WriteString("    chain peer_isolation {\n")
+	for i := range m.peers {
+		if len(exclV4[i]) > 0 {
+			fmt.Fprintf(b, "        iifname %q ip saddr @wb_peer_%d_v4 ip daddr @wb_peer_%d_v4 return\n", serverInterfaceName, i, i)
+		}
+	}
+	for i := range m.peers {
+		if len(exclV6[i]) > 0 {
+			fmt.Fprintf(b, "        iifname %q ip6 saddr @wb_peer_%d_v6 ip6 daddr @wb_peer_%d_v6 return\n", serverInterfaceName, i, i)
+		}
+	}
+	if len(allV4) > 0 {
+		fmt.Fprintf(b, "        iifname %q ip saddr @wb_peers_v4 ip daddr @wb_peers_v4 counter drop\n", serverInterfaceName)
+	}
+	if len(allV6) > 0 {
+		fmt.Fprintf(b, "        iifname %q ip6 saddr @wb_peers_v6 ip6 daddr @wb_peers_v6 counter drop\n", serverInterfaceName)
+	}
+	b.WriteString("    }\n")
+}
+
 // serverRelayRule is one resolved, renderable hub-relay accept rule.
 type serverRelayRule struct {
 	proto    string
-	srcAddrs []string
-	dstAddrs []string
+	srcAddrs []netip.Prefix
+	dstAddrs []netip.Prefix
 	from     string
 	to       string
 }
@@ -313,7 +579,7 @@ func serverRelayRules(conf *config.Config, peers []config.Peer, addrs []serverPe
 			if !okA || !okB || ia == ib {
 				continue
 			}
-			var srcA, srcB []string
+			var srcA, srcB []netip.Prefix
 			if proto == "ip" {
 				srcA, srcB = addrs[ia].v4, addrs[ib].v4
 			} else {
@@ -335,73 +601,47 @@ func writeServerRelayAccepts(b *strings.Builder, rules []serverRelayRule) {
 	for _, r := range rules {
 		comment := fmt.Sprintf("woobeat-relay:%s:%s->%s", r.proto, r.from, r.to)
 		fmt.Fprintf(b, "        iifname %q oifname %q %s saddr %s %s daddr %s counter accept comment %q\n",
-			serverInterfaceName, serverInterfaceName, r.proto, nftAddrSet(r.srcAddrs), r.proto, nftAddrSet(r.dstAddrs), comment)
+			serverInterfaceName, serverInterfaceName, r.proto, nftPrefixAddrSet(r.srcAddrs), r.proto, nftPrefixAddrSet(r.dstAddrs), comment)
 	}
 }
 
-// writeServerIsolationDrops renders drop rules equivalent to every ordered
-// cross-peer pair: for source peer i, drop traffic to the union of all peer j
-// address sets with j != i. Address multiplicity is tracked so overlapping
-// peer prefixes keep the exact pairwise semantics.
-func writeServerIsolationDrops(b *strings.Builder, proto string, peerSets [][]string) {
-	counts := make(map[string]int)
-	var order []string
-	for _, set := range peerSets {
-		for _, addr := range set {
-			if counts[addr] == 0 {
-				order = append(order, addr)
-			}
-			counts[addr]++
-		}
+func nftPrefixAddrSet(prefixes []netip.Prefix) string {
+	if len(prefixes) == 1 {
+		return prefixes[0].String()
 	}
-	if len(order) == 0 {
-		return
+	parts := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		parts[i] = p.String()
 	}
-	for _, src := range peerSets {
-		if len(src) == 0 {
-			continue
-		}
-		own := make(map[string]bool, len(src))
-		for _, addr := range src {
-			own[addr] = true
-		}
-		dest := make([]string, 0, len(order))
-		for _, addr := range order {
-			n := counts[addr]
-			if own[addr] {
-				n--
-			}
-			if n > 0 {
-				dest = append(dest, addr)
-			}
-		}
-		if len(dest) == 0 {
-			continue
-		}
-		fmt.Fprintf(b, "        iifname %q %s saddr %s %s daddr %s counter drop\n",
-			serverInterfaceName, proto, nftAddrSet(src), proto, nftAddrSet(dest))
-	}
+	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
 // serverNftSignature captures every input that serverNftScriptForPeers
 // renders, so hot updates can skip an unchanged nftables reload.
 func serverNftSignature(conf *config.Config, peers []config.Peer) string {
-	peerAddrs := collectServerPeerAddrs(peers)
+	return serverNftSignatureForModel(collectServerNFTModel(conf, peers))
+}
+
+// serverNftSignatureForModel derives the signature from an already
+// collected model. It changes iff egress, any per-peer address set, or any
+// resolved relay rule changes; unresolved relay pairs contribute nothing.
+func serverNftSignatureForModel(m serverNFTModel) string {
 	var b strings.Builder
-	b.WriteString(serverEgress(conf))
-	for _, pa := range peerAddrs {
+	b.Grow(serverNftSignatureSizeHint(m))
+	b.WriteString(m.egress)
+	for _, pa := range m.peers {
 		b.WriteByte(0)
-		for _, addr := range pa.v4 {
-			b.WriteString(addr)
+		for _, p := range pa.v4 {
+			b.WriteString(p.String())
 			b.WriteByte(',')
 		}
 		b.WriteByte(1)
-		for _, addr := range pa.v6 {
-			b.WriteString(addr)
+		for _, p := range pa.v6 {
+			b.WriteString(p.String())
 			b.WriteByte(',')
 		}
 	}
-	for _, r := range serverRelayRules(conf, peers, peerAddrs) {
+	for _, r := range m.relay {
 		b.WriteByte(2)
 		b.WriteString(r.proto)
 		b.WriteByte(0)
@@ -409,17 +649,28 @@ func serverNftSignature(conf *config.Config, peers []config.Peer) string {
 		b.WriteString("->")
 		b.WriteString(r.to)
 		b.WriteByte(1)
-		for _, addr := range r.srcAddrs {
-			b.WriteString(addr)
+		for _, p := range r.srcAddrs {
+			b.WriteString(p.String())
 			b.WriteByte(',')
 		}
 		b.WriteByte(1)
-		for _, addr := range r.dstAddrs {
-			b.WriteString(addr)
+		for _, p := range r.dstAddrs {
+			b.WriteString(p.String())
 			b.WriteByte(',')
 		}
 	}
 	return b.String()
+}
+
+func serverNftSignatureSizeHint(m serverNFTModel) int {
+	n := len(m.egress) + 8
+	for _, pa := range m.peers {
+		n += 2 + (len(pa.v4)+len(pa.v6))*20
+	}
+	for _, r := range m.relay {
+		n += 4 + len(r.proto) + len(r.from) + len(r.to) + (len(r.srcAddrs)+len(r.dstAddrs))*20
+	}
+	return n
 }
 
 func normalizeServerPrefix(p netip.Prefix) netip.Prefix {

@@ -214,7 +214,7 @@ func TestSplitDNSCallbackBeforeReply(t *testing.T) {
 
 	var callbackDone atomic.Int64
 	var observedDec atomic.Int32
-	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
 		// Deliberate small delay proves the server blocks reply until callback finishes.
 		time.Sleep(15 * time.Millisecond)
 		if domain == "api.tunnel.example" && len(ips) == 1 && ips[0].String() == "10.191.0.99" && ttl == 30*time.Second {
@@ -260,7 +260,7 @@ func TestServerLocalRecordsIPv6(t *testing.T) {
 	cfg, eng := testEngine(t, up.Addr(), up.Addr())
 
 	var observed atomic.Int32
-	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
 		observed.Add(1)
 	})
 	srv, err := NewServer(Options{
@@ -352,7 +352,7 @@ func TestServerObserverCarriesIPv6Answer(t *testing.T) {
 		ttl    time.Duration
 	}
 	observations := make(chan observedCall, 1)
-	obs := IPObserverFunc(func(domain string, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
 		copied := append([]netip.Addr(nil), ips...)
 		observations <- observedCall{domain: domain, ips: copied, ttl: ttl}
 	})
@@ -383,5 +383,64 @@ func TestServerObserverCarriesIPv6Answer(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("observer was not invoked")
+	}
+}
+
+// TestServerObserverRuleIdx verifies decideRoute's single MatchDomainRule
+// pass hands the observer the matched rule index: rule 0 (tunnel) and
+// rule 1 (direct) from testEngine's two-rule config, and -1 with the
+// fallback decision (Direct here: no default tunnel, direct upstream set)
+// for an unmatched domain.
+func TestServerObserverRuleIdx(t *testing.T) {
+	tunUp := startFakeUpstream(t, map[string]netip.Addr{
+		"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
+	}, 60)
+	dirUp := startFakeUpstream(t, map[string]netip.Addr{
+		"direct.example": netip.MustParseAddr("192.168.99.10"),
+		"other.example":  netip.MustParseAddr("192.168.99.20"),
+	}, 60)
+
+	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
+
+	type observedCall struct {
+		domain  string
+		ruleIdx int
+		dec     rules.Decision
+	}
+	calls := make(chan observedCall, 4)
+	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
+		calls <- observedCall{domain: domain, ruleIdx: ruleIdx, dec: dec}
+	})
+
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng, Observer: obs})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	want := []struct {
+		domain  string
+		ruleIdx int
+		dec     rules.Decision
+	}{
+		{"api.tunnel.example", 0, rules.Route},
+		{"direct.example", 1, rules.Direct},
+		{"other.example", -1, rules.Direct},
+	}
+	for _, w := range want {
+		ips, rcode := sendUDPQuery(t, srv.ListenAddr(), w.domain)
+		if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
+			t.Fatalf("%s = (%v, %v), want 1 answer NOERROR", w.domain, ips, rcode)
+		}
+		// Observer runs synchronously before the reply, so the call is
+		// already queued by the time sendUDPQuery returns.
+		select {
+		case call := <-calls:
+			if call.domain != w.domain || call.ruleIdx != w.ruleIdx || call.dec != w.dec {
+				t.Errorf("observer call = %+v, want domain=%s ruleIdx=%d dec=%v", call, w.domain, w.ruleIdx, w.dec)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("observer not invoked for %s", w.domain)
+		}
 	}
 }

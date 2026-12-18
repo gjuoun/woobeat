@@ -47,7 +47,7 @@ func TestDarwinPolicyObserverIPv6DynamicRoutes(t *testing.T) {
 		netip.MustParseAddr("2001:db8::53"),     // duplicate /128
 		{},                                      // invalid: skipped
 	}
-	dp.onDNSResolve("api.example.com", rules.Route, ips, time.Second)
+	dp.onDNSResolve("api.example.com", 0, rules.Route, ips, time.Second)
 	want := [][]string{
 		{"route", "-n", "add", "-net", "192.0.2.10", "-netmask", "255.255.255.255", "-interface", "utun4"},
 		{"route", "-n", "add", "-inet6", "-net", "2001:db8::53/128", "-interface", "utun4"},
@@ -70,7 +70,7 @@ func TestDarwinPolicyObserverIPv6DynamicRoutes(t *testing.T) {
 	}
 
 	// A repeated resolve must not re-issue routes.
-	dp.onDNSResolve("api.example.com", rules.Route, []netip.Addr{
+	dp.onDNSResolve("api.example.com", 0, rules.Route, []netip.Addr{
 		netip.MustParseAddr("2001:db8::53"),
 		netip.MustParseAddr("192.0.2.10"),
 	}, time.Second)
@@ -79,7 +79,7 @@ func TestDarwinPolicyObserverIPv6DynamicRoutes(t *testing.T) {
 	}
 
 	// Direct decisions never install routes.
-	dp.onDNSResolve("direct.example.com", rules.Direct, []netip.Addr{
+	dp.onDNSResolve("direct.example.com", -1, rules.Direct, []netip.Addr{
 		netip.MustParseAddr("2001:db8::99"),
 	}, time.Second)
 	if len(rec.cmds) != len(want) {

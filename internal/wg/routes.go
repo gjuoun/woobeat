@@ -14,10 +14,16 @@ import (
 // Commander runs one external command. Tests substitute a recorder.
 type Commander func(name string, args ...string) error
 
+// CommanderStdin runs one external command with stdin fed from a string
+// (e.g. an nft script via "nft -f -"). Tests substitute a recorder that
+// captures the script.
+type CommanderStdin func(name string, stdin string, args ...string) error
+
 // Runner executes privileged network commands and audits them.
 type Runner struct {
-	Out io.Writer
-	Run Commander
+	Out      io.Writer
+	Run      Commander
+	RunStdin CommanderStdin
 }
 
 // NewRunner returns a Runner that really executes commands, echoing them to out.
@@ -30,12 +36,42 @@ func NewRunner(out io.Writer) *Runner {
 			cmd.Stderr = out
 			return cmd.Run()
 		},
+		RunStdin: func(name string, stdin string, args ...string) error {
+			cmd := exec.Command(name, args...)
+			cmd.Stdin = strings.NewReader(stdin)
+			cmd.Stdout = out
+			cmd.Stderr = out
+			return cmd.Run()
+		},
 	}
 }
 
 func (r *Runner) exec(name string, args ...string) error {
 	if r.Out != nil {
 		fmt.Fprintf(r.Out, "run: %s %s\n", name, strings.Join(args, " "))
+	}
+	if r.Run == nil {
+		return nil
+	}
+	if err := r.Run(name, args...); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+// execStdin is exec with stdin fed from stdin (e.g. "nft -f -"). Fakes that
+// only set Run still record the invocation (the script is dropped), so
+// existing test doubles keep working untouched; production runners set
+// RunStdin via NewRunner.
+func (r *Runner) execStdin(name string, stdin string, args ...string) error {
+	if r.Out != nil {
+		fmt.Fprintf(r.Out, "run: %s %s\n", name, strings.Join(args, " "))
+	}
+	if r.RunStdin != nil {
+		if err := r.RunStdin(name, stdin, args...); err != nil {
+			return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		}
+		return nil
 	}
 	if r.Run == nil {
 		return nil

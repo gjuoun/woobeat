@@ -17,18 +17,20 @@ import (
 
 // IPObserver is invoked synchronously BEFORE a DNS reply is returned to the
 // client, so dynamic firewall sets or host routes are installed before the
-// client's first SYN/UDP packet leaves the host.
+// client's first SYN/UDP packet leaves the host. ruleIdx is the index of the
+// first matching domain rule, or -1 when no domain rule matched (decision
+// then comes from the default fallback in decideRoute).
 type IPObserver interface {
-	OnResolve(domain string, decision rules.Decision, ips []netip.Addr, ttl time.Duration)
+	OnResolve(domain string, ruleIdx int, decision rules.Decision, ips []netip.Addr, ttl time.Duration)
 }
 
 // IPObserverFunc adapts a function to IPObserver.
-type IPObserverFunc func(domain string, decision rules.Decision, ips []netip.Addr, ttl time.Duration)
+type IPObserverFunc func(domain string, ruleIdx int, decision rules.Decision, ips []netip.Addr, ttl time.Duration)
 
 // OnResolve invokes f.
-func (f IPObserverFunc) OnResolve(domain string, decision rules.Decision, ips []netip.Addr, ttl time.Duration) {
+func (f IPObserverFunc) OnResolve(domain string, ruleIdx int, decision rules.Decision, ips []netip.Addr, ttl time.Duration) {
 	if f != nil {
-		f(domain, decision, ips, ttl)
+		f(domain, ruleIdx, decision, ips, ttl)
 	}
 }
 
@@ -376,9 +378,15 @@ func (s *Server) serveTCP() {
 	}
 }
 
-func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, int) {
-	dec, matched := s.engine.MatchDomain(qname)
+// decideRoute resolves qname to a decision, upstream set, mark, and the
+// index of the first matching domain rule (-1 when unmatched, in which case
+// the decision falls back exactly as before). MatchDomainRule returns the
+// same decision MatchDomain would, plus the rule index the observer needs,
+// so the DNS path matches each query exactly once.
+func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, int, int) {
+	ruleIdx, dec, matched := s.engine.MatchDomainRule(qname)
 	if !matched {
+		ruleIdx = -1
 		switch {
 		case s.engine.DefaultTunnel() && len(s.cfg.TunnelUpstream) > 0:
 			dec = rules.Route
@@ -389,9 +397,9 @@ func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, i
 		}
 	}
 	if dec == rules.Route {
-		return rules.Route, s.cfg.TunnelUpstream, s.tunnelMark
+		return rules.Route, s.cfg.TunnelUpstream, s.tunnelMark, ruleIdx
 	}
-	return rules.Direct, s.cfg.DirectUpstream, s.directMark
+	return rules.Direct, s.cfg.DirectUpstream, s.directMark, ruleIdx
 }
 
 func (s *Server) handleQuery(req []byte, network string) []byte {
@@ -429,7 +437,7 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 		s.cacheHits.Add(1)
 		return sc.setReply(reply)
 	}
-	dec, upstreams, mark := s.decideRoute(qname)
+	dec, upstreams, mark, ruleIdx := s.decideRoute(qname)
 	if dec == rules.Route {
 		s.tunnelQueries.Add(1)
 	} else {
@@ -467,7 +475,7 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 	if s.observer != nil {
 		if ips, minTTL, err := ExtractAnswerIPs(reply); err == nil && len(ips) > 0 {
 			ttl := clampTTL(minTTL)
-			s.observer.OnResolve(qname, dec, ips, ttl)
+			s.observer.OnResolve(qname, ruleIdx, dec, ips, ttl)
 		}
 	}
 	// Store successful replies carrying answers (min answer TTL, unclamped;

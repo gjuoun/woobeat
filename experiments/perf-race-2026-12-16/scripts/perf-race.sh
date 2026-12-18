@@ -253,7 +253,7 @@ HOST_LOAD_PRE=$(loadavg)
   echo "SLAB-RX=blocked"
   echo "DNS-COUNTERPART=undefined"
 } > "$RUN_DIR/env.txt"
-if [ -n "$BASE_DIR" ]; then git_dirty "$BASE_DIR" > "$RUN_DIR/base-dirty.txt"; fi
+if [ -n "$BASE_DIR" ]; then git_dirty "$BASE_DIR" > "$RUN_DIR/base-dirty.txt" || true; fi
 git_dirty "$REPO" > "$RUN_DIR/cand-dirty.txt" || true
 
 docker info >/dev/null 2>&1 || blocked "docker daemon unavailable"
