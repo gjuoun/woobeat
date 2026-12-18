@@ -228,6 +228,96 @@ func TestServerUpdatePeersSkipsUnchangedNFTAndNoop(t *testing.T) {
 	}
 }
 
+func TestServerUpdatePeersReloadsNFTForRelayResolution(t *testing.T) {
+	conf := serverTestConfig(t, "eth0", "10.191.0.2/32")
+	alice := conf.Peers[0]
+	alice.Name = "alice"
+	conf.Peers = []config.Peer{alice}
+	conf.Server.Coord = &config.CoordConfig{RelayPairs: []config.RelayPair{{A: "alice", B: "bob"}}}
+	bob := peerWithCIDRs("bob", "10.191.0.3/32")
+	renamedBob := bob
+	renamedBob.Name = "renamed-bob"
+
+	var order []string
+	nftCalls := 0
+	origNFT := applyServerNFTForPeersFn
+	origDNS := updateServerDNSPeersFn
+	t.Cleanup(func() {
+		applyServerNFTForPeersFn = origNFT
+		updateServerDNSPeersFn = origDNS
+	})
+	applyServerNFTForPeersFn = func(conf *config.Config, peers []config.Peer, audit io.Writer) error {
+		nftCalls++
+		order = append(order, "nft")
+		return nil
+	}
+	updateServerDNSPeersFn = func(s *dns.AuthoritativeServer, peers []config.Peer) {
+		order = append(order, "dns")
+	}
+	tun := &ServerTunnel{
+		conf:      conf,
+		carrier:   &serverRecordingCarrier{order: &order},
+		peersList: nil,
+		dnsServer: &dns.AuthoritativeServer{},
+	}
+
+	// Baseline: relay whitelist has an unresolved name, so no relay rules render.
+	if err := tun.UpdatePeers([]config.Peer{alice}); err != nil {
+		t.Fatalf("UpdatePeers baseline: %v", err)
+	}
+	if nftCalls != 1 {
+		t.Fatalf("baseline nft calls = %d, want 1", nftCalls)
+	}
+	before := len(order)
+	if err := tun.UpdatePeers([]config.Peer{alice}); err != nil {
+		t.Fatalf("noop UpdatePeers: %v", err)
+	}
+	if len(order) != before || nftCalls != 1 {
+		t.Fatalf("noop with unresolved relay called stages: %v", order[before:])
+	}
+
+	// Registering bob completes the relay pair and adds relay rules.
+	if err := tun.UpdatePeers([]config.Peer{alice, bob}); err != nil {
+		t.Fatalf("UpdatePeers add bob: %v", err)
+	}
+	if nftCalls != 2 {
+		t.Fatalf("nft calls after relay peer registration = %d, want 2", nftCalls)
+	}
+
+	// Rename bob with the same address drops relay resolution -> reload.
+	if err := tun.UpdatePeers([]config.Peer{alice, renamedBob}); err != nil {
+		t.Fatalf("UpdatePeers rename bob: %v", err)
+	}
+	if nftCalls != 3 {
+		t.Errorf("nft calls after relay peer rename = %d, want 3", nftCalls)
+	}
+
+	// Renaming back restores the relay rules -> reload again.
+	if err := tun.UpdatePeers([]config.Peer{alice, bob}); err != nil {
+		t.Fatalf("UpdatePeers restore bob: %v", err)
+	}
+	if nftCalls != 4 {
+		t.Errorf("nft calls after relay peer restore = %d, want 4", nftCalls)
+	}
+
+	// Identical list is still a complete no-op.
+	before = len(order)
+	if err := tun.UpdatePeers([]config.Peer{alice, bob}); err != nil {
+		t.Fatalf("noop UpdatePeers with relay: %v", err)
+	}
+	if len(order) != before || nftCalls != 4 {
+		t.Errorf("noop with resolved relay called stages: %v", order[before:])
+	}
+
+	// Deleting bob removes relay rules -> reload.
+	if err := tun.UpdatePeers([]config.Peer{alice}); err != nil {
+		t.Fatalf("UpdatePeers delete bob: %v", err)
+	}
+	if nftCalls != 5 {
+		t.Errorf("nft calls after relay peer deletion = %d, want 5", nftCalls)
+	}
+}
+
 func TestServerUpdatePeersRetriesNFTAfterFailure(t *testing.T) {
 	oldConf := serverTestConfig(t, "eth0", "10.191.0.2/32")
 	newConf := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32")

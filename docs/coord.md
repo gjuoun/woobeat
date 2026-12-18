@@ -123,6 +123,11 @@ Fields:
   copied into every snapshot as `Snapshot.direct_peers` (`false` by default).
   Clients must not use peer endpoints unless this is true. See
   "Direct connections (LAN)" below.
+- `server.coord.relay-pairs` — unordered node-name pair whitelist for hub
+  relay (`- [alice, bob]`; empty/absent by default = off, 默认关,
+  restart-required/重启生效). Server-only: effective only in the server nft
+  forward chain, never copied into snapshots, and clients need no change.
+  See "Hub relay" below.
 
 Leaving out the `coord` block keeps the static-peer server behaviour; the two are
 not silently interchangeable at runtime.
@@ -175,7 +180,8 @@ exists.
 By default clients form a hub-and-spoke tunnel: each client dials the server,
 and the server's peer-to-peer drop rules keep clients isolated from each other
 (resolvable is not reachable). Direct connections are a **LAN-only, opt-in
-exception** to that shape: an authorized client builds a direct WireGuard peer
+exception** to that shape (separate from the server-enforced Hub relay
+below): an authorized client builds a direct WireGuard peer
 for another client and traffic between those two nodes flows directly on the
 LAN instead of through the server.
 
@@ -228,11 +234,13 @@ isolation** for that peer:
 | Handshake expires | An established direct peer's handshake goes stale for 30s | Delete the `/32` peer; 60s cooldown before retrying that peer. |
 | Authorization or candidates withdrawn | Snapshot no longer carries `direct_peers: true`, the peer's endpoints disappear, or any of the four switches is turned off | Delete the `/32` peer; no new direct peer until all four switches are on again and the snapshot carries endpoints again. |
 
-Fallback means **isolation, not relay**: deleting the `/32` peer restores the
-hub-spoke shape, so A↔B is unreachable again — traffic is *not* forwarded to B
-through the hub (the server's peer drop rules still reject it). Relaying
-client-to-client traffic via the server would need a separate server switch;
-that is out of scope for this wave.
+Fallback means **back to the hub-spoke shape**: deleting the `/32` peer sends
+A→B traffic to the server peer again. What happens there depends on
+`server.coord.relay-pairs`: by default (默认关) the server's peer drop rules
+still reject it, so A↔B is unreachable (isolation); if the pair is
+whitelisted in `relay-pairs`, the server forwards it through the hub instead
+(Hub relay below). Deleting the direct peer itself never creates a relay
+allowance.
 
 ### Relation to the isolation promise, and no NAT traversal
 
@@ -244,11 +252,69 @@ that is out of scope for this wave.
   the flows, cannot count or drop them, and its isolation rules do not apply
   to them. Only enable all four switches on networks where that loss of
   server visibility is acceptable.
-- **No NAT traversal.** There is no hole punching, STUN, or relay: candidates
+- **No NAT traversal.** Direct setup has no hole punching or STUN: candidates
   are the nodes' own interface addresses, so this only works where the two
   nodes can already reach each other directly over UDP (typically the same
   LAN). Across NATs or the public internet, direct setup simply fails and the
-  fallback above leaves plain hub-spoke isolation.
+  fallback above leaves plain hub-spoke isolation — unless the pair is
+  whitelisted in the separate server-side Hub relay (below), which forwards
+  through the server rather than traversing NAT for a direct peer.
+
+## Hub relay
+
+Hub relay is a separate, server-enforced opt-in exception to hub-spoke
+isolation: for whitelisted node pairs the server forwards client-to-client
+traffic through the hub (`woobeat-srv`) instead of dropping it in the nft
+forward chain. It is the path traffic takes when no direct peer is in use
+(or after a direct peer fails and is deleted) — but only for pairs the
+operator listed. By default nothing changes: with no `relay-pairs`, the
+generated rules and the isolation behaviour are exactly as before.
+
+> 契约要点：服务端 `server.coord.relay-pairs` 是无序节点名对白名单列表（YAML: - [alice, bob]），默认空=关；仅服务端 nft forward 链生效，不下发快照、客户端零改动；改配置需重启 labctl srv；节点名当前无活跃 peer 时该对不生成规则（fail-closed 保持隔离）；删除节点后同名重注册继承白名单（节点名继承；名字即授权，解绑需改配置重启）；relay 流量不经 egress masquerade（源地址保持隧道地址）；警告：`server.egress` 不得配成 `woobeat-srv`（会误改 relay 源地址）；审计计数器注释 `woobeat-relay:<family>:<from>-><to>` 可在 nft list 中按方向读取，nft 重载后计数归零。
+
+```yaml
+server:
+  coord:
+    relay-pairs:
+      - [alice, bob]
+```
+
+- **Unordered node-name pairs, empty = off.** `[alice, bob]` and
+  `[bob, alice]` are the same entry and allow traffic in both directions.
+  An absent or empty `relay-pairs` (默认关) generates no relay rules.
+- **Server-only; clients untouched.** Relay takes effect only in the
+  server nft forward chain. It is not copied into snapshots, so clients
+  need no configuration or code change (客户端零改动): traffic already
+  addressed to the peer via the server peer (pool route) is simply
+  forwarded by the server instead of dropped.
+- **Restart to apply.** Changing `relay-pairs` requires restarting
+  `labctl srv` (改配置需重启 labctl srv; 重启生效) — there is no config hot
+  reload. Node registration/deletion still reconciles the generated rules
+  against the current active peers via the normal snapshot-update path.
+- **Fail-closed for inactive names.** If a node name currently has no
+  active peer, that pair generates no rule and isolation is preserved, so
+  a whitelist may be preconfigured before the nodes register.
+- **The name is the authorization (节点名继承).** Matching is by node name
+  only: after a node is deleted, a same-name re-registration inherits the
+  whitelist (删除节点后同名重注册继承白名单；名字即授权). Deleting the node
+  alone does not revoke the name — to unbind it, remove the pair from the
+  config and restart `labctl srv` (解绑需改配置重启).
+- **No egress masquerade.** Relay packets stay on the tunnel interface
+  (`woobeat-srv` in, `woobeat-srv` out) and never hit the egress
+  masquerade, so the source address remains the sender's tunnel address
+  (源地址保持隧道地址) and the peer can route replies back to the sender.
+- **Audit counters.** Each direction carries an nft counter with comment
+  `woobeat-relay:<family>:<from>-><to>` (e.g.
+  `woobeat-relay:ip:alice->bob` as shown in `nft list table inet
+  woobeat_srv`); read the per-direction `packets` value on that line
+  (可在 nft list 中按方向读取). Counters reset to zero whenever the nft
+  table is reloaded (nft 重载后计数归零), so retake a baseline after any
+  reload or server restart before asserting a delta.
+
+> **警告：`server.egress` 不得配成 `woobeat-srv`** (egress 警告) — the
+> masquerade rule would then match relay packets and rewrite their source
+> address (会误改 relay 源地址), breaking the return path. Use the real
+> outbound interface name for `server.egress`.
 
 ## Admin API (operator)
 
@@ -331,10 +397,12 @@ during migration.
 - **No hot route changes**: the tunnel-CIDR route installed at bring-up stays stable;
   snapshots do not add, delete or rewrite per-node routes.
 - **Peer isolation stays by default**: the server's existing peer-to-peer drop rules
-  still apply to hub-spoke traffic. The only exception is the opt-in LAN direct
-  connections above (all four switches on), which bypass the server entirely;
-  there is no hub relay for client-to-client traffic, and failed direct peers
-  fall back to isolation, not relay.
+  still apply to hub-spoke traffic. The exceptions are opt-in only: the LAN
+  direct connections above (all four switches on), which bypass the server
+  entirely, and whitelisted `server.coord.relay-pairs` hub relay (server nft
+  forward chain only, empty/默认关 by default). Failed direct peers fall back
+  to isolation unless the pair is relay-whitelisted, in which case they fall
+  back to hub relay.
 - **No ACLs or expiry**: node tokens do not expire and there are no roles or per-node
   access rules; coordinator access is only the bootstrap/node token check.
 - **No public exposure**: binding is limited to the intranet rules above.

@@ -139,6 +139,229 @@ func TestServerNftScriptIPv6Isolation(t *testing.T) {
 	}
 }
 
+func relayTestConfig(egress string, pairs []config.RelayPair, peers ...config.Peer) *config.Config {
+	conf := &config.Config{
+		Server: &config.ServerConfig{Egress: egress, Coord: &config.CoordConfig{RelayPairs: pairs}},
+		Peers:  peers,
+	}
+	return conf
+}
+
+func TestServerNftScriptDefaultRelayOffMatchesLegacyOutput(t *testing.T) {
+	conf := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32")
+	want := "table inet woobeat_srv {\n" +
+		"    chain input {\n" +
+		"        type filter hook input priority filter; policy accept;\n" +
+		"        iifname \"woobeat-srv\" udp dport 53 accept\n" +
+		"        iifname \"woobeat-srv\" tcp dport 53 accept\n" +
+		"    }\n" +
+		"    chain forward {\n" +
+		"        type filter hook forward priority filter; policy accept;\n" +
+		"        iifname \"woobeat-srv\" ip saddr 10.191.0.2/32 ip daddr 10.191.0.3/32 counter drop\n" +
+		"        iifname \"woobeat-srv\" ip saddr 10.191.0.3/32 ip daddr 10.191.0.2/32 counter drop\n" +
+		"        iifname \"woobeat-srv\" oifname \"eth0\" ct state established,related accept\n" +
+		"        iifname \"woobeat-srv\" oifname \"eth0\" accept\n" +
+		"    }\n" +
+		"    chain postrouting {\n" +
+		"        type nat hook postrouting priority srcnat; policy accept;\n" +
+		"        oifname \"eth0\" masquerade\n" +
+		"    }\n" +
+		"}\n"
+	if got := serverNftScript(conf); got != want {
+		t.Errorf("default script changed:\n got:\n%s\nwant:\n%s", got, want)
+	}
+	for _, coord := range []*config.CoordConfig{nil, &config.CoordConfig{}, &config.CoordConfig{RelayPairs: nil}} {
+		conf.Server.Coord = coord
+		if got := serverNftScript(conf); got != want {
+			t.Errorf("coord=%+v script changed:\n%s", coord, got)
+		}
+	}
+}
+
+func TestServerNftScriptRelayWhitelistBidirectionalAndBeforeDrops(t *testing.T) {
+	peers := []config.Peer{
+		peerWithCIDRs("alice", "10.191.0.2/32"),
+		peerWithCIDRs("bob", "10.191.0.3/32"),
+		peerWithCIDRs("carol", "10.191.0.4/32"),
+	}
+	conf := relayTestConfig("eth0", []config.RelayPair{{A: "bob", B: "alice"}}, peers...)
+	script := serverNftScript(conf)
+	lines := strings.Split(script, "\n")
+	findLine := func(needle string) int {
+		for i, line := range lines {
+			if strings.TrimSpace(line) == needle {
+				return i
+			}
+		}
+		return -1
+	}
+	ab := `iifname "woobeat-srv" oifname "woobeat-srv" ip saddr 10.191.0.2/32 ip daddr 10.191.0.3/32 counter accept comment "woobeat-relay:ip:alice->bob"`
+	ba := `iifname "woobeat-srv" oifname "woobeat-srv" ip saddr 10.191.0.3/32 ip daddr 10.191.0.2/32 counter accept comment "woobeat-relay:ip:bob->alice"`
+	dropAlice := `iifname "woobeat-srv" ip saddr 10.191.0.2/32 ip daddr { 10.191.0.3/32, 10.191.0.4/32 } counter drop`
+	iAB, iBA, iDrop := findLine(ab), findLine(ba), findLine(dropAlice)
+	if iAB < 0 || iBA < 0 {
+		t.Fatalf("missing relay rules\n%s", script)
+	}
+	if iDrop < 0 {
+		t.Fatalf("isolation drop changed or missing\n%s", script)
+	}
+	if !(iAB < iBA && iBA < iDrop) {
+		t.Errorf("relay rule order = %d,%d drop=%d, want A->B then B->A before drop\n%s", iAB, iBA, iDrop, script)
+	}
+	if got := countScriptDrops(script); got != 3 {
+		t.Errorf("drop lines = %d, want 3\n%s", got, script)
+	}
+	for _, forbidden := range []string{"woobeat-relay:ip:alice->carol", "woobeat-relay:ip:carol->alice", "woobeat-relay:ip:bob->carol"} {
+		if strings.Contains(script, forbidden) {
+			t.Errorf("non-whitelisted relay rule %q present\n%s", forbidden, script)
+		}
+	}
+}
+
+func TestServerNftScriptRelayIPv6AndMixedFamilies(t *testing.T) {
+	peers := []config.Peer{
+		peerWithCIDRs("alice", "fd00::2/128"),
+		peerWithCIDRs("bob", "fd00::3/128"),
+		peerWithCIDRs("carol", "fd00::4/128"),
+	}
+	conf := relayTestConfig("eth0", []config.RelayPair{{A: "alice", B: "bob"}}, peers...)
+	script := serverNftScript(conf)
+	for _, rule := range []string{
+		`iifname "woobeat-srv" oifname "woobeat-srv" ip6 saddr fd00::2/128 ip6 daddr fd00::3/128 counter accept comment "woobeat-relay:ip6:alice->bob"`,
+		`iifname "woobeat-srv" oifname "woobeat-srv" ip6 saddr fd00::3/128 ip6 daddr fd00::2/128 counter accept comment "woobeat-relay:ip6:bob->alice"`,
+	} {
+		idx := strings.Index(script, rule)
+		if idx < 0 {
+			t.Fatalf("missing IPv6 relay rule %q\n%s", rule, script)
+		}
+		dropIdx := strings.Index(script, "ip6 saddr fd00::2/128 ip6 daddr { fd00::3/128, fd00::4/128 } counter drop")
+		if dropIdx < 0 {
+			t.Fatalf("missing IPv6 isolation drop\n%s", script)
+		}
+		if idx > dropIdx {
+			t.Errorf("IPv6 relay rule appears after drop\n%s", script)
+		}
+	}
+	if strings.Contains(script, "woobeat-relay:ip6:alice->carol") || strings.Contains(script, "woobeat-relay:ip6:carol->") {
+		t.Errorf("non-whitelisted IPv6 relay rule present\n%s", script)
+	}
+	if strings.Contains(script, "woobeat-relay:ip:") {
+		t.Errorf("unexpected ip-family relay rule for IPv6-only peers\n%s", script)
+	}
+
+	multis := []config.Peer{
+		peerWithCIDRs("alice", "10.191.0.2/32", "10.191.0.10/32", "fd00::2/128"),
+		peerWithCIDRs("bob", "10.191.0.3/32", "10.191.0.11/32", "fd00::3/128"),
+		peerWithCIDRs("carol", "10.191.0.4/32", "fd00::4/128"),
+	}
+	multiScript := serverNftScript(relayTestConfig("eth0", []config.RelayPair{{A: "alice", B: "bob"}}, multis...))
+	for _, rule := range []string{
+		`iifname "woobeat-srv" oifname "woobeat-srv" ip saddr { 10.191.0.2/32, 10.191.0.10/32 } ip daddr { 10.191.0.3/32, 10.191.0.11/32 } counter accept comment "woobeat-relay:ip:alice->bob"`,
+		`iifname "woobeat-srv" oifname "woobeat-srv" ip saddr { 10.191.0.3/32, 10.191.0.11/32 } ip daddr { 10.191.0.2/32, 10.191.0.10/32 } counter accept comment "woobeat-relay:ip:bob->alice"`,
+		`iifname "woobeat-srv" oifname "woobeat-srv" ip6 saddr fd00::2/128 ip6 daddr fd00::3/128 counter accept comment "woobeat-relay:ip6:alice->bob"`,
+	} {
+		if !strings.Contains(multiScript, rule) {
+			t.Errorf("multi-prefix script missing %q\n%s", rule, multiScript)
+		}
+	}
+}
+
+func TestServerNftScriptRelayFailClosedUnknownAndDuplicateNames(t *testing.T) {
+	peers := []config.Peer{
+		peerWithCIDRs("alice", "10.191.0.2/32"),
+		peerWithCIDRs("bob", "10.191.0.3/32"),
+	}
+	conf := relayTestConfig("eth0", []config.RelayPair{{A: "alice", B: "carol"}}, peers...)
+	script := serverNftScript(conf)
+	if strings.Contains(script, "woobeat-relay:") {
+		t.Errorf("unknown relay name generated rules\n%s", script)
+	}
+	if got := countScriptDrops(script); got != 2 {
+		t.Errorf("drop lines with unknown relay name = %d, want 2\n%s", got, script)
+	}
+
+	dupPeers := []config.Peer{
+		peerWithCIDRs("alice", "10.191.0.2/32"),
+		peerWithCIDRs("alice", "10.191.0.5/32"),
+		peerWithCIDRs("bob", "10.191.0.3/32"),
+	}
+	dupScript := serverNftScript(relayTestConfig("eth0", []config.RelayPair{{A: "alice", B: "bob"}}, dupPeers...))
+	if strings.Contains(dupScript, "woobeat-relay:") {
+		t.Errorf("duplicate relay name generated rules\n%s", dupScript)
+	}
+	if strings.Contains(dupScript, "saddr 10.191.0.2/32 ip daddr 10.191.0.3/32 accept") ||
+		strings.Contains(dupScript, "saddr 10.191.0.5/32 ip daddr 10.191.0.3/32 accept") {
+		t.Errorf("duplicate relay name whitelisted an address\n%s", dupScript)
+	}
+}
+
+func TestServerNftScriptRelayOrderIsDeterministic(t *testing.T) {
+	peers := []config.Peer{
+		peerWithCIDRs("carol", "10.191.0.4/32", "fd00::4/128"),
+		peerWithCIDRs("bob", "10.191.0.3/32", "fd00::3/128"),
+		peerWithCIDRs("alice", "10.191.0.2/32", "fd00::2/128"),
+	}
+	pairsA := []config.RelayPair{{A: "carol", B: "alice"}, {A: "alice", B: "bob"}, {A: "carol", B: "alice"}}
+	pairsB := []config.RelayPair{{A: "bob", B: "alice"}, {A: "alice", B: "carol"}}
+	scriptA := serverNftScript(relayTestConfig("eth0", pairsA, peers...))
+	scriptB := serverNftScript(relayTestConfig("eth0", pairsB, peers...))
+	if scriptA != scriptB {
+		t.Errorf("relay rule render order depends on input pair order\nA:\n%s\nB:\n%s", scriptA, scriptB)
+	}
+	order := []string{
+		`woobeat-relay:ip:alice->bob`,
+		`woobeat-relay:ip:bob->alice`,
+		`woobeat-relay:ip:alice->carol`,
+		`woobeat-relay:ip:carol->alice`,
+		`woobeat-relay:ip6:`,
+	}
+	last := -1
+	for _, token := range order {
+		idx := strings.Index(scriptA, token)
+		if idx < 0 {
+			t.Fatalf("missing relay token %q\n%s", token, scriptA)
+		}
+		if idx < last {
+			t.Errorf("relay token %q out of order\n%s", token, scriptA)
+		}
+		last = idx
+	}
+}
+
+func TestServerNftSignatureTracksResolvedRelay(t *testing.T) {
+	conf := relayTestConfig("eth0", []config.RelayPair{{A: "alice", B: "bob"}})
+	alice := peerWithCIDRs("alice", "10.191.0.2/32")
+	bob := peerWithCIDRs("bob", "10.191.0.3/32")
+	base := serverNftSignature(conf, []config.Peer{alice, bob})
+	if got := serverNftSignature(conf, []config.Peer{alice, bob}); got != base {
+		t.Errorf("signature changed for identical input")
+	}
+	renamed := alice
+	renamed.Name = "renamed"
+	if got := serverNftSignature(conf, []config.Peer{renamed, bob}); got == base {
+		t.Errorf("signature unchanged after rename that drops relay resolution")
+	}
+	confNoRelay := relayTestConfig("eth0", nil)
+	if a, b := serverNftSignature(confNoRelay, []config.Peer{alice, bob}), serverNftSignature(confNoRelay, []config.Peer{renamed, bob}); a != b {
+		t.Errorf("signature changed on rename with relay disabled")
+	}
+	onlyAlice := serverNftSignature(conf, []config.Peer{alice})
+	if a, b := serverNftSignature(conf, []config.Peer{alice}), onlyAlice; a != b {
+		t.Errorf("signature unstable without resolved relay")
+	}
+	if got := serverNftSignature(confNoRelay, []config.Peer{alice}); got != onlyAlice {
+		t.Errorf("unresolved relay changed signature despite no rendered rules")
+	}
+	renamedOnlyAlice := alice
+	renamedOnlyAlice.Name = "renamed"
+	if got := serverNftSignature(conf, []config.Peer{renamedOnlyAlice}); got != onlyAlice {
+		t.Errorf("rename changed signature while relay pair was unresolved")
+	}
+	if base == onlyAlice {
+		t.Errorf("signature unchanged when relay peer registration completes resolution")
+	}
+}
+
 func TestServerDecideIPForward(t *testing.T) {
 	cases := []struct {
 		current    int

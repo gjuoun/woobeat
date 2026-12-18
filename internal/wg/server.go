@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -160,8 +161,8 @@ func appendUniqueAddr(dst []string, addr string) []string {
 }
 
 // serverNftScriptForPeers renders the deterministic server-side nftables
-// ruleset for an explicit peer list: tunnel DNS ingress, peer isolation drops,
-// egress forwarding, and masquerade.
+// ruleset for an explicit peer list: tunnel DNS ingress, whitelisted hub-relay
+// accepts, peer isolation drops, egress forwarding, and masquerade.
 //
 // Peer isolation is rendered as one drop rule per source peer whose
 // destination set is the union of every other peer's addresses. Because all
@@ -176,6 +177,7 @@ func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 		v4[i] = addrs[i].v4
 		v6[i] = addrs[i].v6
 	}
+	relayRules := serverRelayRules(conf, peers, addrs)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {\n", ServerNFTTableName)
@@ -188,6 +190,7 @@ func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 
 	b.WriteString("    chain forward {\n")
 	b.WriteString("        type filter hook forward priority filter; policy accept;\n")
+	writeServerRelayAccepts(&b, relayRules)
 	writeServerIsolationDrops(&b, "ip", v4)
 	writeServerIsolationDrops(&b, "ip6", v6)
 	fmt.Fprintf(&b, "        iifname %q oifname %q ct state established,related accept\n", serverInterfaceName, egress)
@@ -201,6 +204,113 @@ func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 
 	b.WriteString("}\n")
 	return b.String()
+}
+
+// serverRelayRule is one resolved, renderable hub-relay accept rule.
+type serverRelayRule struct {
+	proto    string
+	srcAddrs []string
+	dstAddrs []string
+	from     string
+	to       string
+}
+
+// serverRelayPairs returns the configured relay pair whitelist in canonical
+// sorted order with duplicates removed. Pair order is normalized so rendering
+// and signatures stay deterministic even if callers build config directly.
+func serverRelayPairs(conf *config.Config) []config.RelayPair {
+	if conf == nil || conf.Server == nil || conf.Server.Coord == nil {
+		return nil
+	}
+	raw := conf.Server.Coord.RelayPairs
+	if len(raw) == 0 {
+		return nil
+	}
+	pairs := make([]config.RelayPair, 0, len(raw))
+	for _, p := range raw {
+		if p.A == "" || p.B == "" || p.A == p.B {
+			continue
+		}
+		if p.A > p.B {
+			p.A, p.B = p.B, p.A
+		}
+		pairs = append(pairs, p)
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].A != pairs[j].A {
+			return pairs[i].A < pairs[j].A
+		}
+		return pairs[i].B < pairs[j].B
+	})
+	out := pairs[:0]
+	for _, p := range pairs {
+		if len(out) > 0 && out[len(out)-1] == p {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// serverRelayRules resolves relay-pairs names against the active peer list.
+// Resolution is fail-closed: a pair with an unknown name, or a name that maps
+// to more than one peer, contributes no rules at all.
+func serverRelayRules(conf *config.Config, peers []config.Peer, addrs []serverPeerAddrs) []serverRelayRule {
+	pairs := serverRelayPairs(conf)
+	if len(pairs) == 0 {
+		return nil
+	}
+	nameCount := make(map[string]int, len(peers))
+	nameIndex := make(map[string]int, len(peers))
+	for i, p := range peers {
+		if p.Name == "" {
+			continue
+		}
+		nameCount[p.Name]++
+		if nameCount[p.Name] == 1 {
+			nameIndex[p.Name] = i
+		}
+	}
+	resolve := func(name string) (int, bool) {
+		if nameCount[name] != 1 {
+			return 0, false
+		}
+		idx, ok := nameIndex[name]
+		return idx, ok
+	}
+
+	var rules []serverRelayRule
+	for _, proto := range []string{"ip", "ip6"} {
+		for _, pair := range pairs {
+			ia, okA := resolve(pair.A)
+			ib, okB := resolve(pair.B)
+			if !okA || !okB || ia == ib {
+				continue
+			}
+			var srcA, srcB []string
+			if proto == "ip" {
+				srcA, srcB = addrs[ia].v4, addrs[ib].v4
+			} else {
+				srcA, srcB = addrs[ia].v6, addrs[ib].v6
+			}
+			if len(srcA) == 0 || len(srcB) == 0 {
+				continue
+			}
+			rules = append(rules,
+				serverRelayRule{proto: proto, srcAddrs: srcA, dstAddrs: srcB, from: pair.A, to: pair.B},
+				serverRelayRule{proto: proto, srcAddrs: srcB, dstAddrs: srcA, from: pair.B, to: pair.A},
+			)
+		}
+	}
+	return rules
+}
+
+func writeServerRelayAccepts(b *strings.Builder, rules []serverRelayRule) {
+	for _, r := range rules {
+		comment := fmt.Sprintf("woobeat-relay:%s:%s->%s", r.proto, r.from, r.to)
+		fmt.Fprintf(b, "        iifname %q oifname %q %s saddr %s %s daddr %s counter accept comment %q\n",
+			serverInterfaceName, serverInterfaceName, r.proto, nftAddrSet(r.srcAddrs), r.proto, nftAddrSet(r.dstAddrs), comment)
+	}
 }
 
 // writeServerIsolationDrops renders drop rules equivalent to every ordered
@@ -250,9 +360,10 @@ func writeServerIsolationDrops(b *strings.Builder, proto string, peerSets [][]st
 // serverNftSignature captures every input that serverNftScriptForPeers
 // renders, so hot updates can skip an unchanged nftables reload.
 func serverNftSignature(conf *config.Config, peers []config.Peer) string {
+	peerAddrs := collectServerPeerAddrs(peers)
 	var b strings.Builder
 	b.WriteString(serverEgress(conf))
-	for _, pa := range collectServerPeerAddrs(peers) {
+	for _, pa := range peerAddrs {
 		b.WriteByte(0)
 		for _, addr := range pa.v4 {
 			b.WriteString(addr)
@@ -260,6 +371,24 @@ func serverNftSignature(conf *config.Config, peers []config.Peer) string {
 		}
 		b.WriteByte(1)
 		for _, addr := range pa.v6 {
+			b.WriteString(addr)
+			b.WriteByte(',')
+		}
+	}
+	for _, r := range serverRelayRules(conf, peers, peerAddrs) {
+		b.WriteByte(2)
+		b.WriteString(r.proto)
+		b.WriteByte(0)
+		b.WriteString(r.from)
+		b.WriteString("->")
+		b.WriteString(r.to)
+		b.WriteByte(1)
+		for _, addr := range r.srcAddrs {
+			b.WriteString(addr)
+			b.WriteByte(',')
+		}
+		b.WriteByte(1)
+		for _, addr := range r.dstAddrs {
 			b.WriteString(addr)
 			b.WriteByte(',')
 		}

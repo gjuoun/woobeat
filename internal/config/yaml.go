@@ -476,8 +476,14 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 				return fieldErr(path, val.Line, fmt.Errorf("%w: want a boolean (true or false)", ErrInvalidCoord))
 			}
 			cc.DirectPeers = strings.EqualFold(val.Value, "true")
+		case "relay-pairs":
+			pairs, err := yamlRelayPairs(val, path)
+			if err != nil {
+				return err
+			}
+			cc.RelayPairs = pairs
 		default:
-			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, admin-token-file, expose-endpoints, direct-peers"))
+			return fieldErr(path, keyNode.Line, unknownKeyErr(key, "listen, bootstrap-tokens-file, state-file, admin-token-file, expose-endpoints, direct-peers, relay-pairs"))
 		}
 		return nil
 	})
@@ -486,6 +492,62 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 	}
 	srv.Coord = cc
 	return nil
+}
+
+// yamlRelayPairs reads server.coord.relay-pairs: a sequence of pairs, each
+// pair a sequence of exactly two scalar string node names. Names are
+// normalized, each pair is sorted lexicographically, self-pairs are
+// rejected, and duplicates (after normalization) are dropped.
+func yamlRelayPairs(val *yaml.Node, path string) ([]RelayPair, error) {
+	if err := rejectCommand(val, path); err != nil {
+		return nil, err
+	}
+	if val.Kind != yaml.SequenceNode {
+		return nil, fieldErr(path, val.Line, fmt.Errorf("%w: want a list of node name pairs", ErrInvalidCoord))
+	}
+	var pairs []RelayPair
+	seen := make(map[RelayPair]bool, len(val.Content))
+	for i, el := range val.Content {
+		elPath := fmt.Sprintf("%s[%d]", path, i)
+		if err := rejectCommand(el, elPath); err != nil {
+			return nil, err
+		}
+		if el.Kind != yaml.SequenceNode {
+			return nil, fieldErr(elPath, el.Line, fmt.Errorf("%w: want a pair of node names", ErrInvalidCoord))
+		}
+		if len(el.Content) != 2 {
+			return nil, fieldErr(elPath, el.Line, fmt.Errorf("%w: want a pair of exactly 2 node names, got %d", ErrInvalidCoord, len(el.Content)))
+		}
+		names := make([]string, 0, 2)
+		for j, nameNode := range el.Content {
+			namePath := fmt.Sprintf("%s[%d]", elPath, j)
+			if err := rejectCommand(nameNode, namePath); err != nil {
+				return nil, err
+			}
+			if nameNode.Kind != yaml.ScalarNode || nameNode.Tag != "!!str" {
+				return nil, fieldErr(namePath, nameNode.Line, fmt.Errorf("%w: want a node name string", ErrInvalidCoord))
+			}
+			name, err := normalizePeerName(nameNode.Value)
+			if err != nil {
+				return nil, fieldErr(namePath, nameNode.Line, fmt.Errorf("%w: %w", ErrInvalidCoord, err))
+			}
+			names = append(names, name)
+		}
+		a, b := names[0], names[1]
+		if a == b {
+			return nil, fieldErr(elPath, el.Line, fmt.Errorf("%w: relay pair %q pairs a node with itself", ErrInvalidCoord, a))
+		}
+		if b < a {
+			a, b = b, a
+		}
+		pair := RelayPair{A: a, B: b}
+		if seen[pair] {
+			continue
+		}
+		seen[pair] = true
+		pairs = append(pairs, pair)
+	}
+	return pairs, nil
 }
 
 func validateCoordinator(c *CoordinatorConfig) error {
