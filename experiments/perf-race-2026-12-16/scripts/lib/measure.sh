@@ -144,6 +144,32 @@ leg_drain_snapshot() { # $1=tag
   } > "$raw/drain-$tag.txt" 2>/dev/null || true
 }
 
+# ---- queue / softnet / TcpExt / ss snapshot (diagnostic) ---------------------------
+# Captures tx/rx drop counters and qlen per device before/after a leg turn.
+# Missing devices or tools are recorded as unavailable; never fails the script.
+leg_queue_snapshot() { # $1=tag $2=phase(pre|post)
+  local tag=$1 phase=$2 out="$RUN_DIR_RAW/queue-$1-$2.txt"
+  {
+    echo "# tag=$tag phase=$phase queue snapshot (diagnostic)"
+    echo "## device veth0"
+    dcsh 'if command -v ip >/dev/null 2>&1; then ip -s link show dev veth0 2>&1 || echo "veth0: unavailable"; else echo "ip: unavailable"; fi'
+    echo "## device woobeat"
+    dcsh 'if ip link show dev woobeat >/dev/null 2>&1; then ip -s link show dev woobeat 2>&1; else echo "woobeat: unavailable"; fi'
+    echo "## device veth-srv"
+    dcsh "ip -n $NETNS -s link show dev veth-srv 2>&1 || echo 'veth-srv: unavailable'"
+    echo "## device wg0"
+    dcsh "ip -n $NETNS -s link show dev wg0 2>&1 || echo 'wg0: unavailable'"
+    echo "## device wgcli"
+    dcsh 'ip -s link show dev wgcli 2>&1 || echo "wgcli: unavailable"'
+    echo "## softnet_stat"
+    dcsh 'if [ -r /proc/net/softnet_stat ]; then cat /proc/net/softnet_stat; else echo "/proc/net/softnet_stat: unavailable"; fi'
+    echo "## tcpext"
+    dcsh 'if [ -r /proc/net/netstat ]; then grep -E "^TcpExt:" /proc/net/netstat || echo "TcpExt: unavailable"; else echo "/proc/net/netstat: unavailable"; fi'
+    echo "## ss_estab"
+    dcsh 'if command -v ss >/dev/null 2>&1; then ss -tin state established 2>&1; else echo "ss: unavailable"; fi'
+  } > "$out" 2>/dev/null || true
+}
+
 # ---- per-leg policy/fwmark snapshots ----------------------------------------------
 leg_snapshots() { # $1=tag prefix
   local tag=$1 raw=$RUN_DIR_RAW

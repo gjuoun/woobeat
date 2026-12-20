@@ -38,6 +38,7 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   # knobs:<drain>:<gro>:<gso>
   local reverse=0 udp_spec="" tok kspec
   LEG_KNOB_DRAIN=""; LEG_KNOB_GRO=""; LEG_KNOB_GSO=""
+  LEG_TXQ_VETH=0; LEG_TXQ_TUN=0; LEG_TXQ_SRV=0; IPERF_EXTRA_ARGS=""
   if [ -n "$extra" ]; then
     local oldifs=$IFS
     IFS='+'
@@ -45,16 +46,29 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
       case "$tok" in
         reverse) reverse=1 ;;
         udp:*) udp_spec=$tok ;;
+        win:*) IPERF_EXTRA_ARGS="-w ${tok#win:}" ;;
         knobs:*)
           kspec=${tok#knobs:}
           LEG_KNOB_DRAIN=${kspec%%:*}; kspec=${kspec#*:}
-          LEG_KNOB_GRO=${kspec%%:*}; LEG_KNOB_GSO=${kspec##*:}
+          LEG_KNOB_GRO=${kspec%%:*}; kspec=${kspec#*:}
+          if [ "$kspec" = "${kspec%%:*}" ]; then
+            LEG_KNOB_GSO=$kspec
+          else
+            LEG_KNOB_GSO=${kspec%%:*}; kspec=${kspec#*:}
+            LEG_TXQ_VETH=${kspec%%:*}; kspec=${kspec#*:}
+            LEG_TXQ_TUN=${kspec%%:*}; kspec=${kspec#*:}
+            LEG_TXQ_SRV=$kspec
+          fi
           ;;
       esac
     done
     IFS=$oldifs
   fi
+  echo "retrans_knobs_${cell}=${LEG_KNOB_DRAIN}:${LEG_KNOB_GRO}:${LEG_KNOB_GSO}" >> "$RUN_DIR/env.txt"
+  echo "retrans_txq_${cell}=veth0:${LEG_TXQ_VETH}:woobeat:${LEG_TXQ_TUN}:veth-srv:${LEG_TXQ_SRV}" >> "$RUN_DIR/env.txt"
   leg_start "$leg" "$mtu"
+  leg_txq_apply "$leg" "$cell-r$r"
+  leg_queue_snapshot "$cell-$leg-r$r" pre
   pprof_leg_pre "$leg" "$cell-$leg-r$r"
   [ "$r" -eq 1 ] && run_ping "$cell-$leg-idle" 0
 
@@ -76,22 +90,24 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
       local size=${udp_spec#udp:}; size=${size%%:*}
       local rate=${udp_spec##*:}
       if [ "$reverse" = "1" ]; then
-        IPERF_REVERSE=1 run_iperf "$tag" 1 -u -b "${rate}M" -l "$size"
+        IPERF_REVERSE=1 run_iperf "$tag" 1 -u -b "${rate}M" -l "$size" $IPERF_EXTRA_ARGS
       else
-        run_iperf "$tag" 1 -u -b "${rate}M" -l "$size"
+        run_iperf "$tag" 1 -u -b "${rate}M" -l "$size" $IPERF_EXTRA_ARGS
       fi
     elif [ "$reverse" = "1" ]; then
-      IPERF_REVERSE=1 run_iperf "$tag" "$par"
+      IPERF_REVERSE=1 run_iperf "$tag" "$par" $IPERF_EXTRA_ARGS
     else
-      run_iperf "$tag" "$par"
+      run_iperf "$tag" "$par" $IPERF_EXTRA_ARGS
     fi
     if [ "$rep" -eq "$IPERF_RUNS" ]; then pprof_wait_cpu "$leg" "$tag"; fi
   done
   fetch_loaded_ping "$cell-$leg-r$r-i$IPERF_RUNS-load"
   pprof_leg_post "$leg" "$cell-$leg-r$r"
   leg_snapshots "$cell-$leg-r$r"
+  leg_queue_snapshot "$cell-$leg-r$r" post
   dcsh "cat /root/m/up-$leg.log 2>/dev/null || true" > "$RUN_DIR_RAW/up-$cell-$leg-r$r.log"
   leg_stop "$leg"
+  leg_txq_restore
   sleep "$COOLDOWN_SECS"
 }
 
@@ -185,6 +201,39 @@ suite_m3_knobs() {
             add_cell "m${m}-p${s}-kd${drain_v}-gro${gro_v}-gso${gso_v}|${veth}|${m}|${s}|knobs:${drain_v}:${gro_v}:${gso_v}"
           done
         done
+      done
+    done
+  done
+}
+
+# ---- M5 retransmit-attribution arms (DIAGNOSTIC / attribution only) ---------------
+# Explicit arm table: arm -> drain/gro/gso, txq_veth, txq_tun, txq_srv, optional
+# iperf window extra. Cells m<mtu>-p<streams>-<arm> carry the 6-field knobs token.
+suite_m5_retrans() {
+  LEGS=(wu knat aa-wu)
+  local arms="${PERF_RETRANS_ARMS:-ctrl}"
+  local m s arm veth drain_v gro_v gso_v txqv txqt txqs iperf_tok
+  for m in $(echo "$MTUS" | tr ',' ' '); do
+    veth=1500; [ "$m" = "8920" ] && veth=9000
+    for s in $(expand_streams "$STREAMS"); do
+      if [ "$m" = "8920" ] && [ "$s" != "1" ] && [ -z "${PERF_JUMBO_P4:-}" ]; then continue; fi
+      for arm in $(echo "$arms" | tr ',' ' '); do
+        case "$arm" in
+          ctrl)       drain_v=16;  gro_v=1; gso_v=1; txqv=0; txqt=0; txqs=0; iperf_tok="" ;;
+          txqv4096)   drain_v=16;  gro_v=1; gso_v=1; txqv=4096; txqt=0; txqs=0; iperf_tok="" ;;
+          txqt4096)   drain_v=16;  gro_v=1; gso_v=1; txqv=0; txqt=4096; txqs=0; iperf_tok="" ;;
+          txqs4096)   drain_v=16;  gro_v=1; gso_v=1; txqv=0; txqt=0; txqs=4096; iperf_tok="" ;;
+          txqall4096) drain_v=16;  gro_v=1; gso_v=1; txqv=4096; txqt=4096; txqs=4096; iperf_tok="" ;;
+          gro0)       drain_v=16;  gro_v=0; gso_v=1; txqv=0; txqt=0; txqs=0; iperf_tok="" ;;
+          gso0)       drain_v=16;  gro_v=1; gso_v=0; txqv=0; txqt=0; txqs=0; iperf_tok="" ;;
+          gro0gso0)   drain_v=16;  gro_v=0; gso_v=0; txqv=0; txqt=0; txqs=0; iperf_tok="" ;;
+          d64)        drain_v=64;  gro_v=1; gso_v=1; txqv=0; txqt=0; txqs=0; iperf_tok="" ;;
+          d128)       drain_v=128; gro_v=1; gso_v=1; txqv=0; txqt=0; txqs=0; iperf_tok="" ;;
+          w4m)        drain_v=16;  gro_v=1; gso_v=1; txqv=0; txqt=0; txqs=0; iperf_tok="+win:4M" ;;
+          w16m)       drain_v=16;  gro_v=1; gso_v=1; txqv=0; txqt=0; txqs=0; iperf_tok="+win:16M" ;;
+          *) die 2 "unknown m5-retrans arm: $arm" ;;
+        esac
+        add_cell "m${m}-p${s}-${arm}|${veth}|${m}|${s}|knobs:${drain_v}:${gro_v}:${gso_v}:${txqv}:${txqt}:${txqs}${iperf_tok}"
       done
     done
   done

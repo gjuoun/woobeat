@@ -219,6 +219,37 @@ leg_stop() { # $1=leg_id
   esac
 }
 
+# ---- txqueuelen arm plumbing (LEG_TXQ_{VETH,TUN,SRV}; 0 = leave default) --------
+leg_txq_read() { dcsh "ip -o link show dev $1 2>/dev/null | grep -o 'qlen [0-9]*' | head -1 | awk '{print \$2}'" 2>/dev/null || true; }
+leg_txq_read_ns() { dcsh "ip -n $NETNS -o link show dev $1 2>/dev/null | grep -o 'qlen [0-9]*' | head -1 | awk '{print \$2}'" 2>/dev/null || true; }
+leg_txq_apply() { # $1=leg_id $2=tag
+  local leg=$1 tag=$2 type
+  type=$(resolve_leg "$leg"); type=${type%%|*}
+  if [ "${LEG_TXQ_VETH:-0}" != "0" ]; then
+    dcsh "ip link set dev veth0 txqueuelen ${LEG_TXQ_VETH}" || true
+  fi
+  if [ "${LEG_TXQ_TUN:-0}" != "0" ]; then
+    case "$type" in
+      wu|koff|kon*)
+        dcsh "if ip link show dev woobeat >/dev/null 2>&1; then ip link set dev woobeat txqueuelen ${LEG_TXQ_TUN}; fi" || true ;;
+    esac
+  fi
+  if [ "${LEG_TXQ_SRV:-0}" != "0" ]; then
+    dcsh "ip -n $NETNS link set dev veth-srv txqueuelen ${LEG_TXQ_SRV}" || true
+  fi
+  echo "txq_apply tag=$tag leg=$leg requested_veth0=${LEG_TXQ_VETH:-0} requested_woobeat=${LEG_TXQ_TUN:-0} requested_vethsrv=${LEG_TXQ_SRV:-0} actual_veth0=$(leg_txq_read veth0) actual_woobeat=$(leg_txq_read woobeat) actual_vethsrv=$(leg_txq_read_ns veth-srv)" >> "$RUN_DIR/env.txt"
+}
+leg_txq_restore() {
+  if [ "${LEG_TXQ_VETH:-0}" != "0" ]; then
+    dcsh "ip link set dev veth0 txqueuelen 1000" || true
+    echo "txq_restore dev=veth0 txqueuelen=1000 actual=$(leg_txq_read veth0)" >> "$RUN_DIR/env.txt"
+  fi
+  if [ "${LEG_TXQ_SRV:-0}" != "0" ]; then
+    dcsh "ip -n $NETNS link set dev veth-srv txqueuelen 1000" || true
+    echo "txq_restore dev=veth-srv txqueuelen=1000 actual=$(leg_txq_read_ns veth-srv)" >> "$RUN_DIR/env.txt"
+  fi
+}
+
 # fwmark parity evidence: record actual marks; never edits woobeat config.
 leg_fwmark_snapshot() { # $1=leg_id $2=out file
   local leg=$1 out=$2

@@ -8,7 +8,8 @@
 #   perf-race.sh --check-env
 #
 # Suites: kernel-policy (L1) | userspace-bind (L2) | userspace-tun (L3) |
-#         dns (L4) | server-coord (L5) | final | m3-knobs (DIAGNOSTIC/attribution)
+#         dns (L4) | server-coord (L5) | final | m3-knobs (DIAGNOSTIC/attribution) |
+#         m5-retrans (DIAGNOSTIC/attribution; PERF_RETRANS_ARMS arm subset)
 #
 # Options:
 #   --repo PATH          candidate worktree to build labctl from (required for runs)
@@ -40,6 +41,10 @@
 #   WOOBEAT_TUN_DRAIN (16,64,128) x WOOBEAT_UDP_GRO (0,1) x WOOBEAT_UDP_GSO (0,1)
 #   as DIAGNOSTIC/attribution only (no 95% gates). Explicit --base-dir/--base-bin
 #   remains required for M3 lane evidence; omit only for A/A (warning printed).
+#
+# M5 retrans arm suite: --lane L3 --suite m5-retrans runs explicit diagnostic arms
+#   (PERF_RETRANS_ARMS comma subset, default ctrl) covering txqueuelen + drain/GRO/GSO
+#   knobs as DIAGNOSTIC/attribution only (no gates).
 #
 # Exit codes: 0 pass | 1 gate FAIL or run error | 2 usage | 3 lock/env internal |
 #             4 blocked env | 9 bench lock contended.
@@ -203,7 +208,7 @@ REPO=$(cd "$REPO" && pwd)
 if [ -n "$BASE_DIR" ]; then BASE_DIR=$(cd "$BASE_DIR" && pwd); fi
 
 case "$LANE:$SUITE" in
-  L1:kernel-policy|L2:userspace-bind|L3:userspace-tun|L4:dns|L5:server-coord|final:*|*:m3-knobs) ;;
+  L1:kernel-policy|L2:userspace-bind|L3:userspace-tun|L4:dns|L5:server-coord|final:*|*:m3-knobs|*:m5-retrans) ;;
   *) log "WARN: unusual lane/suite pair $LANE:$SUITE (continuing)" ;;
 esac
 
@@ -212,6 +217,10 @@ log "perf-race lock acquired: $LOCK_FILE"
 
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$(hostname -s 2>/dev/null | tr -cd 'a-zA-Z0-9-')"
 RUN_DIR="$EVIDENCE_ROOT/$LANE_DIR/$RUN_ID"
+if [ "$SUITE" = "m5-retrans" ]; then
+  mkdir -p /tmp/jun/m5-t3-retrans
+  echo "$RUN_ID" >> /tmp/jun/m5-t3-retrans/runs.txt
+fi
 RUN_DIR_RAW="$RUN_DIR/raw"
 RUN_DIR_KEYS="$RUN_DIR/raw/keys"
 mkdir -p "$RUN_DIR_RAW" "$RUN_DIR_KEYS"
@@ -263,6 +272,8 @@ HOST_LOAD_PRE=$(loadavg)
   echo "streams=$STREAMS"
   echo "reverse_cells=${PERF_REVERSE:-0}"
   echo "udp_jumbo=${PERF_UDP_JUMBO:-0}"
+  echo "retrans_arms=${PERF_RETRANS_ARMS:-}"
+  echo "perf_retrans_env=$(env | grep -E '^PERF_RETRANS_' | sort | tr '\n' ' ' || true)"
   echo "pprof=$PPROF_ENABLED"
   echo "pprof_addr=$PPROF_ADDR"
   echo "pprof_secs=$PPROF_SECS"
@@ -352,6 +363,11 @@ case "$SUITE" in
     run_cells ;;
   m3-knobs)
     suite_m3_knobs
+    [ -n "$LEGS_ARG" ] && { LEGS=(); read -ra LEGS <<< "$(echo "$LEGS_ARG" | tr ',' ' ')"; }
+    setup_topology 1500 1420
+    run_cells ;;
+  m5-retrans)
+    suite_m5_retrans
     [ -n "$LEGS_ARG" ] && { LEGS=(); read -ra LEGS <<< "$(echo "$LEGS_ARG" | tr ',' ' ')"; }
     setup_topology 1500 1420
     run_cells ;;

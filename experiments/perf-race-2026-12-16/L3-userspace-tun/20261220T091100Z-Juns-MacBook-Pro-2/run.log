@@ -1,0 +1,109 @@
+09:11:01 building candidate from /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t3-retrans
+perf-race: WARN: --base-dir/--base-bin omitted; base=cand (A/A only)
+09:11:02 binaries: cand=8a2d344e581f0c5356bddf58d3727540b26ff7ac6d952d45b42b2436ec625f26 base=8a2d344e581f0c5356bddf58d3727540b26ff7ac6d952d45b42b2436ec625f26
+09:11:11 legs: wu knat aa-wu | rounds=2
+09:11:11 === cell m1420-p4-ctrl (veth=1500 mtu=1420 streams=4 extra=knobs:16:1:1:0:0:0) ===
+09:11:12 cell m1420-p4-ctrl round 1 order: wu knat aa-wu 
+09:11:38 iperf m1420-p4-ctrl-wu-r1-i1 done
+09:11:49 iperf m1420-p4-ctrl-wu-r1-i2 done
+09:12:28 iperf m1420-p4-ctrl-knat-r1-i1 done
+09:12:40 iperf m1420-p4-ctrl-knat-r1-i2 done
+09:13:10 iperf m1420-p4-ctrl-aa-wu-r1-i1 done
+09:13:21 iperf m1420-p4-ctrl-aa-wu-r1-i2 done
+09:13:25 cell m1420-p4-ctrl round 2 order: knat aa-wu wu 
+09:13:41 iperf m1420-p4-ctrl-knat-r2-i1 done
+09:13:52 iperf m1420-p4-ctrl-knat-r2-i2 done
+09:14:11 iperf m1420-p4-ctrl-aa-wu-r2-i1 done
+09:14:22 iperf m1420-p4-ctrl-aa-wu-r2-i2 done
+09:14:42 iperf m1420-p4-ctrl-wu-r2-i1 done
+09:14:53 iperf m1420-p4-ctrl-wu-r2-i2 done
+09:14:57 === cell m1420-p4-w4m (veth=1500 mtu=1420 streams=4 extra=knobs:16:1:1:0:0:0+win:4M) ===
+09:14:57 cell m1420-p4-w4m round 1 order: wu knat aa-wu 
+09:15:24 iperf m1420-p4-w4m-wu-r1-i1 done
+09:15:36 iperf m1420-p4-w4m-wu-r1-i2 done
+09:16:13 iperf m1420-p4-w4m-knat-r1-i1 done
+09:16:24 iperf m1420-p4-w4m-knat-r1-i2 done
+09:16:55 iperf m1420-p4-w4m-aa-wu-r1-i1 done
+09:17:06 iperf m1420-p4-w4m-aa-wu-r1-i2 done
+09:17:10 cell m1420-p4-w4m round 2 order: knat aa-wu wu 
+09:17:25 iperf m1420-p4-w4m-knat-r2-i1 done
+09:17:36 iperf m1420-p4-w4m-knat-r2-i2 done
+09:17:55 iperf m1420-p4-w4m-aa-wu-r2-i1 done
+09:18:07 iperf m1420-p4-w4m-aa-wu-r2-i2 done
+09:18:26 iperf m1420-p4-w4m-wu-r2-i1 done
+09:18:37 iperf m1420-p4-w4m-wu-r2-i2 done
+09:18:41 === cell m1420-p4-w16m (veth=1500 mtu=1420 streams=4 extra=knobs:16:1:1:0:0:0+win:16M) ===
+09:18:41 cell m1420-p4-w16m round 1 order: wu knat aa-wu 
+09:18:58 iperf m1420-p4-w16m-wu-r1-i1 done
+09:18:59 iperf m1420-p4-w16m-wu-r1-i2 done
+09:19:35 iperf m1420-p4-w16m-knat-r1-i1 done
+09:19:36 iperf m1420-p4-w16m-knat-r1-i2 done
+09:20:07 iperf m1420-p4-w16m-aa-wu-r1-i1 done
+09:20:08 iperf m1420-p4-w16m-aa-wu-r1-i2 done
+09:20:19 cell m1420-p4-w16m round 2 order: knat aa-wu wu 
+09:20:25 iperf m1420-p4-w16m-knat-r2-i1 done
+09:20:26 iperf m1420-p4-w16m-knat-r2-i2 done
+09:20:48 iperf m1420-p4-w16m-aa-wu-r2-i1 done
+09:20:49 iperf m1420-p4-w16m-aa-wu-r2-i2 done
+09:21:07 iperf m1420-p4-w16m-wu-r2-i1 done
+09:21:08 iperf m1420-p4-w16m-wu-r2-i2 done
+09:21:20 WARN post-run leftovers: 10068 iperf3
+10095 iperf3
+10159 iperf3
+10639 iperf3
+10673 iperf3
+10759 iperf3
+11228 iperf3
+11261 iperf3
+11348 iperf3
+2359 iperf3
+2391 iperf3
+2486 iperf3
+2867 iperf3
+2894 iperf3
+2966 iperf3
+3335 iperf3
+3367 iperf3
+3461 iperf3
+3831 iperf3
+3858 iperf3
+3930 iperf3
+4287 iperf3
+4320 iperf3
+4415 iperf3
+4814 iperf3
+4845 iperf3
+4940 iperf3
+5357 iperf3
+5390 iperf3
+5485 iperf3
+5866 iperf3
+5893 iperf3
+5965 iperf3
+6333 iperf3
+6366 iperf3
+6462 iperf3
+6831 iperf3
+6858 iperf3
+6930 iperf3
+7288 iperf3
+7322 iperf3
+7416 iperf3
+7807 iperf3
+7841 iperf3
+7935 iperf3
+8350 iperf3
+8384 iperf3
+8470 iperf3
+8933 iperf3
+8960 iperf3
+9024 iperf3
+9505 iperf3
+9536 iperf3
+9622 iperf3
+09:21:21 summarizing -> /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t3-retrans/experiments/perf-race-2026-12-16/L3-userspace-tun/20261220T091100Z-Juns-MacBook-Pro-2/summary.json
+summarize: overall=DIAGNOSTIC gates=0 cells=2 pprof_files=0
+09:21:22 done: run_dir=/Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t3-retrans/experiments/perf-race-2026-12-16/L3-userspace-tun/20261220T091100Z-Juns-MacBook-Pro-2 verdict_rc=0
+=== cleanup (rc=0) ===
+CLEANUP=ok container removed
+loadavg_post={ 5.61 7.53 8.33 }

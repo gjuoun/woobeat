@@ -34,7 +34,7 @@ def read(p):
     except OSError: return None
 
 TAG_RE = re.compile(r'^iperf-(.+)-(r\d+)-(i\d+)\.json$')
-LEG_SUFFIXES = ("aa-wu-base","aa-srv-base","aa-dns-base","wu-base","srv-base",
+LEG_SUFFIXES = ("aa-wu-base","aa-wu","aa-srv-base","aa-dns-base","wu-base","srv-base",
                 "srv-cand","dns-base","dns-cand","koff","knat","wu")
 KON_RE = re.compile(r'-(kon\d+)$')
 
@@ -248,13 +248,16 @@ gates = []
 def gate(name, verdict, detail):
     gates.append({"gate": name, "verdict": verdict, "detail": detail})
 
+M5_ARM_RE = re.compile(r'^(m\d+-p\d+)-(ctrl|txqv4096|txqt4096|txqs4096|txqall4096|gro0|gso0|gro0gso0|d64|d128|w4m|w16m)$')
+
 def is_diag_cell(cell):
     # Diagnostic cells (reverse -R legs, 8920 UDP jumbo variants, M3 knob
-    # matrix cells) stay out of every 95%/lane gate; they are recorded for
-    # attribution only.
+    # matrix cells, M5 retrans arm cells) stay out of every 95%/lane gate;
+    # they are recorded for attribution only.
     return (cell.endswith("-rev") or "-rev-" in cell or "-j8920" in cell
             or cell.endswith("-diag")
-            or re.search(r'-kd\d+-gro\d+-gso\d+$', cell) is not None)
+            or re.search(r'-kd\d+-gro\d+-gso\d+$', cell) is not None
+            or M5_ARM_RE.search(cell) is not None)
 
 TCP_CELLS = {c: l for c, l in cells.items() if not c.startswith("udp") and not is_diag_cell(c)}
 DIAG_CELLS = sorted(c for c in cells if is_diag_cell(c))
@@ -536,7 +539,7 @@ def envv(k, d="unrecorded"):
     v = env.get(k); return v[-1] if v else d
 
 import hashlib
-DIAGNOSTIC_SUITE = SUITE == "m3-knobs"
+DIAGNOSTIC_SUITE = SUITE in ("m3-knobs", "m5-retrans")
 
 # ---- M3 pprof / stats artifact inventory ---------------------------------------
 pprof_dir = os.path.join(RUN_DIR, "pprof")
@@ -591,43 +594,225 @@ for rel in pprof_files:
     leg = parts[1] if len(parts) > 2 and parts[0] == "pprof" else "unknown"
     stats_counters.setdefault(leg, {}).update(sel)
 
-# ---- M3 knob matrix attribution table (diagnostic only, never a gate) ----------
+# ---- M3/M5 attribution table (diagnostic only, never a gate) ------------------
 KNOB_RE = re.compile(r'^(m\d+-p\d+)-kd(\d+)-gro(\d+)-gso(\d+)$')
+M5_ARM_TABLE = {
+    "ctrl": (16, 1, 1, 0, 0, 0), "txqv4096": (16, 1, 1, 4096, 0, 0),
+    "txqt4096": (16, 1, 1, 0, 4096, 0), "txqs4096": (16, 1, 1, 0, 0, 4096),
+    "txqall4096": (16, 1, 1, 4096, 4096, 4096), "gro0": (16, 0, 1, 0, 0, 0),
+    "gso0": (16, 1, 0, 0, 0, 0), "gro0gso0": (16, 0, 0, 0, 0, 0),
+    "d64": (64, 1, 1, 0, 0, 0), "d128": (128, 1, 1, 0, 0, 0),
+    "w4m": (16, 1, 1, 0, 0, 0), "w16m": (16, 1, 1, 0, 0, 0),
+}
+
+def parse_queue_file(path):
+    txt = read(path)
+    if not txt:
+        return None
+    devs = {}
+    cur = None
+    mode = None
+    section = None
+    ss_retrans_cur = 0
+    ss_retrans_tot = 0
+    ss_drops = 0
+    for line in txt.splitlines():
+        if line.startswith("## device "):
+            parts = line.split()
+            cur = parts[2] if len(parts) > 2 else None
+            section = "device"
+            mode = None
+            if cur:
+                devs.setdefault(cur, {})
+            continue
+        if line.startswith("## "):
+            cur = None
+            mode = None
+            section = line[3:].strip()
+            continue
+        if section == "device" and cur is not None:
+            s = line.strip()
+            if "qlen" not in devs[cur]:
+                qm = re.search(r'qlen (\d+)', line)
+                if qm:
+                    devs[cur]["qlen"] = int(qm.group(1))
+            if s.startswith("RX:"):
+                mode = "rx"; continue
+            if s.startswith("TX:"):
+                mode = "tx"; continue
+            if mode and re.match(r'^\d+(\s+\d+)+$', s):
+                nums = [int(x) for x in s.split()]
+                if len(nums) >= 4:
+                    devs[cur][mode + "_dropped"] = nums[3]
+                mode = None
+            continue
+        if section == "ss_estab":
+            for mm in re.finditer(r'retrans:(\d+)/(\d+)', line):
+                ss_retrans_cur += int(mm.group(1))
+                ss_retrans_tot += int(mm.group(2))
+            for mm in re.finditer(r'\b(drops?|lost):(\d+)', line):
+                ss_drops += int(mm.group(2))
+    return {"devs": devs, "ss_retrans_current": ss_retrans_cur,
+            "ss_retrans_total": ss_retrans_tot, "ss_drops": ss_drops}
+
+QUEUE_DELTA_KEYS = ("veth0_tx_dropped", "woobeat_tx_dropped", "vethsrv_tx_dropped",
+                    "vethsrv_rx_dropped", "wg0_tx_dropped", "wgcli_tx_dropped",
+                    "ss_retrans_total", "ss_drops")
+
+def queue_deltas(cell, leg):
+    tot = {k: 0 for k in QUEUE_DELTA_KEYS}
+    found = False
+    qlens = {}
+    devmap = (("veth0", "tx_dropped", "veth0_tx_dropped"),
+              ("woobeat", "tx_dropped", "woobeat_tx_dropped"),
+              ("veth-srv", "tx_dropped", "vethsrv_tx_dropped"),
+              ("veth-srv", "rx_dropped", "vethsrv_rx_dropped"),
+              ("wg0", "tx_dropped", "wg0_tx_dropped"),
+              ("wgcli", "tx_dropped", "wgcli_tx_dropped"))
+    for rnd in all_rounds(cell, leg):
+        pre = parse_queue_file(os.path.join(RAW, "queue-%s-%s-%s-pre.txt" % (cell, leg, rnd)))
+        post = parse_queue_file(os.path.join(RAW, "queue-%s-%s-%s-post.txt" % (cell, leg, rnd)))
+        if not pre or not post:
+            continue
+        found = True
+        for dname, field, outk in devmap:
+            pv = pre["devs"].get(dname, {}).get(field)
+            qv = post["devs"].get(dname, {}).get(field)
+            if pv is not None and qv is not None:
+                tot[outk] += qv - pv
+        for dname in ("veth0", "woobeat", "veth-srv", "wg0", "wgcli"):
+            qq = (post["devs"].get(dname) or {}).get("qlen")
+            if qq is not None:
+                qlens[dname] = qq
+        for k in ("ss_retrans_total", "ss_drops"):
+            tot[k] += post[k] - pre[k]
+    if not found:
+        return None, {}
+    return tot, qlens
+
+def retrans_stats(cell, leg, secs):
+    rr = cells.get(cell, {}).get(leg, {}).get("rounds", {})
+    per_round = {}
+    all_rets = []
+    rpg_rounds = []
+    for rnd in sorted(rr.keys()):
+        rec = rr[rnd]
+        rets = rec.get("retrans_runs") or []
+        mibs = rec.get("mib_s_runs") or []
+        per_round[rnd] = rets
+        all_rets.extend([x for x in rets if isinstance(x, (int, float))])
+        sret = 0.0
+        sgib = 0.0
+        for i, ret in enumerate(rets):
+            if i < len(mibs) and mibs[i] is not None and ret is not None:
+                sret += ret
+                sgib += mibs[i] * secs / 1024.0
+        if sgib > 0:
+            rpg_rounds.append(sret / sgib)
+    return per_round, med(all_rets), med(rpg_rounds)
+
 attribution_rows = []
 if DIAGNOSTIC_SUITE:
-    ref = {}
+    ref_m3 = {}
+    ref_m5 = {}
     for cell, legs in cells.items():
         m = KNOB_RE.match(cell)
-        if not m:
+        if m:
+            base = m.group(1)
+            for leg, s_ in legs.items():
+                val = s_.get("mib_s_median_of_rounds")
+                if (m.group(2), m.group(3), m.group(4)) == ("16", "0", "0") and val:
+                    ref_m3[(base, leg)] = val
             continue
-        base = m.group(1)
-        for leg, s_ in legs.items():
-            val = s_.get("mib_s_median_of_rounds")
-            if (m.group(2), m.group(3), m.group(4)) == ("16", "0", "0") and val:
-                ref[(base, leg)] = val
+        m5r = M5_ARM_RE.match(cell)
+        if m5r and m5r.group(2) == "ctrl":
+            base = m5r.group(1)
+            for leg, s_ in legs.items():
+                val = s_.get("mib_s_median_of_rounds")
+                if val:
+                    ref_m5[(base, leg)] = val
+    try:
+        secs = float(envv("iperf_secs", "10") or 10)
+    except Exception:
+        secs = 10.0
     for cell, legs in cells.items():
         m = KNOB_RE.match(cell)
-        base = m.group(1) if m else cell
+        m5 = M5_ARM_RE.match(cell) if SUITE == "m5-retrans" else None
+        base = m.group(1) if m else (m5.group(1) if m5 else cell)
         knobs = ({"tun_drain": int(m.group(2)), "udp_gro": int(m.group(3)),
                   "udp_gso": int(m.group(4))} if m else None)
+        arm = None
+        txq = None
+        if m5:
+            arm = m5.group(2)
+            kstr = envv("retrans_knobs_" + cell, "")
+            if kstr and kstr != "unrecorded":
+                kp = kstr.split(":")
+                if len(kp) == 3:
+                    try:
+                        knobs = {"tun_drain": int(kp[0]), "udp_gro": int(kp[1]),
+                                 "udp_gso": int(kp[2])}
+                    except Exception:
+                        pass
+            if knobs is None and arm in M5_ARM_TABLE:
+                a = M5_ARM_TABLE[arm]
+                knobs = {"tun_drain": a[0], "udp_gro": a[1], "udp_gso": a[2]}
+            tstr = envv("retrans_txq_" + cell, "")
+            if tstr and tstr != "unrecorded":
+                tp2 = tstr.split(":")
+                if len(tp2) == 6:
+                    try:
+                        txq = {"veth0": int(tp2[1]), "woobeat": int(tp2[3]),
+                               "veth-srv": int(tp2[5])}
+                    except Exception:
+                        txq = None
+            if txq is None and arm in M5_ARM_TABLE:
+                a = M5_ARM_TABLE[arm]
+                txq = {"veth0": a[3], "woobeat": a[4], "veth-srv": a[5]}
         for leg, s_ in legs.items():
             val = s_.get("mib_s_median_of_rounds")
-            row = {"cell": cell, "param": base, "knobs": knobs, "leg": leg,
+            row = {"cell": cell, "param": base, "arm": arm, "knobs": knobs,
+                   "txq": txq, "leg": leg,
                    "mib_s_median": val, "mib_s_min": s_.get("mib_s_min"),
                    "mib_s_max": s_.get("mib_s_max"),
                    "cpu_s_per_GiB_total_median": s_.get("cpu_s_per_GiB_total_median"),
                    "rounds": len(s_.get("rounds", {}))}
-            rv = ref.get((base, leg))
-            if rv and val is not None:
-                row["rel_to_kd16_gro0_gso0_pct"] = round(100.0 * (val - rv) / rv, 2)
+            if m5:
+                rr_n, ret_med, rpg_med = retrans_stats(cell, leg, secs)
+                row["retrans_runs"] = rr_n
+                row["retrans_median"] = ret_med
+                row["retrans_per_gib_median"] = round(rpg_med, 4) if rpg_med is not None else None
+                rv = ref_m5.get((base, leg))
+                if rv and val is not None:
+                    row["rel_to_ctrl_pct"] = round(100.0 * (val - rv) / rv, 2)
+                else:
+                    row["rel_to_ctrl_pct"] = None
+                qd, qlens = queue_deltas(cell, leg)
+                row["queue_deltas"] = qd
+                row["qlen_observed"] = qlens
+                for k in QUEUE_DELTA_KEYS:
+                    row[k] = qd.get(k) if qd else None
             else:
-                row["rel_to_kd16_gro0_gso0_pct"] = None
+                row["retrans_runs"] = None
+                row["retrans_median"] = None
+                row["retrans_per_gib_median"] = None
+                row["rel_to_ctrl_pct"] = None
+                row["queue_deltas"] = None
+                row["qlen_observed"] = {}
+                for k in QUEUE_DELTA_KEYS:
+                    row[k] = None
+                rv = ref_m3.get((base, leg))
+                if rv and val is not None:
+                    row["rel_to_kd16_gro0_gso0_pct"] = round(100.0 * (val - rv) / rv, 2)
+                else:
+                    row["rel_to_kd16_gro0_gso0_pct"] = None
             attribution_rows.append(row)
     attribution_rows.sort(key=lambda r: (
         r["param"],
         (r["knobs"] or {}).get("tun_drain", -1),
         (r["knobs"] or {}).get("udp_gro", -1),
         (r["knobs"] or {}).get("udp_gso", -1),
+        r.get("arm") or "",
         r["leg"]))
 
 if DIAGNOSTIC_SUITE:
@@ -703,15 +888,28 @@ else:
 if DIAG_CELLS:
     lines.append("- diagnostic cells (excluded from gates): %s" % ", ".join(DIAG_CELLS))
 if attribution_rows:
-    lines += ["", "## Attribution — env knob matrix (DIAGNOSTIC, no gate)", "",
-              "| cell | drain | gro | gso | leg | med MiB/s | min | max | cpu_s/GiB | rel to kd16-gro0-gso0 |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+    lines += ["", "## Attribution — env knob/arm matrix (DIAGNOSTIC, no gate)", "",
+              "| cell | arm | drain | gro | gso | txq veth0 | txq woobeat | txq veth-srv | leg | retrans med | retrans/GiB med | med MiB/s | min | max | cpu_s/GiB | rel ctrl/kd16 % | veth0 txdrop | woobeat txdrop | vethsrv txdrop | vethsrv rxdrop | wg0 txdrop | ss retrans | ss drops |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for row in attribution_rows:
         k = row.get("knobs") or {}
-        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
-            row["cell"], k.get("tun_drain", "-"), k.get("udp_gro", "-"), k.get("udp_gso", "-"),
-            row["leg"], row.get("mib_s_median"), row.get("mib_s_min"), row.get("mib_s_max"),
-            row.get("cpu_s_per_GiB_total_median"), row.get("rel_to_kd16_gro0_gso0_pct")))
+        tq = row.get("txq") or {}
+        rel = row.get("rel_to_ctrl_pct")
+        if rel is None:
+            rel = row.get("rel_to_kd16_gro0_gso0_pct")
+        def dash(v):
+            return "-" if v is None else v
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            row["cell"], dash(row.get("arm")), dash(k.get("tun_drain")), dash(k.get("udp_gro")),
+            dash(k.get("udp_gso")), dash(tq.get("veth0")), dash(tq.get("woobeat")),
+            dash(tq.get("veth-srv")), row["leg"], dash(row.get("retrans_median")),
+            dash(row.get("retrans_per_gib_median")), dash(row.get("mib_s_median")),
+            dash(row.get("mib_s_min")), dash(row.get("mib_s_max")),
+            dash(row.get("cpu_s_per_GiB_total_median")), dash(rel),
+            dash(row.get("veth0_tx_dropped")), dash(row.get("woobeat_tx_dropped")),
+            dash(row.get("vethsrv_tx_dropped")), dash(row.get("vethsrv_rx_dropped")),
+            dash(row.get("wg0_tx_dropped")), dash(row.get("ss_retrans_total")),
+            dash(row.get("ss_drops"))))
 lines += ["", "## Same-round cells (median MiB/s; per-round in summary.json)", "",
           "| cell | leg | rounds | med | min | max | cpu_s/GiB |", "|---|---|---|---|---|---|---|"]
 for cell, legs in sorted(cells.items()):
