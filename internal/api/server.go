@@ -1,7 +1,3 @@
-// Package api is the local control API the future NSH frontend will talk to.
-//
-// This round ships the transport decision plus one real endpoint (GET /healthz);
-// the rest of the surface is a draft in docs/control-api.md.
 package api
 
 import (
@@ -12,14 +8,10 @@ import (
 	"time"
 )
 
-// DefaultAddr is where `labctl serve` listens unless -addr overrides it.
 const DefaultAddr Addr = "127.0.0.1:9127"
 
-// Addr is a validated listen address. Use ParseAddr; a zero Addr is only the
-// "unset" marker and must not be passed to net.Listen.
 type Addr string
 
-// ParseAddr validates s as a host:port TCP listen address and returns it as an Addr.
 func ParseAddr(s string) (Addr, error) {
 	if _, err := net.ResolveTCPAddr("tcp", s); err != nil {
 		return "", fmt.Errorf("bad listen address %q: %w", s, err)
@@ -27,10 +19,8 @@ func ParseAddr(s string) (Addr, error) {
 	return Addr(s), nil
 }
 
-// String returns the address.
 func (a Addr) String() string { return string(a) }
 
-// Handler returns the control API routes.
 func Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthz)
@@ -38,7 +28,6 @@ func Handler() http.Handler {
 	return mux
 }
 
-// NewServer builds an http.Server for the API bound to addr.
 func NewServer(addr Addr) *http.Server {
 	return &http.Server{
 		Addr:              addr.String(),
