@@ -63,6 +63,9 @@ func (s *Server) cacheLookupNormalized(qname string, qtype dnsmessage.Type, id u
 }
 
 func (s *Server) cacheLookupKey(key cacheKey, id uint16, dst []byte) ([]byte, bool) {
+	if s.cacheDisabled {
+		return nil, false
+	}
 	s.cacheMu.RLock()
 	entry, ok := s.cache[key]
 	if !ok {
@@ -126,7 +129,7 @@ func (s *Server) cacheStoreReplyNormalized(qname string, qtype dnsmessage.Type, 
 }
 
 func (s *Server) cacheStoreKey(key cacheKey, reply []byte, ttlSec uint32) {
-	if ttlSec == 0 || len(reply) == 0 {
+	if s.cacheDisabled || ttlSec == 0 || len(reply) == 0 {
 		return
 	}
 	stored := make([]byte, len(reply))
@@ -138,17 +141,21 @@ func (s *Server) cacheStoreKey(key cacheKey, reply []byte, ttlSec uint32) {
 
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
+	s.cacheInsertLocked(entry)
+}
+
+func (s *Server) cacheInsertLocked(entry *cacheEntry) {
 	if s.cache == nil {
 		s.cache = make(map[cacheKey]*cacheEntry)
 	}
 	if s.cacheLRU == nil {
 		s.cacheLRU = list.New()
 	}
-	if existing, exists := s.cache[key]; exists {
+	if existing, exists := s.cache[entry.key]; exists {
 		if existing.elem != nil {
 			s.cacheLRU.Remove(existing.elem)
 		}
-		s.cache[key] = entry
+		s.cache[entry.key] = entry
 		entry.elem = s.cacheLRU.PushFront(entry)
 		return
 	}
@@ -162,7 +169,7 @@ func (s *Server) cacheStoreKey(key cacheKey, reply []byte, ttlSec uint32) {
 			delete(s.cache, evicted.key)
 		}
 	}
-	s.cache[key] = entry
+	s.cache[entry.key] = entry
 	entry.elem = s.cacheLRU.PushFront(entry)
 }
 

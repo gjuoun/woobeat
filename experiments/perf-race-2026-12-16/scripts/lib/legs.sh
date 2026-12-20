@@ -172,6 +172,11 @@ leg_pipeline_env_flags() {
   return 0
 }
 
+leg_dns_cache_flags() {
+  printf ' -e WOOBEAT_DNS_CACHE=%s' "${CACHE_ENV:-1}"
+  return 0
+}
+
 leg_start() { # $1=leg_id $2=wg_mtu ; sets LEG_PROC
   local leg=$1 mtu=$2 spec type bin rules_n rest env_flags
   spec=$(resolve_leg "$leg"); type=${spec%%|*}; rest=${spec#*|}; bin=${rest%%|*}; rules_n=${rest##*|}

@@ -536,3 +536,140 @@ func TestDNSCacheEvictionExpiry(t *testing.T) {
 		t.Fatalf("lru length mismatch")
 	}
 }
+
+func TestDNSCacheEnvOffMiss(t *testing.T) {
+	t.Setenv("WOOBEAT_DNS_CACHE", "0")
+	tunUp := startFakeUpstream(t, map[string]netip.Addr{
+		"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
+	}, 60)
+	dirUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	for i := 0; i < 2; i++ {
+		ips, rcode, _ := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, uint16(0x6000+i))
+		if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.10" {
+			t.Fatalf("query %d = (%v, %v)", i, ips, rcode)
+		}
+	}
+	if got := len(tunUp.Queries()); got != 2 {
+		t.Errorf("upstream count = %d, want 2", got)
+	}
+	st := srv.Stats()
+	if st.CacheHits != 0 {
+		t.Errorf("CacheHits = %d, want 0", st.CacheHits)
+	}
+	if st.CacheEnabled {
+		t.Errorf("CacheEnabled = true, want false")
+	}
+	srv.cacheMu.RLock()
+	n := len(srv.cache)
+	srv.cacheMu.RUnlock()
+	if n != 0 {
+		t.Errorf("cache entries = %d, want 0", n)
+	}
+}
+
+func TestDNSCacheEnvFalseOff(t *testing.T) {
+	t.Setenv("WOOBEAT_DNS_CACHE", "false")
+	tunUp := startFakeUpstream(t, map[string]netip.Addr{
+		"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
+	}, 60)
+	dirUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	for i := 0; i < 2; i++ {
+		ips, rcode, _ := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, uint16(0x6100+i))
+		if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
+			t.Fatalf("query %d = (%v, %v)", i, ips, rcode)
+		}
+	}
+	if got := len(tunUp.Queries()); got != 2 {
+		t.Errorf("upstream count = %d, want 2", got)
+	}
+	st := srv.Stats()
+	if st.CacheEnabled {
+		t.Errorf("CacheEnabled = true, want false")
+	}
+	if st.CacheHits != 0 {
+		t.Errorf("CacheHits = %d, want 0", st.CacheHits)
+	}
+}
+
+func TestDNSCacheEnvOnValues(t *testing.T) {
+	for i, value := range []string{"", "1", "true", "banana"} {
+		t.Run(fmt.Sprintf("v%d", i), func(t *testing.T) {
+			t.Setenv("WOOBEAT_DNS_CACHE", value)
+			tunUp := startFakeUpstream(t, map[string]netip.Addr{
+				"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
+			}, 60)
+			dirUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+			cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
+			srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+			if err != nil {
+				t.Fatalf("NewServer: %v", err)
+			}
+			defer srv.Close()
+			for j := 0; j < 2; j++ {
+				ips, rcode, _ := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, uint16(0x6200+j))
+				if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
+					t.Fatalf("query %d = (%v, %v)", j, ips, rcode)
+				}
+			}
+			if got := len(tunUp.Queries()); got != 1 {
+				t.Errorf("upstream count = %d, want 1", got)
+			}
+			st := srv.Stats()
+			if !st.CacheEnabled {
+				t.Errorf("CacheEnabled = false, want true")
+			}
+			if st.CacheHits != 1 {
+				t.Errorf("CacheHits = %d, want 1", st.CacheHits)
+			}
+			srv.cacheMu.RLock()
+			n := len(srv.cache)
+			srv.cacheMu.RUnlock()
+			if n != 1 {
+				t.Errorf("cache entries = %d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestDNSCacheEnvReadOnce(t *testing.T) {
+	t.Setenv("WOOBEAT_DNS_CACHE", "0")
+	tunUp := startFakeUpstream(t, map[string]netip.Addr{
+		"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
+	}, 60)
+	dirUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	t.Setenv("WOOBEAT_DNS_CACHE", "1")
+	for i := 0; i < 2; i++ {
+		ips, rcode, _ := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, uint16(0x6300+i))
+		if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
+			t.Fatalf("query %d = (%v, %v)", i, ips, rcode)
+		}
+	}
+	if got := len(tunUp.Queries()); got != 2 {
+		t.Errorf("upstream count = %d, want 2", got)
+	}
+	st := srv.Stats()
+	if st.CacheEnabled {
+		t.Errorf("CacheEnabled = true, want false")
+	}
+	if st.CacheHits != 0 {
+		t.Errorf("CacheHits = %d, want 0", st.CacheHits)
+	}
+}

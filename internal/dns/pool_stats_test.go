@@ -3,6 +3,7 @@ package dns
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -218,42 +219,43 @@ func TestAuthoritativeStatsPoolCounters(t *testing.T) {
 	}
 }
 
-func readStatsFile(t *testing.T, path string) map[string]uint64 {
+func readStatsFile(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read stats file: %v", err)
 	}
-	var got map[string]uint64
+	var got map[string]any
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("decode stats file: %v", err)
 	}
 	return got
 }
 
-func expectedStatsSnapshot(st Stats) map[string]uint64 {
-	return map[string]uint64{
-		"tunnelQueries":         st.TunnelQueries,
-		"directQueries":         st.DirectQueries,
-		"cacheHits":             st.CacheHits,
-		"errors":                st.Errors,
-		"poolGetHit":            st.PoolGetHit,
-		"poolGetMiss":           st.PoolGetMiss,
-		"poolReuseRetry":        st.PoolReuseRetry,
-		"poolReuseRetryTimeout": st.PoolReuseRetryTimeout,
-		"poolPut":               st.PoolPut,
-		"poolPutOverflow":       st.PoolPutOverflow,
+func expectedStatsSnapshot(st Stats) map[string]any {
+	return map[string]any{
+		"tunnelQueries":         float64(st.TunnelQueries),
+		"directQueries":         float64(st.DirectQueries),
+		"cacheHits":             float64(st.CacheHits),
+		"cacheEnabled":          st.CacheEnabled,
+		"errors":                float64(st.Errors),
+		"poolGetHit":            float64(st.PoolGetHit),
+		"poolGetMiss":           float64(st.PoolGetMiss),
+		"poolReuseRetry":        float64(st.PoolReuseRetry),
+		"poolReuseRetryTimeout": float64(st.PoolReuseRetryTimeout),
+		"poolPut":               float64(st.PoolPut),
+		"poolPutOverflow":       float64(st.PoolPutOverflow),
 	}
 }
 
-func expectStatsEqual(t *testing.T, got, want map[string]uint64) {
+func expectStatsEqual(t *testing.T, got, want map[string]any) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("stats keys = %v, want %d keys", got, len(want))
 	}
 	for k, v := range want {
 		if got[k] != v {
-			t.Fatalf("stats[%q] = %d, want %d (%v)", k, got[k], v, got)
+			t.Fatalf("stats[%q] = %v, want %v (%v)", k, got[k], v, got)
 		}
 	}
 }
@@ -262,6 +264,7 @@ func TestServerStatsFileOnClose(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "stats.json")
 	t.Setenv("WOOBEAT_DNS_STATS_FILE", path)
+	t.Setenv("WOOBEAT_DNS_CACHE", "")
 	up := startKeepAliveUpstream(t, netip.MustParseAddr("192.0.2.55"))
 	cfg, eng := testEngine(t, up.Addr(), up.Addr())
 	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
@@ -275,6 +278,9 @@ func TestServerStatsFileOnClose(t *testing.T) {
 	}
 	got := readStatsFile(t, path)
 	expectStatsEqual(t, got, expectedStatsSnapshot(before))
+	if got["cacheEnabled"] != true {
+		t.Fatalf("stats cacheEnabled = %v, want true (%v)", got["cacheEnabled"], got)
+	}
 	if before.TunnelQueries != 1 || before.PoolGetMiss != 1 || before.PoolPut != 1 {
 		t.Fatalf("unexpected counters: %+v", before)
 	}
@@ -288,5 +294,68 @@ func TestServerStatsFileOnClose(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "none.json")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected stats file written")
+	}
+}
+
+func TestServerStatsFileCacheOff(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "stats-off.json")
+	t.Setenv("WOOBEAT_DNS_STATS_FILE", path)
+	t.Setenv("WOOBEAT_DNS_CACHE", "0")
+	tunUp := startFakeUpstream(t, map[string]netip.Addr{
+		"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
+	}, 60)
+	dirUp := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+	cfg, eng := testEngine(t, tunUp.Addr(), dirUp.Addr())
+	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		ips, rcode, _ := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, uint16(0x7000+i))
+		if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
+			t.Fatalf("query %d = (%v, %v)", i, ips, rcode)
+		}
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	got := readStatsFile(t, path)
+	if got["cacheEnabled"] != false {
+		t.Fatalf("cacheEnabled = %v, want false (%v)", got["cacheEnabled"], got)
+	}
+	if got["cacheHits"] != float64(0) {
+		t.Fatalf("cacheHits = %v, want 0 (%v)", got["cacheHits"], got)
+	}
+	if got["tunnelQueries"] != float64(2) {
+		t.Fatalf("tunnelQueries = %v, want 2 (%v)", got["tunnelQueries"], got)
+	}
+}
+
+func TestServerStatsCacheEnabledOnOff(t *testing.T) {
+	cases := []struct {
+		value string
+		want  bool
+	}{
+		{"", true},
+		{"1", true},
+		{"true", true},
+		{"0", false},
+		{"false", false},
+	}
+	for i, tc := range cases {
+		t.Run(fmt.Sprintf("env%d", i), func(t *testing.T) {
+			t.Setenv("WOOBEAT_DNS_CACHE", tc.value)
+			up := startFakeUpstream(t, map[string]netip.Addr{}, 60)
+			cfg, eng := testEngine(t, up.Addr(), up.Addr())
+			srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})
+			if err != nil {
+				t.Fatalf("NewServer: %v", err)
+			}
+			defer srv.Close()
+			if got := srv.Stats().CacheEnabled; got != tc.want {
+				t.Fatalf("CacheEnabled(%q) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
 	}
 }
