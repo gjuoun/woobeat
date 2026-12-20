@@ -1,0 +1,65 @@
+{
+  "run_id": "20261220T122214Z-Juns-MacBook-Pro-2",
+  "lane": "L3",
+  "suite": "netem",
+  "repo": "/Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t8-netem",
+  "cand_sha": "unrecorded",
+  "base_dir": "unrecorded",
+  "base_sha": "unrecorded",
+  "binaries": {
+    "labctl-cand": "b407863393f6a21de318228592bf4606948214c5465733aabf4d41424e276767",
+    "labctl-base": "b407863393f6a21de318228592bf4606948214c5465733aabf4d41424e276767"
+  },
+  "tools": {
+    "go": "go version go1.27.1 darwin/arm64",
+    "docker_client": "29.8.2",
+    "docker_server": "29.8.2",
+    "iperf3": "iperf 3.16 (cJSON 1.7.15)",
+    "wg": "wireguard-tools v1.0.20210914 - https://git.zx2c4.com/wireguard-tools/",
+    "ip": "ip utility, iproute2-6.1.0, libbpf 1.3.0",
+    "nft": "nftables v1.0.9 (Old Doc Yak #3)"
+  },
+  "container": {
+    "container_kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+    "clk_tck": "100",
+    "nproc_container": "10",
+    "image": "ubuntu:24.04"
+  },
+  "cpu_scope": "yes",
+  "native_fwmark": "0x51820",
+  "cells": {
+    "m1420-p1-netem-ctrl": [
+      "aa-wu",
+      "knat",
+      "wu"
+    ],
+    "m1420-p1-netem-delay10": [
+      "aa-wu",
+      "knat",
+      "wu"
+    ],
+    "m1420-p1-netem-loss1": [
+      "aa-wu",
+      "knat",
+      "wu"
+    ]
+  },
+  "dns_sources": {},
+  "blocked": {},
+  "diagnostic_cells": [
+    "m1420-p1-netem-ctrl",
+    "m1420-p1-netem-delay10",
+    "m1420-p1-netem-loss1"
+  ],
+  "diagnostic": true,
+  "gate_mode": "diagnostic",
+  "pprof": {
+    "enabled": false,
+    "addr": "127.0.0.1:6060",
+    "dir": "pprof",
+    "files": []
+  },
+  "stats_counters": {},
+  "gates": [],
+  "overall": "DIAGNOSTIC"
+}

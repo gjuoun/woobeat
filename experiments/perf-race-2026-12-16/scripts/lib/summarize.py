@@ -256,6 +256,7 @@ def is_diag_cell(cell):
     # they are recorded for attribution only.
     return (cell.endswith("-rev") or "-rev-" in cell or "-j8920" in cell
             or cell.endswith("-diag")
+            or "-netem-" in cell
             or re.search(r'-kd\d+-gro\d+-gso\d+$', cell) is not None
             or M5_ARM_RE.search(cell) is not None)
 
@@ -539,7 +540,7 @@ def envv(k, d="unrecorded"):
     v = env.get(k); return v[-1] if v else d
 
 import hashlib
-DIAGNOSTIC_SUITE = SUITE in ("m3-knobs", "m5-retrans")
+DIAGNOSTIC_SUITE = SUITE in ("m3-knobs", "m5-retrans", "netem")
 
 # ---- M3 pprof / stats artifact inventory ---------------------------------------
 pprof_dir = os.path.join(RUN_DIR, "pprof")
