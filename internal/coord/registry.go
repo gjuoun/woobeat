@@ -20,14 +20,10 @@ import (
 )
 
 type nodeRecord struct {
-	Name      string   `json:"name"`
-	PublicKey string   `json:"public_key"`
-	AllowedIP string   `json:"allowed_ip"`
-	Endpoints []string `json:"endpoints,omitempty"`
-	// ObservedEndpoints are endpoints the server's WireGuard device observed
-	// for this node (e.g. the NAT-mapped source address learned via roaming).
-	// They are stored separately from client-reported Endpoints and only
-	// merged into snapshots when both ExposeEndpoints and DirectPeers are on.
+	Name              string   `json:"name"`
+	PublicKey         string   `json:"public_key"`
+	AllowedIP         string   `json:"allowed_ip"`
+	Endpoints         []string `json:"endpoints,omitempty"`
 	ObservedEndpoints []string `json:"observed_endpoints,omitempty"`
 }
 
@@ -45,46 +41,26 @@ type registryState struct {
 	SnapshotConfigHash string       `json:"snapshot_config_hash,omitempty"`
 }
 
-// Registry is the concurrency-safe coordination registry: node names,
-// public keys, tunnel IP allocation, credentials and versioned snapshots.
 type Registry struct {
-	// mu protects the in-memory registry state. Reads take RLock; writers
-	// hold Lock only while validating/preparing a state transition and while
-	// committing it, never across disk I/O.
-	mu sync.RWMutex
-	// writeMu serializes state mutations across the lock-free persistence
-	// phase so persisted versions are written and committed in order.
+	mu              sync.RWMutex
 	writeMu         sync.Mutex
 	cfg             RegistryConfig
 	serverInfo      ServerInfo
 	version         int64
 	nextIP          netip.Addr
-	reserved        []netip.Addr // pool addresses never allocated; fixed after NewRegistry
+	reserved        []netip.Addr
 	nodes           []nodeRecord
 	bootstrapHashes [][]byte
-	creds           map[string][]byte // normalized node name -> sha256(credential)
-	// credIndex maps string(credential hash) to node name for O(1)
-	// authentication. creds remains the source of truth; Authenticate
-	// re-checks the indexed credential with ConstantTimeCompare.
-	credIndex map[string]string
-	// nodeIndex maps normalized node name to its index in nodes.
-	nodeIndex map[string]int
+	creds           map[string][]byte
+	credIndex       map[string]string
+	nodeIndex       map[string]int
 
-	// Snapshot and JSON caches are derived from version/nodes/cfg and
-	// invalidated whenever the version advances.
 	snapValid bool
 	snap      Snapshot
 	snapJSON  []byte
 	snapETag  string
 }
 
-// NewRegistry validates cfg and loads persisted state if StatePath exists.
-//
-// The registry is single-family: Pool is either an IPv4 or an IPv6 prefix, and
-// ServerAddr must be of the same family (and inside the pool). Mixed-family
-// configuration is rejected here so that every allocated address, every
-// persisted next_ip/allowed_ip and every snapshot entry share one family.
-// Dual-stack (two pools) is not supported.
 func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 	if !cfg.Pool.IsValid() {
 		return nil, fmt.Errorf("coord: pool %q must be a valid IP prefix", cfg.Pool)
@@ -145,7 +121,6 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 			return nil, err
 		}
 	case errors.Is(err, os.ErrNotExist):
-		// Fresh registry: empty table, version 0.
 	default:
 		return nil, fmt.Errorf("coord: read state %s: %w", cfg.StatePath, err)
 	}
@@ -210,13 +185,11 @@ func (r *Registry) loadState(data []byte) error {
 		if err != nil {
 			return corrupt("node %q has invalid endpoints: %v", n.Name, err)
 		}
-		// Old state files omit endpoints; normalizeEndpoints maps nil to nil.
 		n.Endpoints = eps
 		obs, err := normalizeEndpoints(n.ObservedEndpoints)
 		if err != nil {
 			return corrupt("node %q has invalid observed endpoints: %v", n.Name, err)
 		}
-		// Old state files omit observed_endpoints; nil stays nil.
 		n.ObservedEndpoints = obs
 		names[n.Name] = true
 		pubkeys[n.PublicKey] = true
@@ -250,10 +223,6 @@ func (r *Registry) loadState(data []byte) error {
 	r.creds = creds
 	r.nodeIndex = buildNodeIndex(nodes)
 	r.credIndex = buildCredIndex(creds)
-	// Snapshot-affecting config (direct-peers, expose-endpoints, server info)
-	// is not covered by registry mutations. If it changed since the state was
-	// saved, advance the version so the ETag changes and conditional pollers
-	// receive the new snapshot instead of a stale 304.
 	if st.SnapshotConfigHash != "" && st.SnapshotConfigHash != r.snapshotConfigHash() {
 		r.version = st.Version + 1
 		if err := r.persistState(r.stateLocked(r.version, r.nextIP, r.nodes, r.bootstrapHashes, r.creds)); err != nil {
@@ -264,8 +233,6 @@ func (r *Registry) loadState(data []byte) error {
 	return nil
 }
 
-// snapshotConfigHash fingerprints the coordinator config fields that appear in
-// snapshots without being tied to a registry mutation.
 func (r *Registry) snapshotConfigHash() string {
 	h := sha256.New()
 	fmt.Fprintf(h, "direct=%t;expose=%t;endpoint=%s;public_key=%s;tunnel_addr=%s;pool=%s;dns_suffix=%s",
@@ -307,8 +274,6 @@ func (r *Registry) stateLocked(version int64, nextIP netip.Addr, nodes []nodeRec
 }
 
 func (r *Registry) persistState(st registryState) error {
-	// Compact JSON is schema-compatible with the old indented state files
-	// (loadState uses json.Unmarshal) and avoids writing whitespace padding.
 	data, err := json.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("coord: marshal state: %w", err)
@@ -363,8 +328,6 @@ func (r *Registry) persistState(st registryState) error {
 	return nil
 }
 
-// AddBootstrapHashes appends bootstrap token hashes (skipping duplicates)
-// and persists state without bumping the version.
 func (r *Registry) AddBootstrapHashes(hashes [][]byte) error {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
@@ -407,8 +370,6 @@ func (r *Registry) AddBootstrapHashes(hashes [][]byte) error {
 	return nil
 }
 
-// ImportNode seeds a static node, enforcing uniqueness of name, public key
-// and address. It bumps the version and advances nextIP past addr.
 func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
@@ -465,9 +426,6 @@ func (r *Registry) ImportNode(name, pubkey string, addr netip.Addr) error {
 	return nil
 }
 
-// Register registers a node public key using a one-time bootstrap hash.
-// Re-registering an existing public key is idempotent and returns the
-// existing node without consuming a bootstrap hash.
 func (r *Registry) Register(proposedName, pubkey string, bootstrapHash []byte) (RegisterResponse, error) {
 	if pubkey == "" {
 		return RegisterResponse{}, errors.New("coord: empty public key")
@@ -603,11 +561,6 @@ func (r *Registry) allocateIPLocked() (netip.Addr, netip.Addr, error) {
 
 const maxNodeEndpoints = 16
 
-// normalizeEndpoints validates, deduplicates and sorts endpoint candidates.
-// Each entry must be a canonicalizable IP:port with a non-zero port. Loopback,
-// unspecified and multicast addresses are rejected. Link-local unicast is
-// intentionally allowed: it is valid on a directly attached link and clients
-// may choose whether to advertise it. An empty list clears the endpoints.
 func normalizeEndpoints(eps []string) ([]string, error) {
 	if len(eps) == 0 {
 		return nil, nil
@@ -647,9 +600,6 @@ func normalizeEndpoints(eps []string) ([]string, error) {
 	return out, nil
 }
 
-// mergeEndpointSets returns the sorted, de-duplicated union of two normalized
-// endpoint sets. Inputs come from normalizeEndpoints, so the result stays
-// canonical without re-validating or applying the per-set size limit.
 func mergeEndpointSets(a, b []string) []string {
 	if len(a) == 0 {
 		return append([]string(nil), b...)
@@ -684,9 +634,6 @@ func endpointsEqual(a, b []string) bool {
 	return true
 }
 
-// SetNodeEndpoints replaces the stored endpoint candidates for name. It
-// validates and normalizes eps, and returns changed=false without bumping the
-// version or persisting when the normalized set is unchanged.
 func (r *Registry) SetNodeEndpoints(name string, eps []string) (bool, error) {
 	norm, err := NormalizeName(name)
 	if err != nil {
@@ -728,12 +675,6 @@ func (r *Registry) SetNodeEndpoints(name string, eps []string) (bool, error) {
 	return true, nil
 }
 
-// SetNodeObservedEndpoints replaces the server-observed endpoint set for
-// name. Validation and normalization match SetNodeEndpoints (host:port,
-// rejecting loopback/unspecified/multicast/broadcast/port 0); an empty list
-// clears the observations. When the normalized set is unchanged it returns
-// changed=false without bumping the version or persisting; a change persists
-// state and bumps the version exactly like SetNodeEndpoints.
 func (r *Registry) SetNodeObservedEndpoints(name string, eps []string) (bool, error) {
 	norm, err := NormalizeName(name)
 	if err != nil {
@@ -775,12 +716,6 @@ func (r *Registry) SetNodeObservedEndpoints(name string, eps []string) (bool, er
 	return true, nil
 }
 
-// SetObservedEndpointsBatch applies server-observed endpoint updates for many
-// nodes in one transaction: all valid changed entries are persisted once and
-// bump the snapshot version once. Entries with invalid names/endpoints or
-// unknown nodes are skipped and reported in errs keyed by the requested name;
-// valid entries in the same batch still apply. A persistence failure is
-// returned as the final error and leaves in-memory state unchanged.
 func (r *Registry) SetObservedEndpointsBatch(updates map[string][]string) (bool, map[string]error, error) {
 	if len(updates) == 0 {
 		return false, nil, nil
@@ -847,16 +782,6 @@ func (r *Registry) SetObservedEndpointsBatch(updates map[string][]string) (bool,
 	return true, errs, nil
 }
 
-// Authenticate returns the node owning credHash, comparing the matched
-// credential in constant time.
-//
-// Lookup uses a map keyed by string(credHash), which makes authentication
-// O(1) instead of scanning every credential under the lock. Go map lookup
-// compares hashed keys in variable time, but the lookup key is already a
-// SHA-256 digest of the bearer token: timing only reveals map bucket/hash
-// behavior for candidate digests, not the token itself. The matched stored
-// digest is still re-checked with subtle.ConstantTimeCompare as defense in
-// depth and to preserve the equality semantics for arbitrary-length inputs.
 func (r *Registry) Authenticate(credHash []byte) (Node, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -883,9 +808,6 @@ func (r *Registry) authenticateRLocked(credHash []byte) (Node, bool) {
 	return Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}, true
 }
 
-// Snapshot returns the current full snapshot; DNS is derived from nodes and
-// peers are sorted by AllowedIP. The sorted snapshot is cached per version and
-// cloned for callers so they cannot mutate registry state.
 func (r *Registry) Snapshot() Snapshot {
 	r.mu.RLock()
 	if r.snapValid {
@@ -901,15 +823,12 @@ func (r *Registry) Snapshot() Snapshot {
 	return cloneSnapshot(snap)
 }
 
-// ETag returns the current strong ETag derived from the snapshot version.
 func (r *Registry) ETag() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.etagLocked()
 }
 
-// SnapshotJSON returns the current ETag and the cached JSON encoding of the
-// current snapshot. The returned slice is read-only and must not be mutated.
 func (r *Registry) SnapshotJSON() (string, []byte, error) {
 	r.mu.RLock()
 	if r.snapValid && r.snapJSON != nil {
@@ -948,10 +867,6 @@ type snapshotReply struct {
 	notModified bool
 }
 
-// snapshotAuthenticated authenticates credHash and serves the snapshot reply in
-// one read-lock acquisition on the steady-state cache-hit path. If the cached
-// JSON is cold, it upgrades to the write lock to build and cache it. ok is
-// false for an invalid credential.
 func (r *Registry) snapshotAuthenticated(credHash []byte, ifNoneMatch string) (snapshotReply, bool, error) {
 	r.mu.RLock()
 	if _, ok := r.authenticateRLocked(credHash); !ok {
@@ -1018,14 +933,6 @@ func (r *Registry) buildSnapshotLocked() Snapshot {
 	entries := make([]sortableNode, len(r.nodes))
 	for i, n := range r.nodes {
 		nd := Node{Name: n.Name, PublicKey: n.PublicKey, AllowedIP: n.AllowedIP}
-		// Endpoints stay stored regardless; they are only exposed when the
-		// server opts in, to avoid leaking node addresses to every peer.
-		// Server-observed endpoints are merged in only when DirectPeers is
-		// also enabled (the same two-switch gate as direct endpoint use).
-		//
-		// nodeRecord endpoint slices are immutable once published (mutations
-		// clone before assigning), so the cached snapshot may share them;
-		// Snapshot() clones before handing anything to a caller.
 		if r.cfg.ExposeEndpoints {
 			if r.cfg.DirectPeers && len(n.ObservedEndpoints) > 0 {
 				nd.Endpoints = mergeEndpointSets(n.Endpoints, n.ObservedEndpoints)
@@ -1083,18 +990,12 @@ func cloneSnapshot(s Snapshot) Snapshot {
 	return out
 }
 
-// Version returns the current monotonically increasing snapshot version.
 func (r *Registry) Version() int64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.version
 }
 
-// Nodes returns every registered node with its stored client-reported
-// endpoints, sorted by AllowedIP like a snapshot. Server-observed endpoints
-// are deliberately excluded: admin GET /v1/nodes reports only what clients
-// reported, never observations. Unlike Snapshot, stored endpoints are
-// included regardless of ExposeEndpoints; this is the administrator view.
 func (r *Registry) Nodes() []Node {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -1126,8 +1027,6 @@ func (r *Registry) Nodes() []Node {
 	return out
 }
 
-// Remove deletes a node and its credential, bumping the version. Removing a
-// missing node returns an error. The IP allocation cursor never moves back.
 func (r *Registry) Remove(name string) error {
 	norm, err := NormalizeName(name)
 	if err != nil {
@@ -1216,7 +1115,6 @@ func cloneCreds(creds map[string][]byte) map[string][]byte {
 	return out
 }
 
-// familyBits returns 32 for IPv4 addresses and 128 for IPv6 addresses.
 func familyBits(a netip.Addr) int {
 	if a.Is4() {
 		return 32
@@ -1224,15 +1122,10 @@ func familyBits(a netip.Addr) int {
 	return 128
 }
 
-// sameFamily reports whether a and b are both valid non-4in6 addresses of
-// the same address family.
 func sameFamily(a, b netip.Addr) bool {
 	return a.IsValid() && b.IsValid() && !a.Is4In6() && !b.Is4In6() && a.Is4() == b.Is4()
 }
 
-// reservedAddrs lists pool addresses that must never be allocated: the
-// network address, the server address, and (IPv4 only) the broadcast
-// address.
 func reservedAddrs(pool netip.Prefix, server netip.Addr) []netip.Addr {
 	out := []netip.Addr{pool.Addr()}
 	if server != pool.Addr() {

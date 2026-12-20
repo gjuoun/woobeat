@@ -25,12 +25,8 @@ import (
 	"time"
 )
 
-// HandlerOptions configures the coordination HTTP handler.
 type HandlerOptions struct {
-	OnChange func(Snapshot)
-	// AdminTokenHashes holds sha256 hashes of administrator tokens for the
-	// /v1/nodes management endpoints. Empty means administration is not
-	// configured and those endpoints respond 404.
+	OnChange         func(Snapshot)
 	AdminTokenHashes [][]byte
 }
 
@@ -39,20 +35,16 @@ type handler struct {
 	opts HandlerOptions
 }
 
-// NewHandler returns the HTTP handler for the coordination endpoints.
 func NewHandler(reg *Registry, opts HandlerOptions) http.Handler {
 	return &handler{reg: reg, opts: opts}
 }
 
 type registerRequest struct {
-	Name      string `json:"name"`
-	PublicKey string `json:"public_key"`
-	// Endpoints is accepted for forward compatibility; the registration path
-	// does not populate node endpoints. Clients report them via PUT /v1/endpoints.
+	Name      string   `json:"name"`
+	PublicKey string   `json:"public_key"`
 	Endpoints []string `json:"endpoints,omitempty"`
 }
 
-// ServeHTTP routes the coordination API: health, register, snapshot, endpoint updates, and admin node management.
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/healthz":
@@ -192,8 +184,6 @@ func (h *handler) handleEndpoints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The handler only updates the node bound to the presented token; node
-	// names in a request body are not honoured.
 	updated, err := h.reg.SetNodeEndpoints(node.Name, req.Endpoints)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid endpoints"})
@@ -212,8 +202,6 @@ type adminNodeView struct {
 	Endpoints []string `json:"endpoints"`
 }
 
-// adminNodesResponse is the GET /v1/nodes payload. Version is the current
-// registry snapshot version, the same value snapshots and DELETE report.
 type adminNodesResponse struct {
 	Nodes   []adminNodeView `json:"nodes"`
 	Version int64           `json:"version"`
@@ -224,9 +212,6 @@ type adminDeleteResponse struct {
 	Version int64 `json:"version"`
 }
 
-// adminConfigured reports whether any administrator token hash is set.
-// Without one the management endpoints answer 404 so their existence is
-// not exposed.
 func (h *handler) adminConfigured() bool {
 	for _, ah := range h.opts.AdminTokenHashes {
 		if len(ah) > 0 {
@@ -365,10 +350,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// EnsureTLSFiles returns the certificate and key paths for the coordination
-// TLS listener. Missing files are generated as an ECDSA P-256 self-signed
-// certificate valid for ip and localhost. A fingerprint is the lowercase hex
-// SHA-256 of the certificate's SubjectPublicKeyInfo DER.
 func EnsureTLSFiles(statePath string, ip netip.Addr) (certFile, keyFile, fingerprint string, err error) {
 	certFile = statePath + ".tls.crt"
 	keyFile = statePath + ".tls.key"
@@ -445,8 +426,6 @@ func EnsureTLSFiles(statePath string, ip netip.Addr) (certFile, keyFile, fingerp
 	return certFile, keyFile, fp, nil
 }
 
-// FingerprintForCertFile parses a PEM certificate file and returns the
-// lowercase hex SHA-256 of its SubjectPublicKeyInfo DER.
 func FingerprintForCertFile(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -487,8 +466,6 @@ func fileExists(path string) (bool, error) {
 	return false, err
 }
 
-// NewCoordServer builds the coordination HTTP server. TLS is required and
-// configured with a minimum version of TLS 1.2.
 func NewCoordServer(listen string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              listen,

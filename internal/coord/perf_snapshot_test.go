@@ -21,7 +21,6 @@ func TestRegistrySnapshotCacheAndDefensiveClone(t *testing.T) {
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("Snapshot changed between calls: %+v vs %+v", first, second)
 	}
-	// Mutating a caller's copy must not poison the cached snapshot.
 	first.Peers[0].Name = "mutated"
 	first.DNS["alice"] = "192.0.2.99"
 	third := reg.Snapshot()
@@ -85,8 +84,6 @@ func TestHandlerSnapshot304SkipsSnapshotBuild(t *testing.T) {
 	var rr RegisterResponse
 	w3bDecodeJSON(t, rec.Body.Bytes(), &rr)
 
-	// A mutation invalidates the cached snapshot; a conditional request with
-	// the new ETag must answer 304 without building or encoding it.
 	if err := reg.ImportNode("bob", "pub-b", netip.MustParseAddr("10.42.0.3")); err != nil {
 		t.Fatalf("ImportNode: %v", err)
 	}

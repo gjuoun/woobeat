@@ -92,13 +92,11 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 	changes := make(chan Snapshot, 4)
 	h := NewHandler(reg, HandlerOptions{OnChange: func(s Snapshot) { changes <- s }})
 
-	// Health endpoint.
 	rec := w3bRequest(t, h, http.MethodGet, "/healthz", "", nil, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Fatalf("healthz: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Register creates node with 201 and returns token + snapshot.
 	body := []byte(`{"name":"node-a","public_key":"pubkey-a"}`)
 	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-1", body, nil)
 	if rec.Code != http.StatusCreated {
@@ -116,7 +114,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		t.Fatalf("register snapshot missing node-a: %+v", rr.Snapshot)
 	}
 
-	// OnChange callback fired with snapshot containing the node.
 	select {
 	case snap := <-changes:
 		if !w3bSnapshotHasNode(snap, "node-a", "pubkey-a") {
@@ -126,7 +123,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		t.Fatal("OnChange callback not called")
 	}
 
-	// Snapshot with node token succeeds and includes node.
 	rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", rr.NodeToken, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("snapshot status=%d body=%s", rec.Code, rec.Body.String())
@@ -141,7 +137,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		t.Fatalf("snapshot missing node-a: %+v", snap)
 	}
 
-	// If-None-Match returns 304 with no body.
 	rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", rr.NodeToken, nil, map[string]string{"If-None-Match": etag})
 	if rec.Code != http.StatusNotModified {
 		t.Fatalf("conditional snapshot status=%d", rec.Code)
@@ -150,7 +145,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		t.Fatalf("304 response has body %q", rec.Body.String())
 	}
 
-	// Wrong and missing tokens are 401 with the exact JSON error and no token echo.
 	for name, token := range map[string]string{"wrong": "super-secret-wrong-token", "missing": ""} {
 		rec = w3bRequest(t, h, http.MethodGet, "/v1/snapshot", token, nil, nil)
 		if rec.Code != http.StatusUnauthorized {
@@ -166,7 +160,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		}
 	}
 
-	// Duplicate registration returns 200 without issuing a new token or callback.
 	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-2", body, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("duplicate register status=%d body=%s", rec.Code, rec.Body.String())
@@ -182,7 +175,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	// Invalid authorization on register is 401 and does not echo token.
 	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "not-a-bootstrap-token", []byte(`{"name":"node-b","public_key":"pubkey-b"}`), nil)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad bootstrap status=%d body=%s", rec.Code, rec.Body.String())
@@ -191,7 +183,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		t.Fatalf("register error leaked token: %s", rec.Body.String())
 	}
 
-	// Malformed body and registry validation errors are 400.
 	rec = w3bRequest(t, h, http.MethodPost, "/v1/register", "boot-token-2", []byte(`{"name":`), nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad JSON status=%d", rec.Code)
@@ -201,7 +192,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 		t.Fatalf("invalid name status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Unknown paths and wrong methods return JSON status codes.
 	rec = w3bRequest(t, h, http.MethodGet, "/v1/nope", "", nil, nil)
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error"`) {
 		t.Fatalf("unknown path status=%d body=%s", rec.Code, rec.Body.String())
@@ -222,7 +212,6 @@ func TestHandlerRegisterSnapshotAndAuth(t *testing.T) {
 }
 
 func TestHandlerPoolExhausted(t *testing.T) {
-	// /30 leaves only one client address after network, server and broadcast.
 	reg := w3bNewRegistry(t, w3bRegistryConfig(t, "10.43.0.0/30", "10.43.0.1"))
 	w3bAddBootstrap(t, reg, "boot-1", "boot-2")
 	h := NewHandler(reg, HandlerOptions{})
@@ -326,7 +315,6 @@ func TestEnsureTLSFilesGenerateReuseAndFingerprint(t *testing.T) {
 		t.Fatalf("fingerprint mismatch with parsed cert")
 	}
 
-	// Reuse existing files and keep fingerprint stable.
 	certFile2, keyFile2, fp2, err := EnsureTLSFiles(statePath, ip)
 	if err != nil {
 		t.Fatalf("EnsureTLSFiles reuse: %v", err)
@@ -415,7 +403,6 @@ func TestHandlerEndpoints(t *testing.T) {
 		return nil
 	}
 
-	// Positive path: authenticated node updates only itself; dedupe + sort.
 	rec := put(alice.NodeToken, `{"endpoints":["192.168.1.20:51820","10.1.2.3:51820","10.1.2.3:51820"]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT endpoints = %d %s", rec.Code, rec.Body.String())
@@ -435,7 +422,6 @@ func TestHandlerEndpoints(t *testing.T) {
 		t.Fatalf("OnChange called %d times on PUT, want 0", onChanges)
 	}
 
-	// Identical report: updated=false, version unchanged.
 	ver := reg.Version()
 	rec = put(alice.NodeToken, `{"endpoints":["10.1.2.3:51820","192.168.1.20:51820"]}`)
 	if rec.Code != http.StatusOK {
@@ -447,7 +433,6 @@ func TestHandlerEndpoints(t *testing.T) {
 		t.Fatalf("repeat PUT response = %+v, version = %d", pr, reg.Version())
 	}
 
-	// Bob's token updates Bob only; Alice is untouched.
 	rec = put(bob.NodeToken, `{"endpoints":["192.168.1.21:51820"]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("bob PUT = %d %s", rec.Code, rec.Body.String())
@@ -459,7 +444,6 @@ func TestHandlerEndpoints(t *testing.T) {
 		t.Fatalf("alice endpoints changed by bob: %v", got)
 	}
 
-	// Auth failures: missing, bogus, and bootstrap token all 401.
 	for _, token := range []string{"", "bogus-node-token", "boot-1"} {
 		rec = put(token, `{"endpoints":["192.168.1.30:51820"]}`)
 		if rec.Code != http.StatusUnauthorized {
@@ -467,8 +451,6 @@ func TestHandlerEndpoints(t *testing.T) {
 		}
 	}
 
-	// Cross-node targeting via body is structurally impossible: name is an
-	// unknown field and Bob's endpoints stay unchanged.
 	rec = put(alice.NodeToken, `{"name":"bob","endpoints":["192.168.1.99:51820"]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("PUT with name = %d %s, want 400", rec.Code, rec.Body.String())
@@ -477,7 +459,6 @@ func TestHandlerEndpoints(t *testing.T) {
 		t.Fatalf("bob endpoints changed via alice body: %v", got)
 	}
 
-	// Validation and strict JSON errors are 400.
 	tooMany := "["
 	for i := 0; i < 17; i++ {
 		if i > 0 {
@@ -510,15 +491,12 @@ func TestHandlerEndpoints(t *testing.T) {
 		t.Fatalf("alice endpoints after bad requests = %v", got)
 	}
 
-	// Wrong method.
 	rec = w3bRequest(t, h, http.MethodGet, "/v1/endpoints", alice.NodeToken, nil, nil)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET endpoints = %d, want 405", rec.Code)
 	}
 }
 
-// w5bAdminFixture is a registry+handler with two registered nodes for the
-// /v1/nodes management endpoint tests. node-a has a stored endpoint.
 type w5bAdminFixture struct {
 	reg        *Registry
 	h          http.Handler
@@ -625,15 +603,12 @@ func TestAdminEndpointsAuthAndList(t *testing.T) {
 	if len(a.Endpoints) != 1 || a.Endpoints[0] != "203.0.113.7:51820" {
 		t.Errorf("node-a endpoints = %v, want stored [203.0.113.7:51820]", a.Endpoints)
 	}
-	// The body matches the documented shape {"nodes":[...],"version":N}.
 	want := fmt.Sprintf(`{"nodes":[{"name":"node-a","public_key":"pubkey-a","allowed_ip":"10.42.0.2","endpoints":["203.0.113.7:51820"]},{"name":"node-b","public_key":"pubkey-b","allowed_ip":"10.42.0.3","endpoints":[]}],"version":%d}`, fx.reg.Version())
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("GET /v1/nodes body = %s, want %s", got, want)
 	}
 }
 
-// TestAdminEndpointsExcludeObserved pins that GET /v1/nodes reports only
-// client-reported endpoints and never the server's observed endpoints.
 func TestAdminEndpointsExcludeObserved(t *testing.T) {
 	fx := w5bNewAdminFixture(t, true)
 	changed, err := fx.reg.SetNodeObservedEndpoints("node-a", []string{"198.51.100.9:51820"})
@@ -666,8 +641,6 @@ func TestAdminEndpointsExcludeObserved(t *testing.T) {
 	}
 }
 
-// TestAdminNodesEmptyListCarriesVersion verifies GET /v1/nodes keeps
-// reporting the current version once every node has been removed.
 func TestAdminNodesEmptyListCarriesVersion(t *testing.T) {
 	fx := w5bNewAdminFixture(t, true)
 	for _, name := range []string{"node-a", "node-b"} {
@@ -729,8 +702,6 @@ func TestAdminDeleteNode(t *testing.T) {
 		t.Fatalf("snapshot peer list = %+v (version %d), want no node-a at version %d", snap.Peers, snap.Version, before+1)
 	}
 
-	// A follow-up GET /v1/nodes reports the advanced version from the same
-	// source as the snapshot, and no longer lists node-a.
 	rec = w3bRequest(t, fx.h, http.MethodGet, "/v1/nodes", fx.adminToken, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin GET /v1/nodes after delete: status=%d body=%s", rec.Code, rec.Body.String())
@@ -757,10 +728,6 @@ func TestAdminDeleteNode(t *testing.T) {
 	}
 }
 
-// TestSnapshotObservedEndpointsDownlinkMatrix pins the WP3 downlink gating:
-// Node.ObservedEndpoints appears in authenticated snapshots only when both
-// ExposeEndpoints and DirectPeers are on (with Endpoints keeping the merged
-// union), and admin GET /v1/nodes never carries observed values.
 func TestSnapshotObservedEndpointsDownlinkMatrix(t *testing.T) {
 	reported := []string{"192.168.1.20:51820"}
 	observed := []string{"203.0.113.9:51820"}

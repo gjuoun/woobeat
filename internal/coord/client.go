@@ -21,7 +21,6 @@ import (
 	"time"
 )
 
-// ClientOptions configures the coordination HTTP client.
 type ClientOptions struct {
 	BaseURL            string
 	Name               string
@@ -33,7 +32,6 @@ type ClientOptions struct {
 	PollInterval       time.Duration
 }
 
-// Client talks to the coordination HTTP endpoint and caches the last snapshot.
 type Client struct {
 	baseURL  string
 	opts     ClientOptions
@@ -46,7 +44,6 @@ type Client struct {
 	hasSnap  bool
 }
 
-// NewClient validates options and builds a coordination client.
 func NewClient(opts ClientOptions) (*Client, error) {
 	u, err := url.Parse(opts.BaseURL)
 	if err != nil {
@@ -72,11 +69,8 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		}
 		opts.TLSFingerprint = pin
 		tlsCfg := &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			ServerName: host,
-			// Pinning replaces CA verification: InsecureSkipVerify disables the
-			// system trust store, and VerifyConnection performs the sole check
-			// against the pinned SHA-256 of the server certificate SPKI.
+			MinVersion:         tls.VersionTLS12,
+			ServerName:         host,
 			InsecureSkipVerify: true,
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				if len(cs.PeerCertificates) == 0 {
@@ -128,8 +122,6 @@ func isLoopbackHost(host string) bool {
 	}
 }
 
-// Register registers this node with the coordinator, or fetches the snapshot
-// when a node token is already present (restart path).
 func (c *Client) Register(ctx context.Context) (Snapshot, error) {
 	if tok, err := readTokenFile(c.opts.NodeTokenFile); err == nil && tok != "" {
 		c.setStateToken(tok)
@@ -188,16 +180,11 @@ func (c *Client) Register(ctx context.Context) (Snapshot, error) {
 	return regResp.Snapshot, nil
 }
 
-// Fetch pulls the current snapshot. It returns notModified=true on HTTP 304
-// and returns the previously cached snapshot.
 func (c *Client) Fetch(ctx context.Context) (Snapshot, bool, error) {
 	snap, notModified, _, err := c.fetch(ctx, true)
 	return snap, notModified, err
 }
 
-// fetch is the shared snapshot request path. On HTTP 304 it avoids copying the
-// cached snapshot when the caller only needs the version (Poll). It always
-// returns the current cached version alongside the response.
 func (c *Client) fetch(ctx context.Context, includeCachedSnap bool) (Snapshot, bool, int64, error) {
 	token := c.currentToken()
 	if token == "" {
@@ -266,8 +253,6 @@ func (c *Client) fetch(ctx context.Context, includeCachedSnap bool) (Snapshot, b
 	return snap, false, ver, nil
 }
 
-// ReportEndpoints publishes this node's candidate endpoints to the coordinator.
-// It authenticates with the node token loaded the same way Fetch loads it.
 func (c *Client) ReportEndpoints(ctx context.Context, eps []string) error {
 	token, err := c.nodeToken()
 	if err != nil {
@@ -301,9 +286,6 @@ func (c *Client) ReportEndpoints(ctx context.Context, eps []string) error {
 	return statusError(resp.StatusCode, "report endpoints")
 }
 
-// Poll fetches immediately and then every PollInterval until ctx is canceled.
-// onChange is invoked when the snapshot version changes. Failures back off
-// from 1s doubling up to 30s.
 func (c *Client) Poll(ctx context.Context, onChange func(Snapshot)) error {
 	interval := c.opts.PollInterval
 	if interval <= 0 {
@@ -402,9 +384,6 @@ func readTokenFile(path string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
-// checkTokenFilePerm refuses token files readable by group/other: token
-// files must be mode 0600 (chmod 600). Windows synthesizes permissive
-// mode bits in Go, so the check is skipped there.
 func checkTokenFilePerm(path string, f *os.File) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -498,8 +477,6 @@ func (c *Client) setSnapshot(snap Snapshot, etag string, ver int64) {
 	c.mu.Unlock()
 }
 
-// SaveCachedSnapshot writes snap as indented JSON with 0600 permissions using
-// a temporary file and rename.
 func SaveCachedSnapshot(path string, snap Snapshot) error {
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -509,7 +486,6 @@ func SaveCachedSnapshot(path string, snap Snapshot) error {
 	return writeFileAtomic(path, data, 0o600)
 }
 
-// LoadCachedSnapshot reads a snapshot written by SaveCachedSnapshot.
 func LoadCachedSnapshot(path string) (Snapshot, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

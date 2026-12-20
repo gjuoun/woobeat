@@ -50,7 +50,6 @@ func TestNormalizeName(t *testing.T) {
 }
 
 func TestJSONShapes(t *testing.T) {
-	// Contract JSON field names must remain stable across lanes.
 	snap := Snapshot{
 		Version: 3,
 		Server: ServerInfo{
@@ -109,7 +108,6 @@ func TestJSONShapes(t *testing.T) {
 		}
 	}
 
-	// node_token is omitted when empty.
 	data, err = json.Marshal(RegisterResponse{Name: "x", AllowedIP: "10.0.0.2"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
