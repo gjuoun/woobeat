@@ -83,8 +83,11 @@ native and rules-off legs must show no pre-seeded rules (else EVIDENCE-INCOMPLET
 | REF-473 | 473.27 MiB/s = REFERENCE_ONLY, never a gate |
 | L4-QPS | saturation cells only: median completed-qps cand/base >= 1.05 AND > AA floor (computed in the same saturation mode) AND p95 regress <= 5%; cells where both sides complete the full offered rate are CAPPED/INCONCLUSIVE (not saturated), never FAIL, never improvement evidence |
 | L4-LATENCY | fixed offered-load cells: median p50 or p95 regression > 5% = FAIL; hit cells where both sides >= 99% of offered = CAPPED/INCONCLUSIVE (not saturated); miss cells always report PASS/FAIL. Independent of L4-QPS. |
-| L5-NFT-RULES | cand/base drop-rule count <= 0.1 at N=100 peers |
+| L5-NFT-RULES-ACHIEVED | pinned base only (`base_sha=7774661d186a04c89d97d23c66811ce9de069746`): median cand/base drop-rule count <= 0.1 at N=100 peers and base count == N (100) in every round; a base count != N is FAIL with reason `base-not-pre-opt` (peers1/peers10 INFO) |
+| L5-NFT-RULES-REGRESSION | previous-wave base only: every round at N=100 peers cand - base <= max(0, max |aa - base|) (AA noise); ratio cand/base is informational only, non-regression never improvement (peers1/peers10 INFO) |
 | L5-THROUGHPUT | no regression beyond AA floor at N=1/10/100 |
+
+L5 bases never share a verdict table: `L5-NFT-RULES-ACHIEVED` is judged only against the pinned pre-optimization base (`--base-role pinned`), and `L5-NFT-RULES-REGRESSION` only against the previous-wave base (`--base-role previous-wave`), which is non-regression only. The legacy `L5-NFT-RULES` label is historical: it is emitted only for run dirs whose `env.txt` has no `base_role`.
 
 ## L4 saturation definition
 

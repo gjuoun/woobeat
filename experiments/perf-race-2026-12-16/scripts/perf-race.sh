@@ -14,6 +14,7 @@
 #   --repo PATH          candidate worktree to build labctl from (required for runs)
 #   --base-dir PATH      baseline worktree; when omitted, A/A only (cand==base) + stderr warning
 #   --base-bin PATH      prebuilt linux/arm64 baseline binary (overrides --base-dir)
+#   --base-role ROLE     pinned | previous-wave; selects the L5 nft gate verdict
 #   --evidence-root DIR  must resolve under experiments/perf-race-2026-12-16
 #   --mtu 1420,8920      MTU cells (default 1420,8920 for throughput suites)
 #   --streams p1,p4      iperf3 -P values (default p1,p4)
@@ -46,7 +47,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 EVIDENCE_BASE=$(cd "$SCRIPT_DIR/.." && pwd)
 
 # ---- defaults -----------------------------------------------------------------
-LANE="" SUITE="" REPO="" BASE_DIR="" BASE_BIN="" EVIDENCE_ROOT="$EVIDENCE_BASE"
+LANE="" SUITE="" REPO="" BASE_DIR="" BASE_BIN="" BASE_ROLE="" EVIDENCE_ROOT="$EVIDENCE_BASE"
 MTUS="1420,8920" STREAMS="p1,p4" RULES="0,10,100" LEGS_ARG=""
 UDP_SIZES="" UDP_RATE_M=500 CACHE_MODES="on" PROTOS="udp,tcp" PEERS="1,10,100"
 DNS_QPS=${DNS_QPS:-1500} DNS_SATURATE=0 DNS_WORKERS=1 DNS_TCP_KEEPALIVE=0
@@ -77,6 +78,7 @@ while [ $# -gt 0 ]; do
     --repo|--cand-dir) REPO=$2; shift 2 ;;
     --base-dir) BASE_DIR=$2; shift 2 ;;
     --base-bin) BASE_BIN=$2; shift 2 ;;
+    --base-role) BASE_ROLE=$2; shift 2 ;;
     --evidence-root) EVIDENCE_ROOT=$2; shift 2 ;;
     --mtu) MTUS=$2; shift 2 ;;
     --streams) STREAMS=$2; shift 2 ;;
@@ -116,6 +118,14 @@ esac
 . "$SCRIPT_DIR/lib/measure.sh"
 . "$SCRIPT_DIR/lib/pprof.sh"
 . "$SCRIPT_DIR/lib/suites.sh"
+
+case "$BASE_ROLE" in
+  ""|pinned|previous-wave) ;;
+  *) die 2 "bad --base-role '$BASE_ROLE' (want pinned|previous-wave)" ;;
+esac
+if [ "$SUITE" = "server-coord" ] && { [ -n "$BASE_DIR" ] || [ -n "$BASE_BIN" ]; } && [ -z "$BASE_ROLE" ]; then
+  die 2 "--base-role pinned|previous-wave required with --suite server-coord and a base"
+fi
 
 check_evidence_root "$EVIDENCE_ROOT"
 
@@ -238,6 +248,7 @@ HOST_LOAD_PRE=$(loadavg)
   echo "cand_sha=$(git_sha "$REPO")"
   [ -n "$BASE_DIR" ] && echo "base_dir=$BASE_DIR"
   [ -n "$BASE_DIR" ] && echo "base_sha=$(git_sha "$BASE_DIR")"
+  [ -n "$BASE_ROLE" ] && echo "base_role=$BASE_ROLE"
   [ -n "$BASE_BIN" ] && echo "base_bin=$BASE_BIN"
   if [ -n "$BASE_DIR" ]; then echo "base_mode=explicit-dir"
   elif [ -n "$BASE_BIN" ]; then echo "base_mode=explicit-bin"

@@ -455,19 +455,61 @@ if SUITE == "dns":
             gate("L4-LATENCY[%s]" % cell, lat_verdict, ldet)
 
 if SUITE == "server-coord":
+    def sc_env(k):
+        et2 = read(os.path.join(RUN_DIR, "env.txt")) or ""
+        for line in et2.splitlines():
+            if line.startswith(k + "="):
+                return line.split("=", 1)[1].strip()
+        return None
+    base_role = sc_env("base_role")
+    base_sha = sc_env("base_sha") or "unrecorded"
+    if base_role not in ("pinned", "previous-wave"):
+        base_role = None
     for cell, m in nft_counts.items():
         b, c = m.get("srv-base", {}), m.get("srv-cand", {})
+        aa = m.get("aa-srv-base", {})
         ratios = []
         for rnd in b:
             if rnd in c and b[rnd]: ratios.append(c[rnd] / b[rnd])
         v = med(ratios)
-        verdict = "PASS" if v is not None and v <= 0.1 else "FAIL"
-        if cell != "peers100":
-            verdict = "INFO"
-        gate("L5-NFT-RULES[%s]" % cell, verdict,
-             {"ratio_cand_over_base": round(v, 3) if v is not None else None,
-              "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
-              "per_round": {r: {"base": b[r], "cand": c.get(r)} for r in b}})
+        per_round = {r: {"base": b[r], "cand": c.get(r)} for r in b}
+        ratio = round(v, 3) if v is not None else None
+        if base_role is None:
+            verdict = "PASS" if v is not None and v <= 0.1 else "FAIL"
+            if cell != "peers100":
+                verdict = "INFO"
+            gate("L5-NFT-RULES[%s]" % cell, verdict,
+                 {"ratio_cand_over_base": ratio,
+                  "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
+                  "per_round": per_round})
+        elif base_role == "pinned":
+            base_ok = bool(b) and all(x == 100 for x in b.values())
+            if cell != "peers100":
+                verdict = "INFO"
+            elif not base_ok or v is None:
+                verdict = "FAIL"
+            else:
+                verdict = "PASS" if v <= 0.1 else "FAIL"
+            det = {"base_role": base_role, "base_sha": base_sha,
+                   "ratio_cand_over_base": ratio,
+                   "goal": "<=0.1 vs pinned pre-opt base; base count == N (100) every round",
+                   "per_round": per_round}
+            if cell == "peers100" and not base_ok:
+                det["reason"] = "base-not-pre-opt"
+            gate("L5-NFT-RULES-ACHIEVED[%s]" % cell, verdict, det)
+        else:
+            noise = max([0] + [abs(aa[k] - b[k]) for k in b if k in aa and aa[k] is not None])
+            deltas = [c[r] - b[r] for r in b if r in c and c[r] is not None]
+            if cell != "peers100":
+                verdict = "INFO"
+            else:
+                verdict = "PASS" if len(deltas) == len(b) and b and all(d <= noise for d in deltas) else "FAIL"
+            gate("L5-NFT-RULES-REGRESSION[%s]" % cell, verdict,
+                 {"base_role": base_role, "base_sha": base_sha,
+                  "ratio_cand_over_base": ratio,
+                  "rule": "cand - base <= max(0, max |aa - base|) every round; ratio informational",
+                  "aa_noise_count": noise,
+                  "per_round": {r: {"base": b[r], "cand": c.get(r), "aa": aa.get(r)} for r in b}})
     for cell, legs in TCP_CELLS.items():
         if "srv-base" in legs and "srv-cand" in legs:
             aa, floor = noise_floor(cell, "srv-base", "aa-srv-base")
