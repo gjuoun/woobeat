@@ -88,4 +88,80 @@ why it exists, a verified repository precedent and the anti-pattern to avoid.
 - **Precedent** — `.golangci.yml` defines the eight rules; `scripts/check.sh` runs host and Linux `golangci-lint`, including `GOOS=linux golangci-lint run`; the current DAG leaves `internal/config`, `internal/coord` and `internal/api` as leaves composed in `cmd`.
 - **Anti-pattern** — Adding an import edge first and updating `depguard` later, weakening a rule to make a feature compile, or bypassing the layer boundary with an `experiments/` copy that later becomes production code.
 
-G7 adds the Google Style Guide baseline and deviations, gate commands, and the full layer graph.
+## Google baseline
+
+The baseline is the [Google Go Style Guide](https://google.github.io/styleguide/go/), with rule detail on the [Decisions](https://google.github.io/styleguide/go/decisions) page where a rule below cites it. Only the machine-checkable subset is enforced here; each row names the tool that enforces it.
+
+| Area | Adopted rule | Enforced by |
+|---|---|---|
+| Formatting | gofumpt formatting and gci import grouping (`standard`, `default`, `localmodule`; `third_party` excluded) | `golangci-lint fmt --diff cmd internal experiments` in `scripts/check.sh` and CI `lint` |
+| Naming and initialisms | revive `var-naming` and `receiver-naming`, plus staticcheck `all` minus the four disabled doc-comment checks | `golangci-lint run` (config `.golangci.yml`) |
+| Import grouping | gci sections `[standard, default, localmodule]` | `golangci-lint fmt --diff cmd internal experiments` |
+| Error strings | lowercase error strings without terminal punctuation | revive `error-strings` and staticcheck ST1005 |
+| Error-return placement | return the error last and avoid else after return | revive `error-return` and `indent-error-flow` |
+
+## House deviations
+
+- **Zero comments** — `scripts/nocomments` is an AST gate over `cmd` and `internal`, run in hard mode by `go run woobeat/scripts/nocomments` in `scripts/check.sh`. Its allowlist is limited to build tags (`// +build `), `//go:` directives, the cgo preamble, generated-code skip (`// Code generated ... DO NOT EDIT.`), and single-line `// Copyright ` or `// SPDX-License-Identifier:` headers. Exported-symbol documentation lives in `README.md` and `docs/` rather than godoc.
+- **No line-length gate** — `lll` is not enabled; Google sets no fixed line length.
+- **Doc-comment linters off by name** — staticcheck ST1000, ST1020, ST1021 and ST1022 are disabled, and revive `exported`, `package-comments` and `comment-spacings` are not enabled.
+
+## Gate commands
+
+`bash scripts/check.sh` is the fact-standard local gate; `just check` is a thin wrapper for it. `golangci-lint` is required locally and pinned to v2.16.0: when it is absent, `scripts/check.sh` fails hard with the install hint `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0`.
+
+`justfile` recipes are thin definitions: `check` runs `bash scripts/check.sh`, `fmt` runs `golangci-lint fmt cmd internal experiments`, and `lint` runs `golangci-lint run`.
+
+| Command | Where enforced |
+|---|---|
+| `golangci-lint fmt --diff cmd internal experiments` | `scripts/check.sh` first step (fmt gate); CI `lint` job |
+| `go run woobeat/scripts/nocomments` | `scripts/check.sh` hard nocomments gate over `cmd` and `internal` |
+| `go vet ./...` | `scripts/check.sh` host vet |
+| `GOOS=$os GOARCH=amd64 go build ./...` | `scripts/check.sh` cross build in the `for os in linux darwin windows; do` loop |
+| `GOOS=$os GOARCH=amd64 go vet ./...` | `scripts/check.sh` cross vet in the same loop |
+| `go test ./... -count=1` | `scripts/check.sh`; `just test`; CI `test` job |
+| `bash -n scripts/*.sh` | `scripts/check.sh` |
+| `golangci-lint run` | `scripts/check.sh` host lint; `just lint`; CI `lint` job |
+| `GOOS=linux golangci-lint run` | `scripts/check.sh` |
+| `bash scripts/check.sh` | `just check` recipe (thin wrapper for `scripts/check.sh`) |
+| `golangci-lint fmt cmd internal experiments` | `just fmt` recipe |
+| `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0` | `scripts/check.sh` hard-fail install hint when `golangci-lint` is absent (required, pinned v2.16.0) |
+| `GOOS=${{ matrix.goos }} GOARCH=amd64 go vet ./...` | CI `vet-build` matrix (`linux`, `darwin`, `windows`) |
+| `GOOS=${{ matrix.goos }} GOARCH=amd64 go build ./...` | CI `vet-build` matrix (`linux`, `darwin`, `windows`) |
+| `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` | CI `govulncheck` job (schedule or workflow_dispatch only) |
+
+CI (`.github/workflows/ci.yml`) runs `test` (`go test ./... -count=1`), the `vet-build` matrix over `linux`, `darwin` and `windows` (`GOOS=${{ matrix.goos }} GOARCH=amd64 go vet ./...`, then `GOOS=${{ matrix.goos }} GOARCH=amd64 go build ./...`), and `lint` (including `golangci-lint fmt --diff cmd internal experiments` with pinned `v2.16.0`). `govulncheck` runs `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` only for `schedule` or `workflow_dispatch`.
+
+## Baselines shrink-only
+
+`.golangci.yml` exclusions are the single source of truth; this section keeps only the category counts and the exact commands that reproduce them. Baselines are shrink-only: anchored exact paths only, no new baselines in feature PRs, touching a baselined file must not increase its hits, and `_test.go` exemptions stay as configured (funlen and mnd exempt test files).
+
+| Category | Count | Counting command |
+|---|---|---|
+| `cyclop` exclusions | 72 | `grep -c 'linters: \[cyclop\]' .golangci.yml` |
+| `funlen` exclusions | 21 | `grep -c 'linters: \[funlen\]' .golangci.yml` plus the one `[funlen, mnd]` combo entry |
+| `mnd` exclusions | 24 | `grep -c 'linters: \[mnd\]' .golangci.yml` plus the one `[funlen, mnd]` combo entry |
+| `G3 nolint migration` exclusions | 18 | `grep -c 'G3 nolint migration' .golangci.yml` |
+
+## Layer graph
+
+The measured first-party DAG is the six internal edges below plus the four-package direct set composed by `cmd/labctl`. Reproduce the raw list with `go list -f '{{.ImportPath}}|{{join .Imports ","}}' ./cmd/... ./internal/...`, then filter imports to `woobeat/internal`:
+
+| From | To |
+|---|---|
+| `rules` | `config` |
+| `dns` | `config` |
+| `dns` | `rules` |
+| `wg` | `config` |
+| `wg` | `dns` |
+| `wg` | `rules` |
+
+- **Command-layer direct set** — `cmd/labctl` → `{api, config, coord, wg}` (4 direct internal imports; `dns` and `rules` are reached through `wg`).
+- **Leaves** — `config`, `coord` and `api` import no first-party package.
+- **Depguard rules (8)** — `internal-no-cmd`, `config-is-leaf`, `coord-is-leaf`, `api-is-leaf`, `rules-layer`, `dns-layer`, `wg-layer`, `cmd-direct-set`. A new import edge needs a `depguard` change in the same PR, reviewed before the code edge lands (see pattern 10).
+
+## Scope exclusions
+
+- **`third_party/wireguard-go`** — verbatim fork; its contract lives in [UPSTREAM.md](../third_party/wireguard-go/UPSTREAM.md). `third_party` is excluded from the formatters.
+- **`experiments/`** — inside the fmt gate (`cmd internal experiments`) with 1 Go file, but outside the nocomments roots (`cmd` and `internal`).
+- **`scripts/nocomments`** — outside its own gate roots: the gate scans `cmd` and `internal`, so the checker is scoped by the gate run rather than by self-scan.
