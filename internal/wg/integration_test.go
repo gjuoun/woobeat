@@ -62,8 +62,16 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 	if err := client.Up(); err != nil {
 		t.Fatalf("client Up: %v", err)
 	}
-	defer func() { _ = client.Down() }()
-	defer func() { _ = server.Down() }()
+	defer func() {
+		if err := client.Down(); err != nil {
+			t.Errorf("client Down: %v", err)
+		}
+	}()
+	defer func() {
+		if err := server.Down(); err != nil {
+			t.Errorf("server Down: %v", err)
+		}
+	}()
 
 	// The "server stack": every packet that surfaces on the server tun is echoed
 	// back as an ICMP reply, which is what a real peer's kernel would do.
@@ -176,7 +184,11 @@ func freeUDPPort(t *testing.T) int {
 	if err != nil {
 		t.Fatalf("reserve udp port: %v", err)
 	}
-	port := conn.LocalAddr().(*net.UDPAddr).Port
+	addr, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatalf("local addr is %T, want *net.UDPAddr", conn.LocalAddr())
+	}
+	port := addr.Port
 	conn.Close()
 	return port
 }

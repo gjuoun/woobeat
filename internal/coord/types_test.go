@@ -77,19 +77,32 @@ func TestJSONShapes(t *testing.T) {
 			t.Errorf("RegisterResponse missing JSON key %q", key)
 		}
 	}
-	snapMap := decoded["snapshot"].(map[string]any)
+	snapMap, ok := decoded["snapshot"].(map[string]any)
+	if !ok {
+		t.Fatalf("snapshot is %T, want map", decoded["snapshot"])
+	}
 	for _, key := range []string{"version", "server", "peers", "dns"} {
 		if _, ok := snapMap[key]; !ok {
 			t.Errorf("Snapshot missing JSON key %q", key)
 		}
 	}
-	serverMap := snapMap["server"].(map[string]any)
+	serverMap, ok := snapMap["server"].(map[string]any)
+	if !ok {
+		t.Fatalf("server is %T, want map", snapMap["server"])
+	}
 	for _, key := range []string{"public_key", "endpoint", "tunnel_addr", "pool", "dns_suffix"} {
 		if _, ok := serverMap[key]; !ok {
 			t.Errorf("ServerInfo missing JSON key %q", key)
 		}
 	}
-	peerMap := snapMap["peers"].([]any)[0].(map[string]any)
+	peers, ok := snapMap["peers"].([]any)
+	if !ok || len(peers) == 0 {
+		t.Fatalf("peers is %T, want non-empty array", snapMap["peers"])
+	}
+	peerMap, ok := peers[0].(map[string]any)
+	if !ok {
+		t.Fatalf("peer is %T, want map", peers[0])
+	}
 	for _, key := range []string{"name", "public_key", "allowed_ip"} {
 		if _, ok := peerMap[key]; !ok {
 			t.Errorf("Node missing JSON key %q", key)

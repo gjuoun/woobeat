@@ -39,9 +39,15 @@ type perfEndpoint struct {
 func (e *perfEndpoint) ClearSrc()           {}
 func (e *perfEndpoint) SrcToString() string { return "" }
 func (e *perfEndpoint) DstToString() string { return e.String() }
-func (e *perfEndpoint) DstToBytes() []byte  { b, _ := e.MarshalBinary(); return b }
-func (e *perfEndpoint) DstIP() netip.Addr   { return e.Addr() }
-func (e *perfEndpoint) SrcIP() netip.Addr   { return e.Addr() }
+func (e *perfEndpoint) DstToBytes() []byte {
+	b, err := e.MarshalBinary()
+	if err != nil {
+		return nil
+	}
+	return b
+}
+func (e *perfEndpoint) DstIP() netip.Addr { return e.Addr() }
+func (e *perfEndpoint) SrcIP() netip.Addr { return e.Addr() }
 
 func newPerfBufBind(size int) *perfBufBind { return &perfBufBind{size: size, effective: -1} }
 
@@ -56,7 +62,10 @@ func (b *perfBufBind) listen(network string, port int) (*net.UDPConn, int, error
 	if err != nil {
 		return nil, 0, err
 	}
-	uc := pc.(*net.UDPConn)
+	uc, ok := pc.(*net.UDPConn)
+	if !ok {
+		return nil, 0, fmt.Errorf("packet conn is %T, want *net.UDPConn", pc)
+	}
 	ua, err := net.ResolveUDPAddr(network, uc.LocalAddr().String())
 	if err != nil {
 		uc.Close()
@@ -74,9 +83,15 @@ func (b *perfBufBind) readback(c *net.UDPConn) int {
 		return -1
 	}
 	v := -1
-	_ = sc.Control(func(fd uintptr) {
-		v, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF)
-	})
+	if err := sc.Control(func(fd uintptr) {
+		opt, optErr := syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF)
+		if optErr != nil {
+			return
+		}
+		v = opt
+	}); err != nil {
+		return -1
+	}
 	return v
 }
 

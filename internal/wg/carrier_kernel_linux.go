@@ -43,7 +43,9 @@ func openKernelCarrier(ifname string, conf *config.Config, fwmark int, audit io.
 
 	cleanupLink := func() {
 		if l, err := netlink.LinkByName(ifname); err == nil {
-			_ = netlink.LinkDel(l)
+			if err := netlink.LinkDel(l); err != nil && audit != nil {
+				fmt.Fprintf(audit, "netlink: cleanup link del %s: %v\n", ifname, err)
+			}
 		}
 	}
 

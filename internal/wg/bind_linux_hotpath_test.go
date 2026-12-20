@@ -254,8 +254,12 @@ func TestReceiveIPEndpointArenaAndOverflow(t *testing.T) {
 		t.Fatalf("second receiveIPWithOverflow: %v", err)
 	}
 	for i := 0; i < 4; i++ {
-		if eps[i].(*linuxEndpoint).AddrPort != udpAddr2.AddrPort() {
-			t.Fatalf("second batch eps[%d] addr = %v", i, eps[i].(*linuxEndpoint).AddrPort)
+		ep, ok := eps[i].(*linuxEndpoint)
+		if !ok {
+			t.Fatalf("second batch eps[%d] is %T", i, eps[i])
+		}
+		if ep.AddrPort != udpAddr2.AddrPort() {
+			t.Fatalf("second batch eps[%d] addr = %v", i, ep.AddrPort)
 		}
 	}
 	for i := 0; i < batch; i++ {
@@ -376,10 +380,14 @@ func TestSO_RXQ_OVFLEnabledAndParsed(t *testing.T) {
 		t.Fatalf("SyscallConn: %v", err)
 	}
 	enabled := 0
+	var sockErr error
 	if err := rc.Control(func(fd uintptr) {
-		enabled, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RXQ_OVFL)
+		enabled, sockErr = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RXQ_OVFL)
 	}); err != nil {
 		t.Fatalf("Control: %v", err)
+	}
+	if sockErr != nil {
+		t.Fatalf("GetsockoptInt(SO_RXQ_OVFL): %v", sockErr)
 	}
 	if enabled != 1 {
 		t.Fatalf("SO_RXQ_OVFL = %d, want 1", enabled)

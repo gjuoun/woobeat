@@ -105,7 +105,9 @@ func TestRegisterFirstAndIdempotent(t *testing.T) {
 func TestBootstrapTokenOnceAndAuth(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("boot-a")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("boot-a")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 
 	resp, err := r.Register("alice", "pub-a", hashOf("boot-a"))
 	if err != nil {
@@ -142,7 +144,9 @@ func TestBootstrapTokenOnceAndAuth(t *testing.T) {
 func TestNameConflictSuffix(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 
 	a, err := r.Register("alice", "pub-1", hashOf("b1"))
 	if err != nil {
@@ -200,7 +204,9 @@ func TestPoolExhausted(t *testing.T) {
 func TestSkipServerAddress(t *testing.T) {
 	cfg := testConfig(t, "10.8.0.0/29", "10.8.0.3")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 
 	var got []string
 	for i, name := range []string{"a", "b", "c"} {
@@ -221,10 +227,18 @@ func TestSkipServerAddress(t *testing.T) {
 func TestRemoveDoesNotReuseIP(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 
-	a, _ := r.Register("alice", "pub-a", hashOf("b1"))
-	b, _ := r.Register("bob", "pub-b", hashOf("b2"))
+	a, err := r.Register("alice", "pub-a", hashOf("b1"))
+	if err != nil {
+		t.Fatalf("Register alice: %v", err)
+	}
+	b, err := r.Register("bob", "pub-b", hashOf("b2"))
+	if err != nil {
+		t.Fatalf("Register bob: %v", err)
+	}
 	if a.AllowedIP != "10.0.0.2" || b.AllowedIP != "10.0.0.3" {
 		t.Fatalf("unexpected initial IPs: %s %s", a.AllowedIP, b.AllowedIP)
 	}
@@ -260,7 +274,9 @@ func TestRemoveDoesNotReuseIP(t *testing.T) {
 func TestPersistenceReload(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	a, err := r.Register("alice", "pub-a", hashOf("b1"))
 	if err != nil {
 		t.Fatalf("Register: %v", err)
@@ -372,7 +388,9 @@ func TestImportNodeUniqueness(t *testing.T) {
 	if err := r.ImportNode("bob", "pub-b", netip.MustParseAddr("10.0.0.10")); err != nil {
 		t.Fatalf("ImportNode bob: %v", err)
 	}
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	carol, err := r.Register("carol", "pub-c", hashOf("b1"))
 	if err != nil {
 		t.Fatalf("Register after import: %v", err)
@@ -569,7 +587,9 @@ func TestConcurrentRegister(t *testing.T) {
 	for i := range hashes {
 		hashes[i] = hashOf("token-" + string(rune('a'+i)))
 	}
-	_ = r.AddBootstrapHashes(hashes)
+	if err := r.AddBootstrapHashes(hashes); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
@@ -607,7 +627,9 @@ func TestConcurrentRegister(t *testing.T) {
 func TestSetNodeEndpointsValidationAndVersion(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register alice: %v", err)
 	}
@@ -691,7 +713,9 @@ func TestSetNodeEndpointsValidationAndVersion(t *testing.T) {
 func TestNodeEndpointsExposeAndPersistence(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -744,7 +768,9 @@ func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	cfg.ExposeEndpoints = true
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -786,7 +812,9 @@ func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register alice: %v", err)
 	}
@@ -929,7 +957,9 @@ func TestSnapshotObservedEndpointGating(t *testing.T) {
 			cfg.ExposeEndpoints = tt.expose
 			cfg.DirectPeers = tt.direct
 			r := newTestRegistry(t, cfg)
-			_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+			if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+				t.Fatalf("AddBootstrapHashes: %v", err)
+			}
 			if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 				t.Fatalf("Register: %v", err)
 			}
@@ -1027,7 +1057,9 @@ func TestLoadOldStateWithoutEndpoints(t *testing.T) {
 func TestAuthenticateIndexMaintainedAcrossMutations(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	a, err := r.Register("alice", "pub-a", hashOf("b1"))
 	if err != nil {
 		t.Fatalf("Register alice: %v", err)
@@ -1071,7 +1103,9 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 	cfg.ExposeEndpoints = true
 	cfg.DirectPeers = true
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2"), hashOf("b3")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	for i, name := range []string{"alice", "bob", "carol"} {
 		if _, err := r.Register(name, "pub-"+name, hashOf("b"+strconv.Itoa(i+1))); err != nil {
 			t.Fatalf("Register %s: %v", name, err)
@@ -1169,7 +1203,9 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 func TestPersistStateCompactAndCrashRecoveryEquivalent(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -1219,7 +1255,9 @@ func TestPersistStateCompactAndCrashRecoveryEquivalent(t *testing.T) {
 func TestPersistFailureLeavesStateUnchangedAndCleansTemp(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -1275,7 +1313,9 @@ func TestSnapshotEndpointDefensiveClone(t *testing.T) {
 	cfg.ExposeEndpoints = true
 	cfg.DirectPeers = true
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -1312,7 +1352,9 @@ func TestRegistryConcurrentReadsAndEndpointWrites(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	cfg.ExposeEndpoints = true
 	r := newTestRegistry(t, cfg)
-	_ = r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")})
+	if err := r.AddBootstrapHashes([][]byte{hashOf("b1"), hashOf("b2")}); err != nil {
+		t.Fatalf("AddBootstrapHashes: %v", err)
+	}
 	if _, err := r.Register("alice", "pub-a", hashOf("b1")); err != nil {
 		t.Fatalf("Register alice: %v", err)
 	}

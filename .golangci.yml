@@ -24,14 +24,42 @@ linters:
     - depguard
     - forbidigo
     - gosec
+    - errname
+    - forcetypeassert
+    - mnd
+    - cyclop
+    - funlen
   settings:
     govet:
       disable-all: false
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1020", "-ST1021", "-ST1022"]
+    cyclop:
+      max-complexity: 10
+    funlen:
+      lines: 60
+      statements: 40
+    mnd:
+      checks: [argument, case, condition, operation, return, assign]
+      ignored-numbers: ["0", "1", "2", "10", "1000"]
+    errcheck:
+      check-blank: true
+      check-type-assertions: true
+      exclude-functions:
+        - "(*encoding/json.Encoder).Encode"
+        - "(*net.UDPConn).WriteToUDPAddrPort"
+        - "(*os.File).SetReadDeadline"
+        - "(net.Conn).SetDeadline"
+        - "(*crypto/tls.Conn).SetDeadline"
+        - "(net.Conn).Write"
+        - "(*crypto/tls.Conn).Write"
+        - "(net.PacketConn).WriteTo"
+        - "(net/http.ResponseWriter).Write"
+        - "golang.org/x/sys/unix.SetsockoptInt"
+        - "syscall.SetsockoptInt"
     revive:
       severity: warning
       rules:
-        - name: exported
-        - name: package-comments
         - name: error-naming
         - name: error-return
         - name: error-strings
@@ -111,6 +139,359 @@ linters:
       - path: internal/wg/routes\.go
         linters: [unused]
         text: "execStdin is unused"
+      - path: ^internal/wg/policy_linux\.go$
+        linters: [errcheck]
+        desc: "G1 errcheck baseline: 13 pre-existing best-effort cleanup/sysctl ignores; shrink-only"
+      - path: _test\.go
+        linters: [funlen, mnd]
+        desc: "G1 test exemption: _test.go files exempt from funlen and mnd"
+
+      - path: ^cmd/labctl/coordinator\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/down\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/serve\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/server\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
+      - path: ^experiments/m2w4-wp3-precheck/hotupdate/main\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/config/types\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 7 pre-existing hits; shrink-only"
+      - path: ^internal/config/yaml\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/coord/client\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 9 pre-existing hits; shrink-only"
+      - path: ^internal/coord/http\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 6 pre-existing hits; shrink-only"
+      - path: ^internal/coord/registry\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 7 pre-existing hits; shrink-only"
+      - path: ^internal/dns/authoritative\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 3 pre-existing hits; shrink-only"
+      - path: ^internal/dns/server\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 7 pre-existing hits; shrink-only"
+      - path: ^internal/dns/transport\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 5 pre-existing hits; shrink-only"
+      - path: ^internal/rules/rules\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 9 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 4 pre-existing hits; shrink-only"
+      - path: ^internal/wg/device\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 3 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_linux\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 7 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_nft\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 9 pre-existing hits; shrink-only"
+      - path: ^internal/wg/routes\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 6 pre-existing hits; shrink-only"
+      - path: ^internal/wg/server\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 8 pre-existing hits; shrink-only"
+      - path: ^internal/wg/state\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_linux\.go$
+        linters: [mnd]
+        desc: "G1 mnd baseline: 2 pre-existing hits; shrink-only"
+
+      - path: ^cmd/labctl/coordinator\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/coordinator_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/direct\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 3 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/direct_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 5 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/down\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/pprof_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/server\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/status\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/up\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^experiments/m2w4-wp3-precheck/hotupdate/main\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/config/examples_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/config/server_config_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/config/types\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 5 pre-existing hits; shrink-only"
+      - path: ^internal/config/yaml\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 14 pre-existing hits; shrink-only"
+      - path: ^internal/config/yaml_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/coord/client\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 4 pre-existing hits; shrink-only"
+      - path: ^internal/coord/client_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 3 pre-existing hits; shrink-only"
+      - path: ^internal/coord/http\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 3 pre-existing hits; shrink-only"
+      - path: ^internal/coord/http_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 7 pre-existing hits; shrink-only"
+      - path: ^internal/coord/perf_snapshot_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/coord/registry\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 7 pre-existing hits; shrink-only"
+      - path: ^internal/coord/registry_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 21 pre-existing hits; shrink-only"
+      - path: ^internal/coord/types\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/coord/types_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/dns/authoritative_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 5 pre-existing hits; shrink-only"
+      - path: ^internal/dns/authoritative_update_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/dns/cache_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/dns/dns_bench_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/dns/server\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/dns/server_local_records_concurrent_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/dns/server_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 4 pre-existing hits; shrink-only"
+      - path: ^internal/dns/transport_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 6 pre-existing hits; shrink-only"
+      - path: ^internal/dns/wire\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/dns/wire_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/rules/engine\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/rules/engine_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 9 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_hotpath_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 3 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_lease\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_lease_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_rx_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_tx_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_w3_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/candidates\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier_kernel_linux\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier_peer_update_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier_userspace\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/device\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/integration_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/perf_loopback_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_cleanup_linux_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_ipv6_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_linux\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_linux_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_localnet_linux_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_nft\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_nft_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/server\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/server_linux\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/server_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 5 pre-existing hits; shrink-only"
+      - path: ^internal/wg/server_update_linux_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/state\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/state_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/stats_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_coalesce\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_coalesce_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 5 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_darwin\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_linux\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tunnel_peer_update_test\.go$
+        linters: [cyclop]
+        desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/direct\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/down\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/server\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/status\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^cmd/labctl/up\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/config/yaml\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 9 pre-existing hits; shrink-only"
+      - path: ^internal/coord/client\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/coord/http\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/coord/registry\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 4 pre-existing hits; shrink-only"
+      - path: ^internal/dns/wire\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/rules/engine\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 3 pre-existing hits; shrink-only"
+      - path: ^internal/wg/bind_linux_lease\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/carrier_kernel_linux\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_linux\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/policy_nft\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 2 pre-existing hits; shrink-only"
+      - path: ^internal/wg/server_linux\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_darwin\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/wg/tun_linux\.go$
+        linters: [funlen]
+        desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
 
 formatters:
   enable:

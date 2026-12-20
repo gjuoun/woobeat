@@ -259,7 +259,10 @@ func (r *linuxLeaseReceiver) recv() (conn.ReceiveLease, error) {
 		}
 
 		arena := make([]linuxEndpoint, totalViews)
-		lease := linuxLeasePool.Get().(*linuxRxLease)
+		lease, ok := linuxLeasePool.Get().(*linuxRxLease)
+		if !ok {
+			lease = &linuxRxLease{views: make([]conn.ReceiveView, 0, linuxLeaseMaxViews), buffers: make([]*linuxLeaseBuffer, 0, linuxLeaseBatchMsgs)}
+		}
 		lease.views = lease.views[:0]
 		lease.buffers = lease.buffers[:0]
 		viewIdx := 0

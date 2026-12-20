@@ -270,7 +270,10 @@ func (s *AuthoritativeServer) serveUDP() {
 			}
 			continue
 		}
-		buf := s.udpReqPool.Get().(*[udpMaxPacket]byte)
+		buf, ok := s.udpReqPool.Get().(*[udpMaxPacket]byte)
+		if !ok {
+			buf = new([udpMaxPacket]byte)
+		}
 		cn := copy(buf[:], readBuf[:n])
 		job := authUDPJob{buf: buf, n: cn, peer: peer, src: src, pq: pq}
 		select {
@@ -393,7 +396,10 @@ func sourceAllowed(src netip.Addr, prefixes []netip.Prefix) bool {
 }
 
 func (s *AuthoritativeServer) servFailInto(req, dst []byte) []byte {
-	sf, _ := buildServFailInto(req, dst)
+	sf, sfErr := buildServFailInto(req, dst)
+	if sfErr != nil {
+		s.errCount.Add(1)
+	}
 	return sf
 }
 

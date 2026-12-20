@@ -263,7 +263,10 @@ func TestEndpointRegistryClearOnRouteChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseEndpoint: %v", err)
 	}
-	ep := epIface.(*linuxEndpoint)
+	ep, ok := epIface.(*linuxEndpoint)
+	if !ok {
+		t.Fatalf("ParseEndpoint returned %T, want *linuxEndpoint", epIface)
+	}
 
 	// No source cached yet: clearing is a no-op.
 	b.clearRegisteredEndpointSrc()

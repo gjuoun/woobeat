@@ -221,11 +221,19 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 	if err := server.Up(); err != nil {
 		t.Fatalf("server Up: %v", err)
 	}
-	defer func() { _ = server.Down() }()
+	defer func() {
+		if err := server.Down(); err != nil {
+			t.Errorf("server Down: %v", err)
+		}
+	}()
 	if err := client.Up(); err != nil {
 		t.Fatalf("client Up: %v", err)
 	}
-	defer func() { _ = client.Down() }()
+	defer func() {
+		if err := client.Down(); err != nil {
+			t.Errorf("client Down: %v", err)
+		}
+	}()
 
 	var mu sync.Mutex
 	sentAt := make(map[uint64]time.Time)
