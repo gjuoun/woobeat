@@ -113,7 +113,7 @@ while [ $# -gt 0 ]; do
     --pprof-addr) PPROF_ADDR=$2; shift 2 ;;
     --check-env) CHECK_ENV=1; shift ;;
     --base-sha) shift 2 ;;              # accepted for plan-CLI compat; recorded via repo dir
-    --coord-nodes) shift 2 ;;           # accepted; coord snapshot cells are blocked-manual
+    --coord-nodes) shift 2 ;;           # accepted; coord snapshot cells are an accepted limitation (PROTOCOL.md)
     -h|--help) usage 0 ;;
     *) echo "unknown arg: $1" >&2; usage 2 ;;
   esac
@@ -320,11 +320,8 @@ HOST_LOAD_PRE=$(loadavg)
   echo "warmup_s=$WARMUP_SECS"
   echo "cooldown_s=$COOLDOWN_SECS"
   echo "ping_count=$PING_COUNT"
-  echo "PHYSICAL-NIC=blocked"
-  echo "PACKET-64K=blocked"
   echo "DARWIN-REAL-UTUN=blocked"
   echo "SLAB-RX=blocked"
-  echo "DNS-COUNTERPART=undefined"
 } > "$RUN_DIR/env.txt"
 if [ -n "$BASE_DIR" ]; then git_dirty "$BASE_DIR" > "$RUN_DIR/base-dirty.txt" || true; fi
 git_dirty "$REPO" > "$RUN_DIR/cand-dirty.txt" || true
