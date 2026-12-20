@@ -89,13 +89,21 @@ func NewClient(opts ClientOptions) (*Client, error) {
 				return nil
 			},
 		}
-		transport = http.DefaultTransport.(*http.Transport).Clone()
+		dt, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return nil, errors.New("coord: default transport is not *http.Transport")
+		}
+		transport = dt.Clone()
 		transport.TLSClientConfig = tlsCfg
 	case "http":
 		if !isLoopbackHost(host) {
 			return nil, errors.New("coord: plain http is only allowed for loopback hosts")
 		}
-		transport = http.DefaultTransport.(*http.Transport).Clone()
+		dt, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return nil, errors.New("coord: default transport is not *http.Transport")
+		}
+		transport = dt.Clone()
 	default:
 		return nil, fmt.Errorf("coord: unsupported base URL scheme %q", u.Scheme)
 	}
@@ -287,7 +295,9 @@ func (c *Client) ReportEndpoints(ctx context.Context, eps []string) error {
 		return fmt.Errorf("coord: report endpoints request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); err != nil {
+		return fmt.Errorf("coord: drain response body: %w", err)
+	}
 	return statusError(resp.StatusCode, "report endpoints")
 }
 

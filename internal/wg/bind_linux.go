@@ -252,7 +252,13 @@ func (e *linuxEndpoint) DstIP() netip.Addr { return e.Addr() }
 func (e *linuxEndpoint) DstToString() string { return e.String() }
 
 // DstToBytes returns the endpoint's binary address and port encoding.
-func (e *linuxEndpoint) DstToBytes() []byte { b, _ := e.MarshalBinary(); return b }
+func (e *linuxEndpoint) DstToBytes() []byte {
+	b, err := e.MarshalBinary()
+	if err != nil {
+		return nil
+	}
+	return b
+}
 
 // SrcIP returns the sticky source address learned from the last received packet, or an invalid address.
 func (e *linuxEndpoint) SrcIP() netip.Addr {
@@ -320,7 +326,12 @@ func (b *linuxBind) listenNet(network string, port int, groEnabled bool) (*net.U
 		pc.Close()
 		return nil, 0, err
 	}
-	return pc.(*net.UDPConn), uaddr.Port, nil
+	uc, ok := pc.(*net.UDPConn)
+	if !ok {
+		pc.Close()
+		return nil, 0, errors.New("woobeat: packet conn is not *net.UDPConn")
+	}
+	return uc, uaddr.Port, nil
 }
 
 func probeUDPOffload(c *net.UDPConn) (txOffload, rxOffload bool) {
@@ -490,7 +501,16 @@ type batchWriter interface {
 }
 
 func (b *linuxBind) getSendMessages() *[]ipv6.Message {
-	return b.msgsPool.Get().(*[]ipv6.Message)
+	msgs, ok := b.msgsPool.Get().(*[]ipv6.Message)
+	if !ok {
+		fresh := make([]ipv6.Message, conn.IdealBatchSize)
+		for i := range fresh {
+			fresh[i].Buffers = make(net.Buffers, 0, udpSegmentMaxDatagrams)
+			fresh[i].OOB = make([]byte, 0, stickyControlSize+gsoControlSize+overflowControlSize)
+		}
+		return &fresh
+	}
+	return msgs
 }
 
 // putSendMessages resets only the messages actually used by the caller.
@@ -523,7 +543,10 @@ func (b *linuxBind) putRxMessages(msgs *[]ipv6.Message) {
 
 func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overflow *rxOverflowTracker, bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 	statBindRxBatches.Add(1)
-	msgs := b.rxMsgsPool.Get().(*[]ipv6.Message)
+	msgs, ok := b.rxMsgsPool.Get().(*[]ipv6.Message)
+	if !ok {
+		return 0, errors.New("woobeat: rx msgs pool item is not *[]ipv6.Message")
+	}
 	for i := range bufs {
 		(*msgs)[i].Buffers[0] = bufs[i]
 		(*msgs)[i].OOB = (*msgs)[i].OOB[:cap((*msgs)[i].OOB)]
@@ -569,7 +592,10 @@ func (b *linuxBind) receiveIPWithOverflow(br batchReader, rxOffload bool, overfl
 		if sizes[i] == 0 {
 			continue
 		}
-		addrPort := msg.Addr.(*net.UDPAddr).AddrPort()
+		addrPort, addrOK := leaseUDPAddrPort(msg.Addr)
+		if !addrOK {
+			return 0, errors.New("woobeat: received packet has no UDP address")
+		}
 		ep := &arena[next]
 		next++
 		ep.AddrPort = addrPort
@@ -617,11 +643,16 @@ func connectUDPConn(sc syscall.RawConn, sa unix.Sockaddr) error {
 
 // disconnectUDPConn dissolves a connected UDP socket with connect(AF_UNSPEC).
 func disconnectUDPConn(sc syscall.RawConn) {
-	_ = sc.Control(func(fd uintptr) {
+	if err := sc.Control(func(fd uintptr) {
 		var sa unix.RawSockaddrAny
 		sa.Addr.Family = unix.AF_UNSPEC
-		_, _, _ = unix.Syscall(unix.SYS_CONNECT, fd, uintptr(unsafe.Pointer(&sa)), unsafe.Sizeof(sa.Addr))
-	})
+		_, _, errno := unix.Syscall(unix.SYS_CONNECT, fd, uintptr(unsafe.Pointer(&sa)), unsafe.Sizeof(sa.Addr))
+		if errno != 0 {
+			log.Printf("wg: disconnect UDP conn: %v", errno)
+		}
+	}); err != nil {
+		log.Printf("wg: disconnect UDP conn control: %v", err)
+	}
 }
 
 // ensureConnected4 connects the IPv4 UDP socket to target on first send so the
@@ -780,7 +811,10 @@ func (b *linuxBind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 		}
 	}
 	if !useConnected {
-		ua := b.udpAddrPool.Get().(*net.UDPAddr)
+		ua, ok := b.udpAddrPool.Get().(*net.UDPAddr)
+		if !ok {
+			ua = &net.UDPAddr{IP: make([]byte, 16)}
+		}
 		defer b.udpAddrPool.Put(ua)
 		if is6 {
 			as16 := ep.DstIP().As16()
@@ -1259,7 +1293,9 @@ func (rl *netlinkRouteListener) close() {
 		return
 	}
 	rl.closeOnce.Do(func() {
-		_, _ = unix.Write(rl.stopW, []byte{0})
+		if _, err := unix.Write(rl.stopW, []byte{0}); err != nil {
+			log.Printf("wg: route listener stop write: %v", err)
+		}
 		<-rl.done
 		unix.Close(rl.fd)
 		unix.Close(rl.stopR)

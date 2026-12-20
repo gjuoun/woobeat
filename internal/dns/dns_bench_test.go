@@ -306,7 +306,10 @@ func BenchmarkDNSForwardDoTReuse(b *testing.B) {
 			accepts.Add(1)
 			go func(c net.Conn) {
 				defer c.Close()
-				tc := c.(*tls.Conn)
+				tc, ok := c.(*tls.Conn)
+				if !ok {
+					return
+				}
 				if err := tc.Handshake(); err != nil {
 					return
 				}

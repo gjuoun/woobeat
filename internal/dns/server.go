@@ -307,8 +307,7 @@ func (s *Server) tryFastQueryParsed(req []byte, sc *queryScratch) ([]byte, parse
 	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
-		sf, _ := buildServFailInto(req, sc.replyBuf())
-		return sc.setReply(sf), parsedQuery{}, true
+		return sc.setReply(s.servFailInto(req, sc.replyBuf())), parsedQuery{}, true
 	}
 	pq := parsedQuery{qname: qname, qtype: qtype, qid: qid}
 	s.localMu.RLock()
@@ -329,7 +328,10 @@ func (s *Server) tryFastQueryParsed(req []byte, sc *queryScratch) ([]byte, parse
 }
 
 func (s *Server) dispatchUDP(req []byte, peer netip.AddrPort, pq parsedQuery) {
-	buf := s.udpReqPool.Get().(*[udpMaxPacket]byte)
+	buf, ok := s.udpReqPool.Get().(*[udpMaxPacket]byte)
+	if !ok {
+		buf = new([udpMaxPacket]byte)
+	}
 	n := copy(buf[:], req)
 	job := udpJob{buf: buf, n: n, peer: peer, pq: pq}
 	select {
@@ -433,8 +435,7 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
 		s.errCount.Add(1)
-		sf, _ := buildServFailInto(req, sc.replyBuf())
-		return sc.setReply(sf)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 	}
 	return s.handleParsedQueryBuf(req, network, sc, parsedQuery{qname: qname, qtype: qtype, qid: qid})
 }
@@ -470,8 +471,7 @@ func (s *Server) handleParsedQueryBuf(req []byte, network string, sc *queryScrat
 	}
 	if len(upstreams) == 0 {
 		s.errCount.Add(1)
-		sf, _ := buildServFailInto(req, sc.replyBuf())
-		return sc.setReply(sf)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 	}
 
 	var (
@@ -491,8 +491,7 @@ func (s *Server) handleParsedQueryBuf(req []byte, network string, sc *queryScrat
 	}
 	if lastErr != nil {
 		s.errCount.Add(1)
-		sf, _ := buildServFailInto(req, sc.replyBuf())
-		return sc.setReply(sf)
+		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 	}
 
 	// Parse answers once and share the result between the synchronous observer
@@ -521,8 +520,7 @@ func (s *Server) localZoneReplyInto(req []byte, qname, suffix string, records ma
 		reply, err := buildNXDomainInto(req, dst)
 		if err != nil {
 			s.errCount.Add(1)
-			sf, _ := buildServFailInto(req, dst)
-			return sf
+			return s.servFailInto(req, dst)
 		}
 		return reply
 	}
@@ -531,10 +529,17 @@ func (s *Server) localZoneReplyInto(req []byte, qname, suffix string, records ma
 	reply, err := buildAnswerInto(req, addr, 60, dst)
 	if err != nil {
 		s.errCount.Add(1)
-		sf, _ := buildServFailInto(req, dst)
-		return sf
+		return s.servFailInto(req, dst)
 	}
 	return reply
+}
+
+func (s *Server) servFailInto(req, dst []byte) []byte {
+	sf, err := buildServFailInto(req, dst)
+	if err != nil {
+		s.errCount.Add(1)
+	}
+	return sf
 }
 
 func clampTTL(sec uint32) time.Duration {

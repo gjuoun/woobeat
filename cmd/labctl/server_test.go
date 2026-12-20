@@ -28,12 +28,16 @@ func captureOutput(t *testing.T, fn func() int) (string, string, int) {
 	var outBuf, errBuf bytes.Buffer
 	outDone := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(&outBuf, rOut)
+		if _, err := io.Copy(&outBuf, rOut); err != nil {
+			t.Errorf("copy stdout: %v", err)
+		}
 		close(outDone)
 	}()
 	errDone := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(&errBuf, rErr)
+		if _, err := io.Copy(&errBuf, rErr); err != nil {
+			t.Errorf("copy stderr: %v", err)
+		}
 		close(errDone)
 	}()
 	os.Stdout, os.Stderr = wOut, wErr
