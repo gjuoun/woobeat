@@ -12,3 +12,4 @@ configs/*.yml
 
 # multi-process lock created while a local perf-race bench run is active
 experiments/perf-race-2026-12-16/.perf-race.lock
+node_modules/

@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "woobeat",
+      "devDependencies": {
+        "@gjuoun/domain-ts": "github:gjuoun/domain-ts",
+      },
+    },
+  },
+  "packages": {
+    "@gjuoun/domain-ts": ["@gjuoun/domain-ts@github:gjuoun/domain-ts#2526bd8", { "bin": { "domain-ts": "./dist/cli.js" } }, "gjuoun-domain-ts-2526bd8", "sha512-suBVcfRC6yZhnn1Gx35+oKX/K5+Q5Al33k6RkrQSgm6OuSiObBsRhORPZme4h+nZ6Iji9591tqxIPDKdZtf3ig=="],
+  }
+}

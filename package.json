@@ -1,0 +1,14 @@
+{
+  "name": "woobeat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "features:render": "bunx --bun domain-ts render --map docs/features/map.ts",
+    "features:check": "bunx --bun domain-ts check --map docs/features/map.ts",
+    "features:drift": "bunx --bun domain-ts drift --map docs/features/map.ts --repo .",
+    "features:query": "bunx --bun domain-ts query --map docs/features/map.ts"
+  },
+  "devDependencies": {
+    "@gjuoun/domain-ts": "github:gjuoun/domain-ts"
+  }
+}
