@@ -1,4 +1,4 @@
-package wg
+package routes
 
 import (
 	"fmt"
@@ -37,7 +37,7 @@ func NewRunner(out io.Writer) *Runner {
 	}
 }
 
-func (r *Runner) exec(name string, args ...string) error {
+func (r *Runner) Exec(name string, args ...string) error {
 	if r.Out != nil {
 		fmt.Fprintf(r.Out, "run: %s %s\n", name, strings.Join(args, " "))
 	}
@@ -50,7 +50,7 @@ func (r *Runner) exec(name string, args ...string) error {
 	return nil
 }
 
-func (r *Runner) execStdin(name string, stdin string, args ...string) error {
+func (r *Runner) ExecStdin(name string, stdin string, args ...string) error {
 	if r.Out != nil {
 		fmt.Fprintf(r.Out, "run: %s %s\n", name, strings.Join(args, " "))
 	}
@@ -76,10 +76,10 @@ func (r *Runner) SetAddress(iface string, addr netip.Prefix) error {
 	ip := addr.Addr()
 	if ip.Is4() {
 		a := ip.String()
-		return r.exec("ifconfig", iface, "inet", a, a, "netmask", netmaskHex(addr.Bits()), "up")
+		return r.Exec("ifconfig", iface, "inet", a, a, "netmask", netmaskHex(addr.Bits()), "up")
 	}
 	if ip.Is6() {
-		return r.exec("ifconfig", iface, "inet6", ifconfigIPv6Address(addr), "up")
+		return r.Exec("ifconfig", iface, "inet6", ifconfigIPv6Address(addr), "up")
 	}
 	return fmt.Errorf("interface address %s: unsupported address family", addr)
 }
@@ -93,11 +93,11 @@ func ifconfigIPv6Address(addr netip.Prefix) string {
 }
 
 func (r *Runner) AddRoute(iface string, prefix netip.Prefix) error {
-	return r.exec("route", routeArgs("add", iface, prefix)...)
+	return r.Exec("route", routeArgs("add", iface, prefix)...)
 }
 
 func (r *Runner) DeleteRoute(iface string, prefix netip.Prefix) error {
-	return r.exec("route", routeArgs("delete", "", prefix)...)
+	return r.Exec("route", routeArgs("delete", "", prefix)...)
 }
 
 func routeArgs(op, iface string, prefix netip.Prefix) []string {
@@ -123,7 +123,7 @@ func netmaskDotted(bits int) string {
 	return fmt.Sprintf("%d.%d.%d.%d", byte(m>>24), byte(m>>16), byte(m>>8), byte(m))
 }
 
-func isRouteExists(err error) bool {
+func IsRouteExists(err error) bool {
 	if err == nil {
 		return false
 	}

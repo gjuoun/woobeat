@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"woobeat/internal/config"
+	"woobeat/internal/wg/routes"
 )
 
 func newRouteLocalnetTestPolicy() *linuxPolicy {
 	return &linuxPolicy{
 		stopCh: make(chan struct{}),
-		runner: &Runner{Run: func(string, ...string) error { return nil }},
+		runner: &routes.Runner{Run: func(string, ...string) error { return nil }},
 	}
 }
 

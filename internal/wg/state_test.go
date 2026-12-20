@@ -1,6 +1,7 @@
 package wg
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,7 +10,27 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"woobeat/internal/wg/routes"
 )
+
+type recorder struct {
+	out  bytes.Buffer
+	cmds [][]string
+	err  error
+}
+
+func newRecorder() *recorder { return &recorder{} }
+
+func (r *recorder) runner() *routes.Runner {
+	return &routes.Runner{
+		Out: &r.out,
+		Run: func(name string, args ...string) error {
+			r.cmds = append(r.cmds, append([]string{name}, args...))
+			return r.err
+		},
+	}
+}
 
 func TestCleanupServerLeftovers(t *testing.T) {
 	rec := newRecorder()

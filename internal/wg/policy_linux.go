@@ -18,6 +18,7 @@ import (
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
 	"woobeat/internal/rules"
+	"woobeat/internal/wg/routes"
 )
 
 var cgroupRoot = "/sys/fs/cgroup"
@@ -75,7 +76,7 @@ type linuxPolicy struct {
 	domainSets        map[domainSetKey]domainSetFamilies
 	dnsCfg            *config.DNSConfig
 	dnsSrv            *dns.Server
-	runner            *Runner
+	runner            *routes.Runner
 	audit             io.Writer
 	ipRules           []IPRuleSpec
 	appCgroups        map[string]string
@@ -107,25 +108,25 @@ func policyNeedsIPv6(conf *config.Config) bool {
 	return false
 }
 
-func installPolicyRouteTables(runner *Runner, iface string, enableIPv6 bool) error {
+func installPolicyRouteTables(runner *routes.Runner, iface string, enableIPv6 bool) error {
 	table := strconv.Itoa(PolicyRouteTable)
-	if err := runner.exec("ip", "route", "replace", "default", "dev", iface, "table", table); err != nil {
+	if err := runner.Exec("ip", "route", "replace", "default", "dev", iface, "table", table); err != nil {
 		return fmt.Errorf("policy route table %d: %w", PolicyRouteTable, err)
 	}
 	if !enableIPv6 {
 		return nil
 	}
-	if err := runner.exec("ip", "-6", "route", "replace", "default", "dev", iface, "table", table); err != nil {
+	if err := runner.Exec("ip", "-6", "route", "replace", "default", "dev", iface, "table", table); err != nil {
 		_ = runner.FlushIPRouteTable(PolicyRouteTable)
 		return fmt.Errorf("policy ipv6 route table %d: %w", PolicyRouteTable, err)
 	}
 	return nil
 }
 
-func installPolicyIPRules(runner *Runner, specs []IPRuleSpec) ([]IPRuleSpec, error) {
+func installPolicyIPRules(runner *routes.Runner, specs []IPRuleSpec) ([]IPRuleSpec, error) {
 	installed := make([]IPRuleSpec, 0, len(specs))
 	for _, sp := range specs {
-		if err := runner.exec("ip", ipRuleArgs(sp, "add")...); err != nil {
+		if err := runner.Exec("ip", ipRuleArgs(sp, "add")...); err != nil {
 			return installed, fmt.Errorf("policy ip rule pref %d: %w", sp.Pref, err)
 		}
 		installed = append(installed, sp)
@@ -133,14 +134,14 @@ func installPolicyIPRules(runner *Runner, specs []IPRuleSpec) ([]IPRuleSpec, err
 	return installed, nil
 }
 
-func deletePolicyIPRule(runner *Runner, sp IPRuleSpec) {
+func deletePolicyIPRule(runner *routes.Runner, sp IPRuleSpec) {
 	if runner == nil {
 		return
 	}
-	_ = runner.exec("ip", ipRuleArgs(sp, "del")...)
+	_ = runner.Exec("ip", ipRuleArgs(sp, "del")...)
 }
 
-func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engine *rules.Engine, runner *Runner, audit io.Writer) (*linuxPolicy, error) {
+func startLinuxPolicy(iface string, tunIP netip.Addr, conf *config.Config, engine *rules.Engine, runner *routes.Runner, audit io.Writer) (*linuxPolicy, error) {
 	plan := engine.Plan()
 	lp := &linuxPolicy{
 		iface:      iface,
@@ -405,7 +406,7 @@ func (lp *linuxPolicy) onDNSResolve(_ string, ruleIdx int, dec rules.Decision, i
 	}
 	script := b.String()
 	if lp.runner != nil {
-		_ = lp.runner.execStdin("nft", script, "-f", "-")
+		_ = lp.runner.ExecStdin("nft", script, "-f", "-")
 		return
 	}
 	cmd := exec.Command("nft", "-f", "-")
@@ -477,13 +478,13 @@ func cleanupAppCgroupLeftovers() {
 	}
 }
 
-func cleanupPolicyLeftovers(runner *Runner, table int) {
+func cleanupPolicyLeftovers(runner *routes.Runner, table int) {
 	delArgs := NFTDeleteTableArgs()
-	_ = runner.exec(delArgs[0], delArgs[1:]...)
+	_ = runner.Exec(delArgs[0], delArgs[1:]...)
 	specs := BuildIPRuleSpecs(rules.CompiledPlan{FullTunnel: true}, true)
 	for i := len(specs) - 1; i >= 0; i-- {
 		sp := specs[i]
-		_ = runner.exec("ip", ipRuleArgs(sp, "del")...)
+		_ = runner.Exec("ip", ipRuleArgs(sp, "del")...)
 	}
 	if table == PolicyRouteTable {
 		_ = runner.FlushIPRouteTable(table)

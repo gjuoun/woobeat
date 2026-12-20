@@ -11,6 +11,7 @@ import (
 
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
+	"woobeat/internal/wg/routes"
 )
 
 func TestDarwinConfigureAddressesLoopV4AndV6(t *testing.T) {
@@ -119,7 +120,7 @@ func TestDarwinPolicyCloseDeletesV4AndV6AndToleratesGone(t *testing.T) {
 		t.Errorf("dynHost = %v, want nil after Close", dp.dynHost)
 	}
 
-	gone := &Runner{Run: func(string, ...string) error {
+	gone := &routes.Runner{Run: func(string, ...string) error {
 		return errors.New("route: writing to routing socket: Address not found")
 	}}
 	dp2 := &darwinPolicy{

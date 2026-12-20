@@ -1,4 +1,4 @@
-package wg
+package routes
 
 import (
 	"bytes"
@@ -129,10 +129,10 @@ func TestRouteCommandFailureIsReported(t *testing.T) {
 }
 
 func TestIsRouteExists(t *testing.T) {
-	if !isRouteExists(errors.New("route -n add ...: exit status 1: route: writing to routing socket: File exists")) {
+	if !IsRouteExists(errors.New("route -n add ...: exit status 1: route: writing to routing socket: File exists")) {
 		t.Error("isRouteExists(File exists) = false, want true")
 	}
-	if isRouteExists(errors.New("route: bad address")) {
+	if IsRouteExists(errors.New("route: bad address")) {
 		t.Error("isRouteExists(bad address) = true, want false")
 	}
 }
@@ -160,11 +160,11 @@ func TestMaskHelpers(t *testing.T) {
 
 func TestIsRouteExistsLinuxShape(t *testing.T) {
 	exists := errors.New("ip route add 10.191.0.0/24 dev woobeat: exit status 2: RTNETLINK answers: File exists")
-	if !isRouteExists(exists) {
+	if !IsRouteExists(exists) {
 		t.Errorf("isRouteExists(%q) = false, want true", exists)
 	}
 	other := errors.New("ip route add 10.191.0.0/24 dev woobeat: exit status 2: RTNETLINK answers: Network is unreachable")
-	if isRouteExists(other) {
+	if IsRouteExists(other) {
 		t.Errorf("isRouteExists(%q) = true, want false", other)
 	}
 }

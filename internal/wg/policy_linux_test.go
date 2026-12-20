@@ -13,6 +13,7 @@ import (
 
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
+	"woobeat/internal/wg/routes"
 )
 
 func TestAppCgroupNameSanitization(t *testing.T) {
@@ -34,7 +35,7 @@ func observerTestPolicy(eng *rules.Engine, captured *[]capturedStdinExec) *linux
 	return &linuxPolicy{
 		engine:     eng,
 		domainSets: buildDomainSetExistence(eng.Plan()),
-		runner: &Runner{
+		runner: &routes.Runner{
 			RunStdin: func(name string, stdin string, args ...string) error {
 				*captured = append(*captured, capturedStdinExec{name: name, stdin: stdin, args: append([]string(nil), args...)})
 				return nil
@@ -228,8 +229,8 @@ func TestScanProcCgroupsAssignsMatchingComm(t *testing.T) {
 	}
 }
 
-func recordRunner(cmds *[]string) *Runner {
-	return &Runner{Run: func(name string, args ...string) error {
+func recordRunner(cmds *[]string) *routes.Runner {
+	return &routes.Runner{Run: func(name string, args ...string) error {
 		*cmds = append(*cmds, name+" "+strings.Join(args, " "))
 		return nil
 	}}
