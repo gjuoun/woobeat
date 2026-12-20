@@ -370,7 +370,7 @@ leg_stop_srv() {
 
 suite_server_coord() {
   LEGS=(srv-base srv-cand aa-srv-base)
-  local rounds=$(round_count) n r
+  local rounds=$(round_count) n r lo
   local maxn=$(echo "$PEERS" | tr ',' '\n' | sort -n | tail -1)
   gen_peer_keys "$maxn"
   for n in $(echo "$PEERS" | tr ',' ' '); do
@@ -394,6 +394,8 @@ suite_server_coord() {
         dcsh 'pkill -INT -x labctl-cand 2>/dev/null || true'; sleep 0.5
         dcsh 'pkill -TERM -x labctl-cand 2>/dev/null || true'
         leg_stop_srv "$leg"
+        lo=$(container_leftovers | tr '\n' ';')
+        echo "leftovers_after_${leg}_r${r}=${lo:-clean}" >> "$RUN_DIR/cleanup.log"
         sleep "$COOLDOWN_SECS"
       done
     done
