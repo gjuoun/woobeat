@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// Base64 placeholder keys for the YAML tests.
 const (
 	yPriv = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 	yPeer = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw="
@@ -542,7 +541,6 @@ func TestParseYAMLCommandTimeout(t *testing.T) {
 	}
 }
 
-// withLookupIP swaps the resolver for the duration of one test.
 func withLookupIP(t *testing.T, fn func(context.Context, string) ([]netip.Addr, error)) {
 	t.Helper()
 	old := lookupIP
@@ -585,7 +583,6 @@ func TestAllowedIPsAliasMixed(t *testing.T) {
 }
 
 func TestAllowedIPsAliasExpandsEveryAddress(t *testing.T) {
-	// Two A records, one AAAA, one 4-in-6 — handed over out of order.
 	withLookupIP(t, stubLookup([]netip.Addr{
 		netip.MustParseAddr("fd00::1"),
 		netip.MustParseAddr("10.0.0.5"),
@@ -638,8 +635,6 @@ func TestAllowedIPsAliasUnresolved(t *testing.T) {
 }
 
 func TestAllowedIPsAliasLocalhost(t *testing.T) {
-	// The real resolver, /etc/hosts included. Only the IPv4 loopback prefix
-	// is asserted — the total count is machine-dependent.
 	src := "interface:\n  addresses: [10.191.0.2/24]\n  private-key: " + yPriv + "\npeers:\n  - public-key: " + yPeer + "\n    allowed-ips: [10.191.0.0/24, localhost]\n"
 	cfg := mustParseYAML(t, src)
 	p := cfg.Peers[0]

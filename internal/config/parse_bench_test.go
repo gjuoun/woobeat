@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// BenchmarkConfigParse measures YAML config parsing. Note for the perf
-// report: ParseYAML runs once at `labctl up` startup (cold path); it is not
-// in any per-packet or per-request hot path.
 func BenchmarkConfigParse(b *testing.B) {
 	src := "interface:\n" +
 		"  addresses: [10.191.0.2/24]\n" +

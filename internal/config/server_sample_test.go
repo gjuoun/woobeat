@@ -2,9 +2,6 @@ package config
 
 import "testing"
 
-// TestServerSampleParsesAsServer parses the shipped server sample and
-// pins the server-mode shape: mode, a fixed listen port, the kernel
-// carrier, the egress section, and passive (endpoint-less) peers.
 func TestServerSampleParsesAsServer(t *testing.T) {
 	cfg, err := LoadFile("../../configs/server.yaml.example")
 	if err != nil {

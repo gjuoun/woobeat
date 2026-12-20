@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// TestServerExampleCoordBlockParses uncomments the coord-example block in
-// configs/server.yaml.example (between the coord-example markers) the way a
-// user would and asserts the result parses with the coord fields in their
-// documented places: public-endpoint/pool under server:, the rest under
-// server.coord:.
 func TestServerExampleCoordBlockParses(t *testing.T) {
 	data, err := os.ReadFile("../../configs/server.yaml.example")
 	if err != nil {
@@ -72,8 +67,6 @@ func TestServerExampleCoordBlockParses(t *testing.T) {
 	}
 }
 
-// TestCoordinatorExampleParses parses the shipped coordinator client sample
-// as-is and pins its documented fields.
 func TestCoordinatorExampleParses(t *testing.T) {
 	cfg, err := LoadFile("../../configs/coordinator.yaml.example")
 	if err != nil {
@@ -100,9 +93,6 @@ func TestCoordinatorExampleParses(t *testing.T) {
 	}
 }
 
-// TestParseYAMLServerCoordIPv6Pool is a constructed full server config with
-// server.coord plus an IPv6 server.pool: pool is a server: key and accepts a
-// single-family IPv6 CIDR.
 func TestParseYAMLServerCoordIPv6Pool(t *testing.T) {
 	src := strings.Replace(serverCoordYAML("192.168.1.10:8443", ""), "pool: 10.191.0.0/24", "pool: fd00:191::/64", 1)
 	cfg := mustParseYAML(t, src)

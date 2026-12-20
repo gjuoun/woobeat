@@ -504,7 +504,6 @@ func TestParseYAMLEndpointOptInRejectsNonBool(t *testing.T) {
 }
 
 func TestParseYAMLServerCoordAdminTokenFile(t *testing.T) {
-	// Default: empty (admin endpoints disabled).
 	cfg := mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", ""))
 	if cfg.Server == nil || cfg.Server.Coord == nil {
 		t.Fatal("Server.Coord = nil")
@@ -513,7 +512,6 @@ func TestParseYAMLServerCoordAdminTokenFile(t *testing.T) {
 		t.Errorf("AdminTokenFile = %q, want empty by default", cfg.Server.Coord.AdminTokenFile)
 	}
 
-	// Explicit path.
 	cfg = mustParseYAML(t, serverCoordYAML("192.168.1.10:8443", "    admin-token-file: /etc/woobeat/admin.token\n"))
 	if cfg.Server.Coord.AdminTokenFile != "/etc/woobeat/admin.token" {
 		t.Errorf("AdminTokenFile = %q, want /etc/woobeat/admin.token", cfg.Server.Coord.AdminTokenFile)
