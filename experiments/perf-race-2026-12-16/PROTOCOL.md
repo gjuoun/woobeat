@@ -78,7 +78,7 @@ native and rules-off legs must show no pre-seeded rules (else EVIDENCE-INCOMPLET
 | G-KERNEL-95 | same-round koff/knat TCP MiB/s >= 95.0 per primary cell |
 | G-RULES-5 | same-round (koff - konN)/koff <= 5.0, rules 10/100, 1420 & 8920 |
 | G-USERS-95 | same-round wu/knat >= 95.0 @1420, latin-square only |
-| G-USERS-JUMBO-95 | same-round wu/knat >= 95.0 @8920, **independent verdict**; current baseline 34.54% = FAIL; never averaged with 1420, never masked by kernel results |
+| G-USERS-JUMBO-95 | same-round wu/knat >= 95.0 @8920, **independent verdict**; current baseline 67.16% = FAIL (run 20261220T032228Z-Juns-MacBook-Pro-2); never averaged with 1420, never masked by kernel results |
 | G-AA | candidate delta must exceed max(|AA|,1%) else INCONCLUSIVE |
 | REF-473 | 473.27 MiB/s = REFERENCE_ONLY, never a gate |
 | L4-QPS | cand/base qps >= 1.05 AND > AA floor AND p95 regress <= 5% |
