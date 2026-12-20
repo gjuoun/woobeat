@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"woobeat/internal/config"
@@ -57,8 +58,14 @@ type connPoolKey struct {
 }
 
 type plainConnPool struct {
-	mu   sync.Mutex
-	idle map[connPoolKey][]net.Conn
+	mu           sync.Mutex
+	idle         map[connPoolKey][]net.Conn
+	getHit       atomic.Uint64
+	getMiss      atomic.Uint64
+	reuseRetry   atomic.Uint64
+	reuseTimeout atomic.Uint64
+	putCount     atomic.Uint64
+	putOverflow  atomic.Uint64
 }
 
 func (p *plainConnPool) get(key connPoolKey) net.Conn {
@@ -67,11 +74,13 @@ func (p *plainConnPool) get(key connPoolKey) net.Conn {
 	list := p.idle[key]
 	n := len(list)
 	if n == 0 {
+		p.getMiss.Add(1)
 		return nil
 	}
 	c := list[n-1]
 	list[n-1] = nil
 	p.idle[key] = list[:n-1]
+	p.getHit.Add(1)
 	return c
 }
 
@@ -83,11 +92,13 @@ func (p *plainConnPool) put(key connPoolKey, c net.Conn) {
 	list := p.idle[key]
 	if len(list) >= maxIdlePlainConns {
 		p.mu.Unlock()
+		p.putOverflow.Add(1)
 		_ = c.Close()
 		return
 	}
 	p.idle[key] = append(list, c)
 	p.mu.Unlock()
+	p.putCount.Add(1)
 }
 
 func (p *plainConnPool) closeAll() {
@@ -150,8 +161,10 @@ func forwardPlainPooled(pool *plainConnPool, timeout time.Duration, req []byte, 
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
+		pool.reuseTimeout.Add(1)
 		return nil, err
 	}
+	pool.reuseRetry.Add(1)
 	conn, err = dialPlain(timeout, network, addr, mark)
 	if err != nil {
 		return nil, err

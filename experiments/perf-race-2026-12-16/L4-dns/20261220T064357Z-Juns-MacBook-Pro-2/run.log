@@ -1,0 +1,24 @@
+06:43:58 building candidate from /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t6-tcpmiss
+06:44:00 building baseline from /tmp/jun/m5-t1-grid/base-pre-m4
+06:44:00 binaries: cand=0fcf59e21dd73dcb9d930a334c3e1012c6528044c85c9e1b44796a46e3f32eda base=b6848ae29f196b983569e34c03d035eee1ab835690237d63720becbe05831445
+06:44:10 cell tcp-hit-r0 round 1 order: dns-base dns-cand aa-dns-base 
+06:45:10 cell tcp-hit-r0 round 2 order: dns-cand aa-dns-base dns-base 
+06:46:09 cell tcp-hit-r0 round 3 order: aa-dns-base dns-base dns-cand 
+06:47:08 cell tcp-hit-r10 round 1 order: dns-base dns-cand aa-dns-base 
+06:48:09 cell tcp-hit-r10 round 2 order: dns-cand aa-dns-base dns-base 
+06:49:09 cell tcp-hit-r10 round 3 order: aa-dns-base dns-base dns-cand 
+06:50:10 cell tcp-hit-r100 round 1 order: dns-base dns-cand aa-dns-base 
+06:51:09 cell tcp-hit-r100 round 2 order: dns-cand aa-dns-base dns-base 
+06:52:09 cell tcp-hit-r100 round 3 order: aa-dns-base dns-base dns-cand 
+06:53:09 cell tcp-miss-r0 round 1 order: dns-base dns-cand aa-dns-base 
+06:54:07 cell tcp-miss-r0 round 2 order: dns-cand aa-dns-base dns-base 
+06:55:07 cell tcp-miss-r0 round 3 order: aa-dns-base dns-base dns-cand 
+06:56:06 cell tcp-miss-r10 round 1 order: dns-base dns-cand aa-dns-base 
+06:57:04 cell tcp-miss-r10 round 2 order: dns-cand aa-dns-base dns-base 
+06:58:00 cell tcp-miss-r10 round 3 order: aa-dns-base dns-base dns-cand 
+06:58:57 cell tcp-miss-r100 round 1 order: dns-base dns-cand aa-dns-base 
+06:59:54 cell tcp-miss-r100 round 2 order: dns-cand aa-dns-base dns-base 
+07:00:50 cell tcp-miss-r100 round 3 order: aa-dns-base dns-base dns-cand 
+=== cleanup (rc=143) ===
+CLEANUP=ok container removed
+loadavg_post={ 5.21 5.19 4.41 }

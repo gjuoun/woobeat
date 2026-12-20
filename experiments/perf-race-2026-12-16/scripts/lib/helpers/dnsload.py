@@ -42,7 +42,7 @@ def recv_exact(sock, n):
         buf += chunk
     return buf
 
-def serve(addr, port, stats_file=None):
+def serve(addr, port, stats_file=None, tcp_single=False):
     us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     us.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     us.bind((addr, port))
@@ -95,14 +95,16 @@ def serve(addr, port, stats_file=None):
     def tcp_one(c, src):
         try:
             c.settimeout(5)
-            hdr = recv_exact(c, 2)
-            if len(hdr) < 2: return
-            n = struct.unpack(">H", hdr)[0]
-            data = recv_exact(c, n)
-            if len(data) < n: return
-            bump(src, "tcp")
-            resp = build_response(data)
-            c.sendall(struct.pack(">H", len(resp)) + resp)
+            while True:
+                hdr = recv_exact(c, 2)
+                if len(hdr) < 2: return
+                n = struct.unpack(">H", hdr)[0]
+                data = recv_exact(c, n)
+                if len(data) < n: return
+                bump(src, "tcp")
+                resp = build_response(data)
+                c.sendall(struct.pack(">H", len(resp)) + resp)
+                if tcp_single: return
         except Exception:
             pass
         finally:
@@ -266,9 +268,10 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--tcp-keepalive", action="store_true")
     ap.add_argument("--stats-file", default=None)
+    ap.add_argument("--tcp-single", action="store_true")
     a = ap.parse_args()
     proto = a.proto or ("tcp" if a.tcp_keepalive else "udp")
-    if a.serve: serve(a.addr, a.port, a.stats_file)
+    if a.serve: serve(a.addr, a.port, a.stats_file, tcp_single=a.tcp_single)
     elif a.probe: sys.exit(0 if probe(a.server, a.port) else 1)
     else: load(a.server, a.port, proto, a.mode, a.duration, a.qps,
                saturate=a.saturate, workers=a.workers, tcp_keepalive=a.tcp_keepalive)

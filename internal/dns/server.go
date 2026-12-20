@@ -2,11 +2,13 @@ package dns
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,10 +42,16 @@ type Options struct {
 }
 
 type Stats struct {
-	TunnelQueries uint64
-	DirectQueries uint64
-	CacheHits     uint64
-	Errors        uint64
+	TunnelQueries         uint64
+	DirectQueries         uint64
+	CacheHits             uint64
+	Errors                uint64
+	PoolGetHit            uint64
+	PoolGetMiss           uint64
+	PoolReuseRetry        uint64
+	PoolReuseRetryTimeout uint64
+	PoolPut               uint64
+	PoolPutOverflow       uint64
 }
 
 const (
@@ -101,6 +109,7 @@ type Server struct {
 	localRecords map[string]netip.Addr
 
 	cache    map[cacheKey]*cacheEntry
+	cacheLRU *cacheList
 	cacheMu  sync.RWMutex
 	cacheSeq atomic.Uint64
 	nowFn    func() time.Time
@@ -127,6 +136,21 @@ type Server struct {
 
 	closeOnce sync.Once
 	wg        sync.WaitGroup
+
+	statsFile string
+}
+
+type statsFileSnapshot struct {
+	TunnelQueries         uint64 `json:"tunnelQueries"`
+	DirectQueries         uint64 `json:"directQueries"`
+	CacheHits             uint64 `json:"cacheHits"`
+	Errors                uint64 `json:"errors"`
+	PoolGetHit            uint64 `json:"poolGetHit"`
+	PoolGetMiss           uint64 `json:"poolGetMiss"`
+	PoolReuseRetry        uint64 `json:"poolReuseRetry"`
+	PoolReuseRetryTimeout uint64 `json:"poolReuseRetryTimeout"`
+	PoolPut               uint64 `json:"poolPut"`
+	PoolPutOverflow       uint64 `json:"poolPutOverflow"`
 }
 
 func NewServer(opts Options) (*Server, error) {
@@ -179,6 +203,7 @@ func NewServer(opts Options) (*Server, error) {
 		tcpLn:        tcpLn,
 		udpJobs:      make(chan udpJob, udpQueueSize),
 		stopCh:       make(chan struct{}),
+		statsFile:    os.Getenv("WOOBEAT_DNS_STATS_FILE"),
 	}
 	s.udpReqPool.New = func() any { return new([udpMaxPacket]byte) }
 	s.wg.Add(2 + udpWorkerCount)
@@ -212,10 +237,16 @@ func (s *Server) UpdateLocalRecords(records map[string]netip.Addr, suffix string
 
 func (s *Server) Stats() Stats {
 	return Stats{
-		TunnelQueries: s.tunnelQueries.Load(),
-		DirectQueries: s.directQueries.Load(),
-		CacheHits:     s.cacheHits.Load(),
-		Errors:        s.errCount.Load(),
+		TunnelQueries:         s.tunnelQueries.Load(),
+		DirectQueries:         s.directQueries.Load(),
+		CacheHits:             s.cacheHits.Load(),
+		Errors:                s.errCount.Load(),
+		PoolGetHit:            s.plainPool.getHit.Load(),
+		PoolGetMiss:           s.plainPool.getMiss.Load(),
+		PoolReuseRetry:        s.plainPool.reuseRetry.Load(),
+		PoolReuseRetryTimeout: s.plainPool.reuseTimeout.Load(),
+		PoolPut:               s.plainPool.putCount.Load(),
+		PoolPutOverflow:       s.plainPool.putOverflow.Load(),
 	}
 }
 
@@ -229,6 +260,7 @@ func (s *Server) Close() error {
 		s.closeDotConns()
 		s.closeDoHTransports()
 		s.plainPool.closeAll()
+		s.writeStatsFile()
 		if err1 != nil {
 			err = err1
 		} else {
@@ -236,6 +268,23 @@ func (s *Server) Close() error {
 		}
 	})
 	return err
+}
+
+func (s *Server) writeStatsFile() {
+	if s.statsFile == "" {
+		return
+	}
+	data, err := json.Marshal(statsFileSnapshot(s.Stats()))
+	if err != nil {
+		return
+	}
+	tmp := s.statsFile + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, s.statsFile); err != nil {
+		return
+	}
 }
 
 func (s *Server) serveUDP() {
