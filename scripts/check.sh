@@ -14,8 +14,8 @@ if ! command -v golangci-lint >/dev/null 2>&1; then
 fi
 golangci-lint fmt --diff cmd internal experiments
 
-echo "== nocomments (advisory) =="
-go run woobeat/scripts/nocomments --warn
+echo "== nocomments (gate) =="
+go run woobeat/scripts/nocomments
 
 echo "== go vet (host) =="
 go vet ./...

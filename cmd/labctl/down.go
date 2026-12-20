@@ -9,21 +9,8 @@ import (
 	"woobeat/internal/wg"
 )
 
-// downSignalTimeout bounds how long down waits for a live up/srv process
-// to exit after SIGTERM before falling back to leftover cleanup. It is a
-// var so tests can shrink it.
 var downSignalTimeout = 10 * time.Second
 
-// cmdDown tears down the tunnels recorded in the client and server state
-// files. It is idempotent: a missing state file is not an error, and when
-// neither state file exists it reports already cleaned and exits 0. A live
-// up/srv process is asked to shut down via SIGTERM (its Close path removes
-// its own artifacts); afterwards, and whenever no process is alive, down
-// removes leftovers from the state files alone (interface, connected
-// routes, policy route table and fwmark ip rules, nft tables, woobeat-app
-// cgroups, and the recorded ip_forward original for the server) and
-// deletes the state files. Client and server states are handled
-// independently: either may be missing.
 func cmdDown(args []string) int {
 	if len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "labctl: down takes no arguments, got %v\n", args)
@@ -50,11 +37,6 @@ func cmdDown(args []string) int {
 	}
 
 	status := 0
-	// A live process owns its interface/policy, so the clean teardown is
-	// its signal handler: ask it to shut down and wait for it to exit.
-	// Leftover cleanup below still runs afterwards; every artifact it
-	// removes a second time is already-gone tolerant, and it also removes
-	// the state file if the process exited with a Close error.
 	clientSignaled := false
 	if clientFound && clientState.PID > 0 && processAlive(clientState.PID) {
 		clientSignaled = signalAndWait(clientState.PID)
@@ -96,8 +78,6 @@ func cmdDown(args []string) int {
 	return status
 }
 
-// loadDownState loads one state file for down. A missing file reports
-// found=false (not an error); any other load failure is an error.
 func loadDownState(kind string, load func() (wg.State, error)) (wg.State, bool, error) {
 	state, err := load()
 	if err == nil {
@@ -109,9 +89,6 @@ func loadDownState(kind string, load func() (wg.State, error)) (wg.State, bool, 
 	return wg.State{}, false, fmt.Errorf("%s state: %w", kind, err)
 }
 
-// signalAndWait sends SIGTERM to pid and waits up to downSignalTimeout
-// for it to exit. It reports whether the process exited; on timeout the
-// caller falls back to leftover cleanup anyway.
 func signalAndWait(pid int) bool {
 	if err := terminateProcess(pid); err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: down: signal %d: %v\n", pid, err)

@@ -80,7 +80,6 @@ func TestFormatStatusUnknowns(t *testing.T) {
 		{
 			Label: "client",
 			State: wg.State{Interface: "woobeat0", Carrier: "kernel"},
-			// No live read, no peer error and no peers yet, PID unset.
 		},
 		{
 			Label:   "server",

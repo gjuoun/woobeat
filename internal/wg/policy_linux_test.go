@@ -24,16 +24,12 @@ func TestAppCgroupNameSanitization(t *testing.T) {
 	}
 }
 
-// capturedStdinExec is one Runner.execStdin invocation recorded by a fake.
 type capturedStdinExec struct {
 	name  string
 	stdin string
 	args  []string
 }
 
-// observerTestPolicy builds a linuxPolicy whose observer decisions land in
-// a fake stdin-capable Runner, with the domain-set existence cache derived
-// from eng's plan exactly as startLinuxPolicy does.
 func observerTestPolicy(eng *rules.Engine, captured *[]capturedStdinExec) *linuxPolicy {
 	return &linuxPolicy{
 		engine:     eng,
@@ -73,7 +69,6 @@ func TestOnDNSResolveIPv6FakeCommander(t *testing.T) {
 	if strings.Contains(call.stdin, "::ffff:") {
 		t.Errorf("4in6 address reached nft un-unmapped:\n%s", call.stdin)
 	}
-	// Unmatched domain (ruleIdx -1 from decideRoute): observer stays silent.
 	recorded = nil
 	lp.onDNSResolve("unrelated.example.com", -1, rules.Route, []netip.Addr{
 		netip.MustParseAddr("2606:4700:4700::1111"),
@@ -88,7 +83,6 @@ func TestOnDNSResolveBatchingFamilies(t *testing.T) {
 	var recorded []capturedStdinExec
 	lp := observerTestPolicy(&eng, &recorded)
 
-	// v4-only answer: one exec carrying only the v4 statement.
 	lp.onDNSResolve("api.example.com", 0, rules.Route, []netip.Addr{
 		netip.MustParseAddr("203.0.113.7"),
 	}, time.Minute)
@@ -102,10 +96,6 @@ func TestOnDNSResolveBatchingFamilies(t *testing.T) {
 		t.Errorf("v4-only stdin leaked a v6 statement:\n%s", recorded[0].stdin)
 	}
 
-	// Rule without a v6 twin set: the v6 statement is gated out (a missing
-	// set would fail the whole single-transaction batch), v4 still emits.
-	// renderNFTPolicy currently emits both twins for every domain rule, so
-	// this cache shape is constructed directly to pin the gating behavior.
 	recorded = nil
 	lp.domainSets[domainSetKey{ruleIdx: 0, action: config.ActionTunnel}] = domainSetFamilies{v4: true, v6: false}
 	lp.onDNSResolve("api.example.com", 0, rules.Route, []netip.Addr{
@@ -122,8 +112,6 @@ func TestOnDNSResolveBatchingFamilies(t *testing.T) {
 		t.Errorf("no-v6-twin stdin emitted missing v6 set:\n%s", recorded[0].stdin)
 	}
 
-	// Direct rule (index 1 in ipv6TestSrc): action derives from the
-	// decision, landing in the _direct sets in one exec.
 	recorded = nil
 	lp2 := observerTestPolicy(&eng, &recorded)
 	lp2.onDNSResolve("corp.example.com", 1, rules.Direct, []netip.Addr{
@@ -143,8 +131,6 @@ func TestOnDNSResolveBatchingFamilies(t *testing.T) {
 	}
 }
 
-// fakeProc builds a minimal procfs fixture: a loadavg file whose 5th field
-// is lastPID, plus one directory per pid holding a comm file.
 func fakeProc(t *testing.T, lastPID int64, comms map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
@@ -172,7 +158,6 @@ func TestProcLastPID(t *testing.T) {
 	if got := procLastPID(); got != 4242 {
 		t.Fatalf("procLastPID = %d, want 4242", got)
 	}
-	// Missing loadavg must read as -1 so the watcher falls back to scanning.
 	if err := os.Remove(filepath.Join(root, "loadavg")); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +178,6 @@ func TestProcWatchStateSkipsStablePID(t *testing.T) {
 			t.Fatalf("tick %d triggered scan with unchanged last_pid", i)
 		}
 	}
-	// Cap reached: next tick forces a rescan even though last_pid is stable.
 	if !st.tick() {
 		t.Fatal("tick after idle cap did not force rescan")
 	}
@@ -215,7 +199,6 @@ func TestProcWatchStateScansOnPIDChange(t *testing.T) {
 	if st.lastPID != 5000 {
 		t.Fatalf("state lastPID = %d, want 5000", st.lastPID)
 	}
-	// Unreadable loadavg -> scan.
 	if err := os.Remove(filepath.Join(root, "loadavg")); err != nil {
 		t.Fatal(err)
 	}

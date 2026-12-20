@@ -12,8 +12,6 @@ import (
 
 const testKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 
-// captureOutput runs fn with stdout and stderr redirected to pipes and returns
-// what it printed plus its exit code.
 func captureOutput(t *testing.T, fn func() int) (string, string, int) {
 	t.Helper()
 	oldOut, oldErr := os.Stdout, os.Stderr

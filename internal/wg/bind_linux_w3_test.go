@@ -97,7 +97,6 @@ func TestConnected6LoopbackSendReceiveFallbackAndClose(t *testing.T) {
 		t.Fatalf("ParseEndpoint target1: %v", err)
 	}
 
-	// Connected v6 send: different payload sizes avoid equal-tail GSO sentinel.
 	p1 := make([]byte, 128)
 	p2 := make([]byte, 127)
 	copy(p1, "connected6-1")
@@ -120,7 +119,6 @@ func TestConnected6LoopbackSendReceiveFallbackAndClose(t *testing.T) {
 		t.Fatalf("connectDisabled=%v connectDisabled6=%v, want false/false", st.connectDisabled, st.connectDisabled6)
 	}
 
-	// Reply from srv1 exercises receive on the connected v6 socket.
 	epCli, err := srv1.ParseEndpoint(netip.AddrPortFrom(loopback, cliPort).String())
 	if err != nil {
 		t.Fatalf("ParseEndpoint cli: %v", err)
@@ -133,8 +131,6 @@ func TestConnected6LoopbackSendReceiveFallbackAndClose(t *testing.T) {
 		t.Fatalf("cli received %d from connected6 peer, want 1", got)
 	}
 
-	// Destination change must AF_UNSPEC-disconnect and permanently fall back
-	// for IPv6 while leaving IPv4 connect state untouched.
 	target2 := netip.AddrPortFrom(loopback, srv2Port)
 	ep2, err := cli.ParseEndpoint(target2.String())
 	if err != nil {
@@ -161,7 +157,6 @@ func TestConnected6LoopbackSendReceiveFallbackAndClose(t *testing.T) {
 		t.Fatalf("connected4 = %v, want invalid", st.connected4)
 	}
 
-	// Subsequent send keeps working on the unconnected fallback path.
 	r2b := w3ReadN(srv2V6, 1)
 	if err := cli.Send([][]byte{p2}, ep2); err != nil {
 		t.Fatalf("Send to srv2 via fallback: %v", err)
@@ -273,7 +268,7 @@ func TestUnregisterEndpointSelectiveClear(t *testing.T) {
 	w3ArmEP(ep6, p6)
 
 	b.UnregisterEndpoint(ep2)
-	b.UnregisterEndpoint(ep2) // idempotent
+	b.UnregisterEndpoint(ep2)
 	b.UnregisterEndpoint(nil)
 	b.UnregisterEndpoint(&linuxEndpoint{AddrPort: netip.MustParseAddrPort("198.51.100.1:1")})
 
@@ -288,8 +283,6 @@ func TestUnregisterEndpointSelectiveClear(t *testing.T) {
 		t.Fatalf("unregistered ep2 SrcIP = %v after clear, want preserved %v", got, src4)
 	}
 
-	// Address-based fallback removes a peer endpoint represented by a foreign
-	// conn.Endpoint implementation (e.g. UAPI endpoint string bridge).
 	ep3 := w3MustParseEndpoint(t, b, "198.51.100.3:51820")
 	w3ArmEP(ep3, p4)
 	b.UnregisterEndpoint(w3FakeEndpoint{dst: "198.51.100.3:51820"})
@@ -530,7 +523,7 @@ func TestNetlinkBufferSrcClearScope(t *testing.T) {
 	badAttrLen := make([]byte, unix.SizeofRtAttr)
 	badAttr := (*unix.RtAttr)(unsafe.Pointer(&badAttrLen[0]))
 	badAttr.Type = unix.RTA_DST
-	badAttr.Len = 8 // claims payload but buffer only has header
+	badAttr.Len = 8
 
 	tinyAttrLen := make([]byte, unix.SizeofRtAttr)
 	tinyAttr := (*unix.RtAttr)(unsafe.Pointer(&tinyAttrLen[0]))

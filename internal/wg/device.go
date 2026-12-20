@@ -1,4 +1,3 @@
-// Package wg embeds wireguard-go: one Device per TUN interface.
 package wg
 
 import (
@@ -17,20 +16,13 @@ import (
 	"woobeat/internal/config"
 )
 
-// Device is an embedded wireguard-go device bound to a TUN interface.
 type Device struct {
 	conf *config.Config
 	tun  tun.Device
 	dev  *device.Device
-	// bind retains the newBind handle passed to device.NewDevice (the
-	// concrete *linuxBind on Linux) so carrier observability can reach
-	// bind-side getters such as RXQueueOverflows.
 	bind conn.Bind
 }
 
-// New builds the device and applies conf to it. The TUN interface itself is
-// created by the caller (see internal/wg/tun_*.go), which keeps this
-// constructor usable from tests with an in-memory TUN.
 func New(conf *config.Config, tdev tun.Device) (*Device, error) {
 	bind := newBind(conf)
 	dev := device.NewDevice(tdev, bind, device.NewLogger(device.LogLevelError, "wg: "))
@@ -41,19 +33,12 @@ func New(conf *config.Config, tdev tun.Device) (*Device, error) {
 	return &Device{conf: conf, tun: tdev, dev: dev, bind: bind}, nil
 }
 
-// Up starts the device: bind opens and peers begin handshaking.
 func (d *Device) Up() error { return d.dev.Up() }
 
-// Down stops the device without closing it.
 func (d *Device) Down() error { return d.dev.Down() }
 
-// Close releases the device goroutines and the bind.
 func (d *Device) Close() { d.dev.Close() }
 
-// RXQueueOverflows reports how many datagrams the kernel dropped because the
-// bind's receive queue was full (SO_RXQ_OVFL). On Linux the retained bind is a
-// *linuxBind, so its RXQueueOverflows getter is surfaced unchanged; binds or
-// platforms without overflow telemetry (e.g. the darwin default bind) return 0.
 func (d *Device) RXQueueOverflows() uint64 {
 	if d == nil {
 		return 0
@@ -65,20 +50,12 @@ func (d *Device) RXQueueOverflows() uint64 {
 	return b.RXQueueOverflows()
 }
 
-// IpcGet returns the wireguard-go UAPI state dump (peer handshake counters,
-// transfer totals, allowed IPs).
 func (d *Device) IpcGet() (string, error) { return d.dev.IpcGet() }
 
-// IpcSet applies one UAPI "set" operation to the running device.
 func (d *Device) IpcSet(uapi string) error { return d.dev.IpcSet(uapi) }
 
-// Key returns the device private key.
 func (d *Device) Key() config.Key { return d.conf.PrivateKey }
 
-// uapiBuilder renders wireguard-go UAPI text into a single byte buffer.
-// Pre-sizing and appending hex/int/prefix text directly avoids the per-line
-// temporary strings of strings.Builder + hex.EncodeToString + strconv.Itoa +
-// prefix.String, and ranging PrefixList keeps the config type's clone-free path.
 type uapiBuilder struct {
 	buf []byte
 }
@@ -86,7 +63,7 @@ type uapiBuilder struct {
 func newUAPIBuilder(conf *config.Config) *uapiBuilder {
 	n := 256
 	for _, p := range conf.Peers {
-		n += 96 // public_key + replace_allowed_ips
+		n += 96
 		if p.PresharedKey != nil {
 			n += 80
 		}
@@ -148,13 +125,8 @@ func (b *uapiBuilder) prefix(k string, p netip.Prefix) {
 	b.buf = append(b.buf, '\n')
 }
 
-// String returns the accumulated UAPI text.
 func (b *uapiBuilder) String() string { return string(b.buf) }
 
-// UAPIFromConfig renders conf as the UAPI text IpcSet consumes.
-//
-// wireguard-go's IpcSet expects the kernel UAPI dialect, where keys are hex: the
-// base64 keys in the YAML config have to be decoded first.
 func UAPIFromConfig(conf *config.Config) string {
 	b := newUAPIBuilder(conf)
 	b.key("private_key", conf.PrivateKey)
@@ -181,8 +153,6 @@ func UAPIFromConfig(conf *config.Config) string {
 	return b.String()
 }
 
-// parseListenPort extracts the live listen_port from a wireguard-go IpcGet
-// dump. Missing, malformed, out-of-range, or zero values yield 0 (unknown).
 func parseListenPort(get string) int {
 	for _, line := range strings.Split(get, "\n") {
 		k, v, ok := strings.Cut(line, "=")
@@ -198,19 +168,6 @@ func parseListenPort(get string) int {
 	return 0
 }
 
-// uapiPeerUpdates renders the incremental wireguard-go UAPI text for changing
-// the peer set from existingHex to peers. It mirrors UAPIFromConfig's hex key
-// encoding, but omits device-level lines (private_key/listen_port) and peer
-// keepalive state. A peer with a non-zero Endpoint gets an endpoint line in
-// the same format as UAPIFromConfig; a zero Endpoint emits no line, leaving
-// any existing endpoint untouched (the same zero-endpoint semantics as the
-// initial config). Existing keys absent from peers are removed first; every
-// desired peer gets its allowed-ips replaced atomically.
-//
-// Precondition: the device must already have been configured and brought Up
-// (so private_key/listen_port live in the device). wireguard-go's IpcSet
-// accepts peer-only updates in that state; adding a brand-new peer still works
-// because creation only needs the public_key line plus its peer attributes.
 func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
 	n := 128
 	for _, old := range existingHex {
@@ -254,8 +211,6 @@ func uapiPeerUpdates(existingHex []string, peers []config.Peer) string {
 	return b.String()
 }
 
-// DerivePublicKey returns the curve25519 public key for sk, base64 encoded the
-// way the config format writes keys.
 func DerivePublicKey(sk config.Key) (config.Key, error) {
 	pub, err := curve25519.X25519(sk.Bytes(), curve25519.Basepoint)
 	if err != nil {
@@ -268,8 +223,6 @@ func DerivePublicKey(sk config.Key) (config.Key, error) {
 	return out, nil
 }
 
-// AllowedIPs returns the union of every peer's AllowedIPs, i.e. the destination
-// CIDRs that must go through the tunnel.
 func AllowedIPs(conf *config.Config) []netip.Prefix {
 	n := 0
 	for _, p := range conf.Peers {

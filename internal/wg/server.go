@@ -15,17 +15,12 @@ import (
 	"woobeat/internal/dns"
 )
 
-// ErrUnsupportedServer marks a server bring-up this build cannot do.
 var ErrUnsupportedServer = errors.New("server mode needs Linux + kernel carrier only")
 
-// ServerNFTTableName is the dedicated nftables table owned by server mode.
-// Keeping it separate from the client table lets teardown delete it as a unit.
 const ServerNFTTableName = "woobeat_srv"
 
-// serverInterfaceName is the WireGuard interface name for server mode.
 const serverInterfaceName = "woobeat-srv"
 
-// ServerTunnel is a live egress-node tunnel.
 type ServerTunnel struct {
 	mu              sync.Mutex
 	iface           string
@@ -42,17 +37,14 @@ type ServerTunnel struct {
 	closeFn         func() error
 }
 
-// Interface returns the tunnel interface name.
 func (t *ServerTunnel) Interface() string { return t.iface }
 
-// PeerCount returns how many passive peers are configured.
 func (t *ServerTunnel) PeerCount() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.peersList)
 }
 
-// State builds the on-disk record for this server tunnel.
 func (t *ServerTunnel) State(confPath string) State {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -67,7 +59,6 @@ func (t *ServerTunnel) State(confPath string) State {
 	return State{Interface: t.iface, Address: addr, Carrier: carrierKind, Config: confPath, PID: os.Getpid(), StartedAt: time.Now(), Kind: "server", Egress: t.egress, IPForwardOrig: t.origIPForward, IPv6ForwardOrig: t.origIPv6Forward, NATTable: ServerNFTTableName, ListenPort: t.listenPort}
 }
 
-// Close tears the server tunnel down. It is safe to call more than once.
 func (t *ServerTunnel) Close() error {
 	var errs []error
 	if t.dnsCloser != nil {
@@ -85,7 +76,6 @@ func (t *ServerTunnel) Close() error {
 	return errors.Join(errs...)
 }
 
-// validateServerMode rejects client configs before any platform-specific work.
 func validateServerMode(conf *config.Config) error {
 	if !conf.IsServer() {
 		mode := config.Mode("")
@@ -97,10 +87,6 @@ func validateServerMode(conf *config.Config) error {
 	return nil
 }
 
-// decideIPForward chooses whether to write /proc/sys/net/ipv4/ip_forward.
-// current=0 means we enable it and remember the original 0; current=1 means
-// forwarding is already on so we leave it alone and record nothing. Other
-// values are rejected by the caller.
 func decideIPForward(current int) (write *int, record *int) {
 	if current == 0 {
 		on, orig := 1, 0
@@ -109,9 +95,6 @@ func decideIPForward(current int) (write *int, record *int) {
 	return nil, nil
 }
 
-// decideIPv6Forward mirrors decideIPForward for
-// /proc/sys/net/ipv6/conf/all/forwarding: current=0 enables forwarding and
-// records the original 0; current=1 leaves it alone and records nothing.
 func decideIPv6Forward(current int) (write *int, record *int) {
 	if current == 0 {
 		on, orig := 1, 0
@@ -120,9 +103,6 @@ func decideIPv6Forward(current int) (write *int, record *int) {
 	return nil, nil
 }
 
-// confHasIPv6Address reports whether any configured [Interface] Address is
-// IPv6. Server bring-up only touches IPv6 forwarding when it will actually
-// carry IPv6 traffic.
 func confHasIPv6Address(conf *config.Config) bool {
 	if conf == nil {
 		return false
@@ -135,9 +115,6 @@ func confHasIPv6Address(conf *config.Config) bool {
 	return false
 }
 
-// serverNftScript renders the deterministic server-side nftables ruleset for
-// conf.Peers. It is a wrapper around serverNftScriptForPeers kept for existing
-// callers and tests.
 func serverNftScript(conf *config.Config) string {
 	var peers []config.Peer
 	if conf != nil {
@@ -146,9 +123,6 @@ func serverNftScript(conf *config.Config) string {
 	return serverNftScriptForPeers(conf, peers)
 }
 
-// serverNftScriptForPeers renders the deterministic server-side nftables
-// ruleset for an explicit peer list: tunnel DNS ingress, peer isolation drops,
-// egress forwarding, and masquerade.
 func serverEgress(conf *config.Config) string {
 	if conf != nil && conf.Server != nil {
 		return conf.Server.Egress
@@ -156,16 +130,11 @@ func serverEgress(conf *config.Config) string {
 	return ""
 }
 
-// serverPeerAddrs holds one peer's normalized (masked, 4-in-6 unmapped),
-// deduplicated, sorted v4/v6 prefix lists.
 type serverPeerAddrs struct {
 	v4 []netip.Prefix
 	v6 []netip.Prefix
 }
 
-// serverNFTModel is the single collect result consumed by both the nft
-// signature and the script renderer, so an update collects peer addresses
-// and resolves relay rules exactly once.
 type serverNFTModel struct {
 	egress string
 	peers  []serverPeerAddrs
@@ -221,11 +190,6 @@ func sortServerPrefixes(prefixes []netip.Prefix) {
 	})
 }
 
-// unionServerPrefixes merges the union of all peer prefixes into a
-// non-overlapping sorted list (adjacent blocks coalesced). nft interval
-// sets reject conflicting (overlapping) elements, so the all-peers sets
-// must be emitted merged; semantics (address claimed by >=1 peer) are
-// unchanged.
 func unionServerPrefixes(addrs []serverPeerAddrs, pick func(serverPeerAddrs) []netip.Prefix) []netip.Prefix {
 	seen := make(map[string]bool)
 	var all []netip.Prefix
@@ -242,9 +206,6 @@ func unionServerPrefixes(addrs []serverPeerAddrs, pick func(serverPeerAddrs) []n
 	return mergeServerPrefixes(all)
 }
 
-// mergeServerPrefixes coalesces overlapping or adjacent blocks in a
-// sorted list. Result blocks are pairwise disjoint and non-adjacent,
-// which nft interval sets accept.
 func mergeServerPrefixes(prefixes []netip.Prefix) []netip.Prefix {
 	if len(prefixes) == 0 {
 		return nil
@@ -269,8 +230,6 @@ func mergeTwoServerPrefixes(a, b netip.Prefix) (netip.Prefix, bool) {
 		return b, true
 	}
 	if a.Bits() == b.Bits() && a.Bits() > 0 {
-		// Adjacent equal-size blocks in sorted order coalesce iff they are
-		// the two halves of their shared parent.
 		parent := parentServerPrefix(a)
 		if parent.Contains(b.Addr()) {
 			halves := splitServerPrefix(parent)
@@ -292,9 +251,6 @@ func parentServerPrefix(p netip.Prefix) netip.Prefix {
 func exclusiveServerPrefixes(addrs []serverPeerAddrs, pick func(serverPeerAddrs) []netip.Prefix) [][]netip.Prefix {
 	out := make([][]netip.Prefix, len(addrs))
 	for i := range addrs {
-		// Subtract each other peer's prefixes in place, one at a time,
-		// without materializing an O(N) others slice per peer. Disjoint
-		// subtrahends are skipped by prefixSubtractOne without copying.
 		result := append([]netip.Prefix(nil), pick(addrs[i])...)
 		for j := range addrs {
 			if j == i {
@@ -316,12 +272,6 @@ func exclusiveServerPrefixes(addrs []serverPeerAddrs, pick func(serverPeerAddrs)
 	return out
 }
 
-// prefixSubtractOne returns mine minus sub. Prefixes are CIDR blocks: two
-// blocks are either disjoint or nested, so a partially overlapping
-// subtrahend strictly inside a mine prefix splits that prefix into halves
-// recursively (prefixSplitExcluding). Subtrahends disjoint from every
-// surviving piece are skipped without copying (the common disjoint /32
-// case then costs only containment checks).
 func prefixSubtractOne(mine []netip.Prefix, sub netip.Prefix) []netip.Prefix {
 	overlaps := false
 	for _, p := range mine {
@@ -354,7 +304,6 @@ func prefixSubtract(p, sub netip.Prefix) []netip.Prefix {
 }
 
 func prefixSplitExcluding(p, sub netip.Prefix) []netip.Prefix {
-	// Disjoint check first: equal-bit disjoint prefixes must survive.
 	if !p.Contains(sub.Addr()) && !sub.Contains(p.Addr()) {
 		return []netip.Prefix{p}
 	}
@@ -381,21 +330,11 @@ func splitServerPrefix(p netip.Prefix) [2]netip.Prefix {
 	return [2]netip.Prefix{first, netip.PrefixFrom(secondAddr, bits)}
 }
 
-// serverNftScriptForPeers renders the deterministic server-side nftables
-// ruleset for an explicit peer list: tunnel DNS ingress, whitelisted hub-relay
-// accepts, peer isolation, egress forwarding, and masquerade. It collects
-// the shared model once and renders from it.
 func serverNftScriptForPeers(conf *config.Config, peers []config.Peer) string {
 	return serverNftScriptForModel(collectServerNFTModel(conf, peers))
 }
 
-// serverNftScriptForModel renders a previously collected model. Total
-// rendered elements are O(total prefixes): the all-peers sets hold the union
-// once, and each per-peer exclusive set holds that peer's own prefixes minus
-// every other peer's prefixes.
 func serverNftScriptForModel(m serverNFTModel) string {
-	// Sets are derived here (render-only); the signature over the same
-	// model needs only egress + per-peer lists + resolved relay rules.
 	allV4 := unionServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v4 })
 	allV6 := unionServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v6 })
 	exclV4 := exclusiveServerPrefixes(m.peers, func(a serverPeerAddrs) []netip.Prefix { return a.v4 })
@@ -461,8 +400,6 @@ func writeServerNFTSet(b *strings.Builder, name, fam string, prefixes []netip.Pr
 	b.WriteString("    }\n")
 }
 
-// writeServerIsolationJump emits the forward-chain jump into peer_isolation
-// only when at least one family has an all-peers set.
 func writeServerIsolationJump(b *strings.Builder, allV4, allV6 []netip.Prefix) {
 	if len(allV4) == 0 && len(allV6) == 0 {
 		return
@@ -470,11 +407,6 @@ func writeServerIsolationJump(b *strings.Builder, allV4, allV6 []netip.Prefix) {
 	fmt.Fprintf(b, "        iifname %q jump peer_isolation\n", serverInterfaceName)
 }
 
-// writeServerIsolationChain renders the peer_isolation chain: one return per
-// peer/family whose exclusive set is non-empty, then one final drop per
-// family with a non-empty all-peers set. Return exits peer_isolation back
-// to forward after the jump (legacy own-peer fall-through); non-exclusive
-// peer traffic falls through to the drops.
 func writeServerIsolationChain(b *strings.Builder, m serverNFTModel, allV4, allV6 []netip.Prefix, exclV4, exclV6 [][]netip.Prefix) {
 	if len(allV4) == 0 && len(allV6) == 0 {
 		return
@@ -499,7 +431,6 @@ func writeServerIsolationChain(b *strings.Builder, m serverNFTModel, allV4, allV
 	b.WriteString("    }\n")
 }
 
-// serverRelayRule is one resolved, renderable hub-relay accept rule.
 type serverRelayRule struct {
 	proto    string
 	srcAddrs []netip.Prefix
@@ -508,9 +439,6 @@ type serverRelayRule struct {
 	to       string
 }
 
-// serverRelayPairs returns the configured relay pair whitelist in canonical
-// sorted order with duplicates removed. Pair order is normalized so rendering
-// and signatures stay deterministic even if callers build config directly.
 func serverRelayPairs(conf *config.Config) []config.RelayPair {
 	if conf == nil || conf.Server == nil || conf.Server.Coord == nil {
 		return nil
@@ -545,9 +473,6 @@ func serverRelayPairs(conf *config.Config) []config.RelayPair {
 	return out
 }
 
-// serverRelayRules resolves relay-pairs names against the active peer list.
-// Resolution is fail-closed: a pair with an unknown name, or a name that maps
-// to more than one peer, contributes no rules at all.
 func serverRelayRules(conf *config.Config, peers []config.Peer, addrs []serverPeerAddrs) []serverRelayRule {
 	pairs := serverRelayPairs(conf)
 	if len(pairs) == 0 {
@@ -617,15 +542,10 @@ func nftPrefixAddrSet(prefixes []netip.Prefix) string {
 	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
-// serverNftSignature captures every input that serverNftScriptForPeers
-// renders, so hot updates can skip an unchanged nftables reload.
 func serverNftSignature(conf *config.Config, peers []config.Peer) string {
 	return serverNftSignatureForModel(collectServerNFTModel(conf, peers))
 }
 
-// serverNftSignatureForModel derives the signature from an already
-// collected model. It changes iff egress, any per-peer address set, or any
-// resolved relay rule changes; unresolved relay pairs contribute nothing.
 func serverNftSignatureForModel(m serverNFTModel) string {
 	var b strings.Builder
 	b.Grow(serverNftSignatureSizeHint(m))

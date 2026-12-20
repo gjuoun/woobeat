@@ -55,9 +55,6 @@ func buildTestResponse(t *testing.T, id uint16, name string, ips []netip.Addr, t
 	return b
 }
 
-// packQueryReplyIPs builds a reply echoing query's ID and question. When
-// matchQT is true only answers matching the question QTYPE are emitted;
-// otherwise every supplied address is emitted as its address family.
 func packQueryReplyIPs(t *testing.T, query []byte, ips []netip.Addr, ttl uint32, matchQT bool) []byte {
 	t.Helper()
 	var p dnsmessage.Parser
@@ -153,12 +150,10 @@ func TestExtractAnswerIPsMixedAAAAUnmap(t *testing.T) {
 				Body:   &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("fd00::1").As16()},
 			},
 			{
-				// 4-in-6 AAAA must be unmapped to plain IPv4 and kept distinct.
 				Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 90},
 				Body:   &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("::ffff:10.0.0.2").As16()},
 			},
 			{
-				// Duplicate of the first A and second AAAA records (dedup).
 				Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 200},
 				Body:   &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("fd00::1").As16()},
 			},

@@ -57,9 +57,6 @@ func TestReceiveOverflowAllMessagesNonGRO(t *testing.T) {
 	pktinfo := testPktinfo4Cmsg([4]byte{10, 0, 0, 3})
 	payload := make([]byte, 128)
 
-	// Only some messages carry SO_RXQ_OVFL (the kernel attaches it when drops
-	// occurred); the tail message has no cmsg, so tail-only sampling would miss
-	// the 5 -> 9 increment carried by the first three messages.
 	reader := &fakeMultiMsgBatchReader{
 		payloads: [][]byte{payload, payload, payload, payload},
 		oobs: [][]byte{
@@ -82,7 +79,6 @@ func TestReceiveOverflowAllMessagesNonGRO(t *testing.T) {
 		t.Fatalf("RXQueueOverflows = %d, want 9", got)
 	}
 
-	// Tail message carries no overflow cmsg; an earlier message does.
 	reader = &fakeMultiMsgBatchReader{
 		payloads: [][]byte{payload, payload, payload},
 		oobs: [][]byte{
@@ -111,9 +107,6 @@ func TestReceiveOverflowAllMessagesGRO(t *testing.T) {
 	const segsPerMsg = 4
 	payload := make([]byte, dgramSize*segsPerMsg)
 
-	// Raw GRO batch (2 recvmmsg slots): the first raw message carries the
-	// overflow cmsg, the tail has none. After splitting into 8 packets the
-	// overflow must still be observed.
 	reader := &fakeMultiMsgBatchReader{
 		payloads: [][]byte{payload, payload},
 		oobs: [][]byte{
@@ -139,7 +132,6 @@ func TestReceiveOverflowAllMessagesGRO(t *testing.T) {
 		t.Fatalf("RXQueueOverflows = %d, want 30", got)
 	}
 
-	// Now the overflow cmsg sits on the tail raw message.
 	reader = &fakeMultiMsgBatchReader{
 		payloads: [][]byte{payload},
 		oobs: [][]byte{
@@ -219,8 +211,6 @@ func TestNetlinkBufferRequiresSrcClear(t *testing.T) {
 		t.Fatal("short buffer reported a change")
 	}
 
-	// Unrelated message with unaligned payload padded to 4 bytes, followed by
-	// an aligned route change message.
 	unrelated := testNetlinkMsg(unix.RTM_NEWNEIGH, []byte{1, 2, 3})
 	buf := appendNetlinkMsg(nil, unrelated)
 	if len(buf)%4 != 0 {
@@ -234,7 +224,6 @@ func TestNetlinkBufferRequiresSrcClear(t *testing.T) {
 		t.Fatal("concatenated route change after unrelated message not detected")
 	}
 
-	// Malformed headers must be rejected rather than panic or trigger.
 	shortHdr := make([]byte, unix.SizeofNlMsghdr)
 	(*unix.NlMsghdr)(unsafe.Pointer(&shortHdr[0])).Len = unix.SizeofNlMsghdr - 1
 	(*unix.NlMsghdr)(unsafe.Pointer(&shortHdr[0])).Type = unix.RTM_NEWROUTE
@@ -249,7 +238,6 @@ func TestNetlinkBufferRequiresSrcClear(t *testing.T) {
 		t.Fatal("header with Len > buffer triggered clear")
 	}
 
-	// A trailing partial message after a valid unrelated message is ignored.
 	pad := appendNetlinkMsg(nil, testNetlinkMsg(unix.RTM_NEWNEIGH, []byte{1, 2, 3}))
 	partial := testNetlinkMsg(unix.RTM_NEWROUTE, nil)[:unix.SizeofNlMsghdr-2]
 	if netlinkBufferRequiresSrcClear(append(pad, partial...)) {
@@ -268,7 +256,6 @@ func TestEndpointRegistryClearOnRouteChange(t *testing.T) {
 		t.Fatalf("ParseEndpoint returned %T, want *linuxEndpoint", epIface)
 	}
 
-	// No source cached yet: clearing is a no-op.
 	b.clearRegisteredEndpointSrc()
 	if ep.SrcIP().IsValid() {
 		t.Fatal("unexpected source before caching")
@@ -289,7 +276,6 @@ func TestEndpointRegistryClearOnRouteChange(t *testing.T) {
 		t.Fatalf("SrcIP = %v after clear, want invalid", ep.SrcIP())
 	}
 
-	// Unregistered endpoints are left alone.
 	arm()
 	b.unregisterEndpoint(ep)
 	b.clearRegisteredEndpointSrc()
@@ -300,7 +286,7 @@ func TestEndpointRegistryClearOnRouteChange(t *testing.T) {
 
 func TestRouteListenerLifecycle(t *testing.T) {
 	b := newLinuxBind(false)
-	b.stopRouteListener() // no-op without a listener
+	b.stopRouteListener()
 
 	b.startRouteListener()
 	if b.routeListen == nil {
@@ -312,5 +298,5 @@ func TestRouteListenerLifecycle(t *testing.T) {
 	if b.routeListen != nil {
 		t.Fatal("route listener not cleared by stopRouteListener")
 	}
-	rl.close() // idempotent close
+	rl.close()
 }

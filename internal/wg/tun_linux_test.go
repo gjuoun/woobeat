@@ -91,8 +91,6 @@ func TestDeviceRetainsLinuxBindOverflowGetter(t *testing.T) {
 	}
 }
 
-// fakeOverflowBind satisfies conn.Bind so it can replace Device.bind in tests;
-// only RXQueueOverflows is exercised.
 type fakeOverflowBind struct {
 	overflows uint64
 }
@@ -193,13 +191,11 @@ func TestTunnelUpdatePeersMultiAddressLocalSubnets(t *testing.T) {
 		t.Fatalf("UpdatePeers with both local subnets: %v", err)
 	}
 
-	// A /128 inside the second (IPv6) interface subnet hot-updates freely.
 	bobPeer := config.Peer{PublicKey: bobPub, AllowedIPs: mustPrefixListMulti(t, "fd00:191::3/128")}
 	if err := tun.UpdatePeers([]config.Peer{serverPeer, bobPeer}); err != nil {
 		t.Errorf("UpdatePeers with in-subnet IPv6 /128 = %v, want nil", err)
 	}
 
-	// A v6 prefix outside every local subnet is still a route change.
 	carolPeer := config.Peer{PublicKey: carolPub, AllowedIPs: mustPrefixListMulti(t, "fd00:192::3/128")}
 	if err := tun.UpdatePeers([]config.Peer{serverPeer, carolPeer}); err == nil || !strings.Contains(err.Error(), "restart required") {
 		t.Errorf("UpdatePeers with out-of-subnet IPv6 /128 = %v, want restart required", err)

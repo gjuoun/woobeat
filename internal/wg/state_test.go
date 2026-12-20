@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// TestCleanupServerLeftovers pins the server teardown sequence: delete the
-// NAT table through the Runner, restore ip_forward, delete the interface,
-// and ignore any recorded routes.
 func TestCleanupServerLeftovers(t *testing.T) {
 	rec := newRecorder()
 	orig := 0
@@ -49,8 +46,6 @@ func TestCleanupServerLeftovers(t *testing.T) {
 	}
 }
 
-// TestCleanupServerLeftoversDefaults checks the empty-NATTable fallback and
-// that no ip_forward write happens when the original value was not recorded.
 func TestCleanupServerLeftoversDefaults(t *testing.T) {
 	rec := newRecorder()
 	restored := false
@@ -79,8 +74,6 @@ func TestCleanupServerLeftoversDefaults(t *testing.T) {
 	}
 }
 
-// TestCleanupServerLeftoversToleratesMissingTable checks that a missing nft
-// table does not stop the ip_forward restore or the interface delete.
 func TestCleanupServerLeftoversToleratesMissingTable(t *testing.T) {
 	rec := newRecorder()
 	rec.err = errors.New("exit status 1: Error: No such file or directory")
@@ -107,8 +100,6 @@ func TestCleanupServerLeftoversToleratesMissingTable(t *testing.T) {
 	}
 }
 
-// TestCleanupLeftoversServerDarwin checks that darwin refuses server
-// teardown loudly instead of silently succeeding.
 func TestCleanupLeftoversServerDarwin(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("server leftover refusal is darwin-specific")
@@ -119,8 +110,6 @@ func TestCleanupLeftoversServerDarwin(t *testing.T) {
 	}
 }
 
-// TestClientStateJSONOmitsServerFields guards the omitempty contract: a
-// client state must not grow server-only fields.
 func TestClientStateJSONOmitsServerFields(t *testing.T) {
 	s := State{
 		Interface: "woobeat",
@@ -144,9 +133,6 @@ func TestClientStateJSONOmitsServerFields(t *testing.T) {
 	}
 }
 
-// TestCleanupServerLeftoversIgnoresForeignArtifacts pins the exact-match
-// contract: a foreign nft table name, a recorded orig of 1, and a foreign
-// interface name are all left alone.
 func TestCleanupServerLeftoversIgnoresForeignArtifacts(t *testing.T) {
 	rec := newRecorder()
 	orig := 1
@@ -182,9 +168,6 @@ func TestCleanupServerLeftoversIgnoresForeignArtifacts(t *testing.T) {
 	}
 }
 
-// TestCleanupServerLeftoversIdempotent pins that a second server cleanup
-// over already-removed artifacts (missing table, missing link) is not an
-// error.
 func TestCleanupServerLeftoversIdempotent(t *testing.T) {
 	rec := newRecorder()
 	rec.err = errors.New("exit status 2: RTNETLINK answers: No such process")
@@ -205,10 +188,6 @@ func TestCleanupServerLeftoversIdempotent(t *testing.T) {
 	}
 }
 
-// TestCleanupClientLeftovers pins the client sequence: recorded routes are
-// deleted through the recorded interface, then only the woobeat interface
-// itself is deleted. A foreign interface name keeps its routes deleted by
-// record but is itself left alone.
 func TestCleanupClientLeftovers(t *testing.T) {
 	rec := newRecorder()
 	var deleted string
@@ -234,9 +213,6 @@ func TestCleanupClientLeftovers(t *testing.T) {
 	}
 }
 
-// TestCleanupClientLeftoversForeignInterface checks that a state file
-// naming a foreign interface is not used to delete that interface, while
-// the recorded routes are still issued for removal.
 func TestCleanupClientLeftoversForeignInterface(t *testing.T) {
 	rec := newRecorder()
 	deleted := false
@@ -256,8 +232,6 @@ func TestCleanupClientLeftoversForeignInterface(t *testing.T) {
 	}
 }
 
-// TestCleanupClientLeftoversIdempotentAndBadRoute pins that already-gone
-// routes are not errors, while a malformed recorded route is reported.
 func TestCleanupClientLeftoversIdempotentAndBadRoute(t *testing.T) {
 	rec := newRecorder()
 	rec.err = errors.New("exit status 2: RTNETLINK answers: No such process")
@@ -276,9 +250,6 @@ func TestCleanupClientLeftoversIdempotentAndBadRoute(t *testing.T) {
 	}
 }
 
-// TestStateJSONRoundTrip pins state parsing: a client state (route_table
-// present, server fields absent) and a server state (ip_forward_orig=0
-// preserved as a non-nil pointer) survive a JSON round trip.
 func TestStateJSONRoundTrip(t *testing.T) {
 	orig := 0
 	client := State{
@@ -323,9 +294,6 @@ func TestStateJSONRoundTrip(t *testing.T) {
 	}
 }
 
-// TestStateJSONRoundTripRouteLocalnetOrig pins that a recorded
-// route_localnet_orig=0 survives a JSON round trip as a non-nil pointer and
-// that an unrecorded value stays omitted.
 func TestStateJSONRoundTripRouteLocalnetOrig(t *testing.T) {
 	orig := 0
 	s := State{Interface: "woobeat", RouteLocalnetOrig: &orig}
@@ -352,8 +320,6 @@ func TestStateJSONRoundTripRouteLocalnetOrig(t *testing.T) {
 	}
 }
 
-// TestCleanupClientLeftoversRestoresRouteLocalnet pins that leftover cleanup
-// writes the recorded route_localnet original back.
 func TestCleanupClientLeftoversRestoresRouteLocalnet(t *testing.T) {
 	rec := newRecorder()
 	orig := 0
@@ -374,9 +340,6 @@ func TestCleanupClientLeftoversRestoresRouteLocalnet(t *testing.T) {
 	}
 }
 
-// TestCleanupClientLeftoversRouteLocalnetErrorContinues pins that a failed
-// route_localnet restore is reported but does not stop the remaining client
-// cleanup.
 func TestCleanupClientLeftoversRouteLocalnetErrorContinues(t *testing.T) {
 	rec := newRecorder()
 	orig := 0
@@ -401,9 +364,6 @@ func TestCleanupClientLeftoversRouteLocalnetErrorContinues(t *testing.T) {
 	}
 }
 
-// TestCleanupServerLeftoversRestoresIPv6Forward pins that a recorded
-// ipv6_forward_orig=0 is restored alongside ip_forward and before the link is
-// deleted.
 func TestCleanupServerLeftoversRestoresIPv6Forward(t *testing.T) {
 	rec := newRecorder()
 	orig6 := 0
@@ -429,8 +389,6 @@ func TestCleanupServerLeftoversRestoresIPv6Forward(t *testing.T) {
 	}
 }
 
-// TestCleanupServerLeftoversIPv6ForwardErrorContinues pins that a failed
-// ipv6_forward restore is reported but does not block the interface delete.
 func TestCleanupServerLeftoversIPv6ForwardErrorContinues(t *testing.T) {
 	rec := newRecorder()
 	orig := 0
@@ -454,8 +412,6 @@ func TestCleanupServerLeftoversIPv6ForwardErrorContinues(t *testing.T) {
 	}
 }
 
-// TestCleanupClientLeftoversIPv6Routes pins that v6 routes recorded in state
-// are deleted with ip -6 route del (the v4 path stays unchanged).
 func TestCleanupClientLeftoversIPv6Routes(t *testing.T) {
 	rec := newRecorder()
 	state := State{

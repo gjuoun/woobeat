@@ -15,9 +15,6 @@ import (
 	"woobeat/internal/coord"
 )
 
-// endpointCandidateStrings renders candidate endpoints as sorted,
-// deduplicated "ip:port" strings so reporting and change detection are
-// deterministic.
 func endpointCandidateStrings(candidates []netip.AddrPort) []string {
 	out := make([]string, 0, len(candidates))
 	for _, ap := range candidates {
@@ -29,8 +26,6 @@ func endpointCandidateStrings(candidates []netip.AddrPort) []string {
 	return normalizeEndpointStrings(out)
 }
 
-// normalizeEndpointStrings trims, drops blanks, deduplicates and sorts a
-// reported endpoint list. The returned slice is always non-nil.
 func normalizeEndpointStrings(eps []string) []string {
 	out := make([]string, 0, len(eps))
 	seen := make(map[string]struct{}, len(eps))
@@ -49,27 +44,16 @@ func normalizeEndpointStrings(eps []string) []string {
 	return out
 }
 
-// sameEndpointList reports whether two endpoint lists describe the same set.
 func sameEndpointList(a, b []string) bool {
 	return slices.Equal(normalizeEndpointStrings(a), normalizeEndpointStrings(b))
 }
 
-// endpointsChanged reports whether the current candidate list differs from
-// the last successfully reported one.
 func endpointsChanged(last, current []string) bool {
 	return !sameEndpointList(last, current)
 }
 
-// endpointResampleInterval is how often the client re-enumerates local
-// interface addresses. Local network changes do not bump the coordinator
-// snapshot version, so without a periodic trigger new candidates would never
-// be reported. 30s keeps snapshot candidates fresh within the 35s acceptance
-// bound while avoiding constant interface enumeration.
 const endpointResampleInterval = 30 * time.Second
 
-// endpointRefreshState tracks one client's endpoint advertisement decisions.
-// Methods are pure state transitions (no I/O) so periodic trigger behavior is
-// unit-testable.
 type endpointRefreshState struct {
 	advertise    bool
 	lastReported []string
@@ -77,11 +61,6 @@ type endpointRefreshState struct {
 	resamples    int
 }
 
-// endpointReportDecision decides whether the sampled candidate list must be
-// PUT to the coordinator. With advertising enabled only a normalized change
-// from the last successful report triggers a PUT. With advertising disabled
-// the desired list is empty, so an earlier run's candidates are withdrawn
-// once and nothing is reported afterwards.
 func endpointReportDecision(advertise bool, candidates, lastReported []string, haveReported bool) (report bool, desired []string) {
 	desired = []string{}
 	if advertise {
@@ -93,14 +72,10 @@ func endpointReportDecision(advertise bool, candidates, lastReported []string, h
 	return true, desired
 }
 
-// decide returns whether (and with what list) the sampled candidates must be
-// reported now.
 func (s *endpointRefreshState) decide(candidates []string) (report bool, desired []string) {
 	return endpointReportDecision(s.advertise, candidates, s.lastReported, s.haveReported)
 }
 
-// onPeriodicTick records a periodic resample trigger. It returns false when
-// advertisement is disabled so the caller neither samples nor reports.
 func (s *endpointRefreshState) onPeriodicTick() bool {
 	if !s.advertise {
 		return false
@@ -109,20 +84,12 @@ func (s *endpointRefreshState) onPeriodicTick() bool {
 	return true
 }
 
-// commit records a successful report so identical samples are not re-PUT.
 func (s *endpointRefreshState) commit(desired []string) {
 	s.lastReported = append([]string(nil), desired...)
 	s.haveReported = true
 }
 
-// loadBootstrapTokenHashes reads one bootstrap token per line, trims
-// whitespace, skips blank lines and # comments, and returns sha256 hashes in
-// the form coord.Registry.AddBootstrapHashes expects.
 func loadBootstrapTokenHashes(path string) ([][]byte, error) {
-	// Token files (bootstrap tokens and the admin token, which shares this
-	// reader) must be mode 0600; refuse group/other-readable files instead
-	// of silently trusting them. Windows synthesizes permissive mode bits
-	// in Go, so the check is skipped there.
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -148,7 +115,6 @@ func loadBootstrapTokenHashes(path string) ([][]byte, error) {
 	return hashes, nil
 }
 
-// parseConfigKey decodes a base64 WireGuard public key from a snapshot.
 func parseConfigKey(s string) (config.Key, error) {
 	var k config.Key
 	if err := k.UnmarshalText([]byte(strings.TrimSpace(s))); err != nil {
@@ -157,12 +123,6 @@ func parseConfigKey(s string) (config.Key, error) {
 	return k, nil
 }
 
-// serverPeerFromSnapshot builds the client's single server peer from a
-// coordinator snapshot.
-// tunnelDestinationCIDRs returns the destination CIDRs named by tunnel rules.
-// A coordinator snapshot only grants the pool, so a destination outside it
-// (for example a server egress network) needs its CIDR added to the server
-// peer's allowed-ips too, or WireGuard has no cryptokey route for it.
 func tunnelDestinationCIDRs(conf *config.Config) []netip.Prefix {
 	if conf == nil {
 		return nil
@@ -211,10 +171,6 @@ func serverPeerFromSnapshot(snap coord.Snapshot) (config.Peer, error) {
 	return config.Peer{PublicKey: key, Endpoint: endpoint, AllowedIPs: allowed}, nil
 }
 
-// peersFromSnapshot converts every node in the coordinator snapshot into a
-// server peer with a host route (/32 for IPv4, /128 for IPv6). Entries with malformed keys
-// or addresses are skipped so one bad record cannot block the rest of the
-// peer set from being applied.
 func peersFromSnapshot(snap coord.Snapshot) []config.Peer {
 	out := make([]config.Peer, 0, len(snap.Peers))
 	for _, node := range snap.Peers {
@@ -236,11 +192,6 @@ func peersFromSnapshot(snap coord.Snapshot) []config.Peer {
 	return out
 }
 
-// directCandidatesFromSnapshot builds the ordered direct-peer candidate
-// queues from a coordinator snapshot. The local node (matched by public
-// key) and peers without any usable endpoint are skipped. Queue order is
-// same-subnet advertised > server-observed > remaining advertised (see
-// orderedDirectEndpoints); the tracker installs the queue head first.
 func directCandidatesFromSnapshot(snap coord.Snapshot, ownPub string, localAddrs []netip.Addr) []directPeerCandidate {
 	ownPub = strings.TrimSpace(ownPub)
 	out := make([]directPeerCandidate, 0, len(snap.Peers))
@@ -257,9 +208,6 @@ func directCandidatesFromSnapshot(snap coord.Snapshot, ownPub string, localAddrs
 	return out
 }
 
-// localRecordsFromSnapshot maps snapshot DNS short names to addresses.
-// Malformed entries are skipped rather than failing the update: one bad
-// record from the coordinator should not take down the local DNS table.
 func localRecordsFromSnapshot(snap coord.Snapshot) map[string]netip.Addr {
 	out := make(map[string]netip.Addr, len(snap.DNS))
 	for name, raw := range snap.DNS {
@@ -276,8 +224,6 @@ func localRecordsFromSnapshot(snap coord.Snapshot) map[string]netip.Addr {
 	return out
 }
 
-// tunnelAddrHost extracts the IP part of a snapshot TunnelAddr, accepting a
-// bare IP, an IP:port, or a host:port pair.
 func tunnelAddrHost(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if addr, err := netip.ParseAddr(s); err == nil {
@@ -297,10 +243,6 @@ func tunnelAddrHost(raw string) (string, error) {
 	return addr.String(), nil
 }
 
-// applySnapshotToConfig rewrites a client config from a coordinator snapshot.
-// The local node is matched by public key first, then by name. The interface
-// address keeps the node IP with the pool prefix length, and the server peer
-// owns the whole pool.
 func applySnapshotToConfig(conf *config.Config, snap coord.Snapshot, ownPubkey, ownName string) error {
 	ownPubkey = strings.TrimSpace(ownPubkey)
 	ownName = strings.TrimSpace(ownName)

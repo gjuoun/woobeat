@@ -102,7 +102,6 @@ rules:
     action: direct
 `)
 
-	// Domain rule precedes browser rule: chrome hitting api.example.com -> Route.
 	if got := eng.Decide(Query{
 		DstIP:  netip.MustParseAddr("1.2.3.4"),
 		Domain: "api.example.com",
@@ -110,7 +109,6 @@ rules:
 	}); got != Route {
 		t.Errorf("chrome + api.example.com = %v, want Route", got)
 	}
-	// Wildcard domain from chrome -> Route.
 	if got := eng.Decide(Query{
 		DstIP:  netip.MustParseAddr("1.2.3.4"),
 		Domain: "git.corp.example.",
@@ -118,7 +116,6 @@ rules:
 	}); got != Route {
 		t.Errorf("chrome + git.corp.example = %v, want Route", got)
 	}
-	// Browser hitting other domain -> Direct.
 	if got := eng.Decide(Query{
 		DstIP:  netip.MustParseAddr("1.2.3.4"),
 		Domain: "news.ycombinator.com",
@@ -126,14 +123,12 @@ rules:
 	}); got != Direct {
 		t.Errorf("chrome + news = %v, want Direct", got)
 	}
-	// Non-browser hitting other IP -> falls back to AllowedIPs (0.0.0.0/0 -> Route).
 	if got := eng.Decide(Query{
 		DstIP: netip.MustParseAddr("1.2.3.4"),
 		App:   "curl",
 	}); got != Route {
 		t.Errorf("curl fallback = %v, want Route", got)
 	}
-	// L4 + CIDR AND rule: TCP 8080 inside 198.18.77.0/24 -> Direct.
 	if got := eng.Decide(Query{
 		DstIP:   netip.MustParseAddr("198.18.77.5"),
 		Proto:   config.ProtocolTCP,
@@ -142,7 +137,6 @@ rules:
 	}); got != Direct {
 		t.Errorf("198.18.77.5 tcp/8080 = %v, want Direct", got)
 	}
-	// Same CIDR & port but UDP -> fails AND, falls back to Route.
 	if got := eng.Decide(Query{
 		DstIP:   netip.MustParseAddr("198.18.77.5"),
 		Proto:   config.ProtocolUDP,
@@ -152,7 +146,6 @@ rules:
 		t.Errorf("198.18.77.5 udp/8080 = %v, want Route", got)
 	}
 
-	// MatchDomain helper for split DNS.
 	if d, ok := eng.MatchDomain("sub.corp.example"); !ok || d != Route {
 		t.Errorf("MatchDomain(sub.corp.example) = (%v, %v), want (Route, true)", d, ok)
 	}

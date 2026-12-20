@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// recorder captures the exact command lines the privileged phase would run,
-// so the shape of `ifconfig` / `route` calls is testable without root.
 type recorder struct {
 	out  bytes.Buffer
 	cmds [][]string
@@ -160,8 +158,6 @@ func TestMaskHelpers(t *testing.T) {
 	}
 }
 
-// TestIsRouteExistsLinuxShape locks the iproute2 wording in: ip route add
-// reports EEXIST as "RTNETLINK answers: File exists" on stderr.
 func TestIsRouteExistsLinuxShape(t *testing.T) {
 	exists := errors.New("ip route add 10.191.0.0/24 dev woobeat: exit status 2: RTNETLINK answers: File exists")
 	if !isRouteExists(exists) {

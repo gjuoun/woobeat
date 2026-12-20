@@ -47,9 +47,6 @@ func TestRenderNFTPolicy(t *testing.T) {
 
 	script := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), eng.Plan(), cfg.DNS)
 
-	// Verify table, dynamic timeout set, raw notrack for WG outer UDP,
-	// ct mark fast path for established/related, rule ordering with ct mark save,
-	// SNAT safety net, and DNS redirect.
 	wantSubstrings := []string{
 		"table inet woobeat {",
 		"set domain_r0_tunnel {",
@@ -77,8 +74,6 @@ func TestRenderNFTPolicy(t *testing.T) {
 		}
 	}
 
-	// Verify fast-path and first-match-wins ordering:
-	//   mark bypass -> ct established fast path -> domain rule 0 -> app rule 1 -> CIDR/L4 rule 2.
 	idxMarkBypass := strings.Index(script, "meta mark { 0x51820, 0x51821, 0x51822, 0x51823 } accept")
 	idxCTFast := strings.Index(script, "ct state established,related meta mark set ct mark accept")
 	idxDomain := strings.Index(script, "@domain_r0_tunnel")
@@ -88,7 +83,6 @@ func TestRenderNFTPolicy(t *testing.T) {
 		t.Errorf("rule order wrong: mark=%d ct=%d domain=%d app=%d l4=%d", idxMarkBypass, idxCTFast, idxDomain, idxApp, idxL4)
 	}
 
-	// Verify ip rule specs and teardown argv.
 	ipRules := BuildIPRuleSpecs(eng.Plan())
 	if len(ipRules) != 6 {
 		t.Fatalf("BuildIPRuleSpecs(FullTunnel) len = %d, want 6: %+v", len(ipRules), ipRules)

@@ -9,10 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// filePoller reuses its RawConn, poll descriptor and Control closure across
-// coalescing checks so the window==0 extra-packet probe does not rebuild
-// per-Read state. Read is serialized by the coalescingTUN's single TUN reader
-// goroutine (the same assumption upstream tun.Device.Read makes).
 type filePoller struct {
 	rc      syscall.RawConn
 	control func(uintptr)
@@ -36,8 +32,6 @@ func newFilePoller(f *os.File) *filePoller {
 	return p
 }
 
-// hasData performs a zero-timeout poll(2) check on the file. It never sleeps:
-// timeout 0 means only data already queued when the syscall runs is reported.
 func (p *filePoller) hasData() (ready bool, ok bool) {
 	p.ready = false
 	p.pollErr = nil

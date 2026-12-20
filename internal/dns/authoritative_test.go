@@ -250,9 +250,6 @@ func authQueryTCP(t *testing.T, addr, name string, qtype dnsmessage.Type, wait t
 	return ips, hdr.RCode, err
 }
 
-// TestNewAuthoritativeServerEphemeralPortPair repeatedly binds ephemeral-port
-// servers to check that TCP and UDP share one port and creation survives
-// transient cross-protocol port collisions.
 func TestNewAuthoritativeServerEphemeralPortPair(t *testing.T) {
 	for i := 0; i < 16; i++ {
 		srv, err := NewAuthoritativeServer(AuthoritativeOptions{
@@ -301,12 +298,10 @@ func TestAuthoritativeHitAndNoData(t *testing.T) {
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.3" {
 		t.Fatalf("carol.woobeat = (%v, %v, %v), want 10.191.0.3 NOERROR", ips, rcode, err)
 	}
-	// Address family mismatch is an empty NOERROR (NODATA).
 	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "alice.woobeat", dnsmessage.TypeAAAA, 2*time.Second)
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
 		t.Fatalf("alice.woobeat AAAA = (%v, %v, %v), want empty NOERROR", ips, rcode, err)
 	}
-	// TCP listener mirrors UDP answers.
 	ips, rcode, err = authQueryTCP(t, srv.ListenAddr(), "alice.woobeat", dnsmessage.TypeA, 2*time.Second)
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.2" {
 		t.Fatalf("alice.woobeat TCP = (%v, %v, %v), want 10.191.0.2 NOERROR", ips, rcode, err)
@@ -380,7 +375,6 @@ func TestAuthoritativeForwardsForeignNames(t *testing.T) {
 		t.Errorf("Stats = %+v", st)
 	}
 
-	// Empty upstream list yields SERVFAIL for non-authoritative names.
 	noUp, err := NewAuthoritativeServer(AuthoritativeOptions{
 		Listen:  "127.0.0.1:0",
 		Suffix:  "woobeat",
@@ -479,7 +473,6 @@ func TestServerLocalRecordsIntegration(t *testing.T) {
 		t.Errorf("TunnelQueries = %d, want 3", st.TunnelQueries)
 	}
 
-	// Non-local names still take the normal forwarded path.
 	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "direct.example", dnsmessage.TypeA, 2*time.Second)
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "192.0.2.20" {
 		t.Fatalf("direct.example = (%v, %v, %v), want 192.0.2.20 NOERROR", ips, rcode, err)
@@ -550,8 +543,6 @@ func TestAuthoritativePeerIPv6Records(t *testing.T) {
 			AllowedIPs: config.PrefixList{netip.MustParsePrefix("fd00::9/128")},
 		},
 		{
-			// First-prefix extraction is the current design: the v4 prefix wins
-			// and the v6 prefix is ignored for records (but kept in sources).
 			Name: "dualv4first",
 			AllowedIPs: config.PrefixList{
 				netip.MustParsePrefix("10.191.0.2/32"),
@@ -624,7 +615,6 @@ func TestAuthoritativePeerIPv6Records(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// IPv6 peer record answers AAAA and yields NODATA for A.
 	ips, rcode, err := authQueryUDP(t, srv.ListenAddr(), "v6.woobeat", dnsmessage.TypeAAAA, 2*time.Second)
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::9" {
 		t.Fatalf("v6.woobeat AAAA = (%v, %v, %v), want fd00::9 NOERROR", ips, rcode, err)
@@ -634,7 +624,6 @@ func TestAuthoritativePeerIPv6Records(t *testing.T) {
 		t.Fatalf("v6.woobeat A = (%v, %v, %v), want empty NOERROR", ips, rcode, err)
 	}
 
-	// dualv4first resolves the first prefix (v4): A answers, AAAA is NODATA.
 	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "dualv4first.woobeat", dnsmessage.TypeA, 2*time.Second)
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.2" {
 		t.Fatalf("dualv4first.woobeat A = (%v, %v, %v), want 10.191.0.2 NOERROR", ips, rcode, err)
@@ -644,7 +633,6 @@ func TestAuthoritativePeerIPv6Records(t *testing.T) {
 		t.Fatalf("dualv4first.woobeat AAAA = (%v, %v, %v), want empty NOERROR", ips, rcode, err)
 	}
 
-	// dualv6first resolves the first prefix (v6): AAAA answers, A is NODATA.
 	ips, rcode, err = authQueryUDP(t, srv.ListenAddr(), "dualv6first.woobeat", dnsmessage.TypeAAAA, 2*time.Second)
 	if err != nil || rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::3" {
 		t.Fatalf("dualv6first.woobeat AAAA = (%v, %v, %v), want fd00::3 NOERROR", ips, rcode, err)

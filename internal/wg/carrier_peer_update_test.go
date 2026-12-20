@@ -136,9 +136,6 @@ func TestUAPIPeerUpdatesText(t *testing.T) {
 			t.Errorf("uapiPeerUpdates unexpectedly contains %q:\n%s", unwanted, got)
 		}
 	}
-	// Only keepPeer carries an endpoint; newPeer (zero Endpoint) must not
-	// gain one. Its public_key is directly followed by replace_allowed_ips
-	// (asserted in the wants above), and there is exactly one endpoint line.
 	if n := strings.Count(got, "endpoint="); n != 1 {
 		t.Errorf("uapiPeerUpdates endpoint lines = %d, want 1:\n%s", n, got)
 	}

@@ -23,8 +23,6 @@ const (
 	ipv6ForwardPath = "/proc/sys/net/ipv6/conf/all/forwarding"
 )
 
-// BringUpServer starts a Linux kernel-carrier egress node: WireGuard interface,
-// IPv4 forwarding, server nftables table, and the authoritative tunnel DNS.
 func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) {
 	if err := validateServerMode(conf); err != nil {
 		return nil, err
@@ -134,15 +132,10 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	return t, nil
 }
 
-// serverPeerUpdater is the peer-refresh capability the server runtime expects
-// from a carrier. It is checked dynamically so carriers can add UpdatePeers
-// without this file depending on the concrete implementation.
 type serverPeerUpdater interface {
 	UpdatePeers(peers []config.Peer) error
 }
 
-// Package-level hooks make the nft and DNS stages of UpdatePeers observable in
-// tests without invoking nft or opening listeners.
 var (
 	applyServerNFTForPeersFn = applyServerNFTForModelFn
 	updateServerDNSPeersFn   = updateServerDNSPeers
@@ -166,14 +159,6 @@ func updateServerDNSPeers(s *dns.AuthoritativeServer, peers []config.Peer) {
 	s.Update(dns.AuthoritativeRecordsFromPeers(peers), dns.SourcesFromPeers(peers))
 }
 
-// UpdatePeers atomically refreshes the running server's peer set across the
-// carrier, the nftables ruleset, and the authoritative DNS server, in that
-// fixed order. It is serialized by t.mu.
-//
-// The new peer list is only committed to peersList after all three stages
-// succeed. If any stage fails the error is wrapped and peersList keeps its
-// previous value; the caller's next poll retries the complete desired peer
-// state from scratch, so a partial update is always converged.
 func (t *ServerTunnel) UpdatePeers(peers []config.Peer) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -217,9 +202,6 @@ func restoreIPForward(record *int) error {
 	return writeIPForward(*record)
 }
 
-// serverDNSListenAddr renders the authoritative DNS listen address for the
-// first configured tunnel address. net.JoinHostPort brackets IPv6 addresses
-// while keeping the IPv4 form unchanged.
 func serverDNSListenAddr(conf *config.Config) string {
 	firstAddr := conf.Addresses.Prefixes()[0].Addr().Unmap()
 	return net.JoinHostPort(firstAddr.String(), "53")
@@ -245,14 +227,10 @@ func restoreIPv6Forward(record *int) error {
 	return writeIPv6Forward(*record)
 }
 
-// applyServerNFTForModelFn is the default apply implementation behind
-// the applyServerNFTForPeersFn test seam; it receives the already-
-// collected model (no re-collect).
 func applyServerNFTForModelFn(model serverNFTModel, audit io.Writer) error {
 	return applyServerNFTForModel(model, audit)
 }
 
-// runNFTScript feeds a script to a single "nft -f -" invocation.
 func runNFTScript(script string) (string, error) {
 	cmd := exec.Command("nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(script)
@@ -262,12 +240,6 @@ func runNFTScript(script string) (string, error) {
 	return strings.TrimSpace(stderr.String()), err
 }
 
-// applyServerNFTForModel loads the rendered script in a single nft
-// invocation: "delete table inet woobeat_srv" followed by the full create
-// script, so delete+create commit (or roll back) in one nft transaction
-// and there is no empty window without isolation rules. When the table
-// does not exist yet the combined invocation fails cleanly and creates
-// nothing; fall back to the create script alone.
 func applyServerNFTForModel(model serverNFTModel, audit io.Writer) error {
 	script := serverNftScriptForModel(model)
 	combined := "delete table inet " + ServerNFTTableName + "\n" + script
@@ -290,10 +262,6 @@ func nftTableMissing(stderr string) bool {
 		strings.Contains(stderr, "did you mean table")
 }
 
-// countServerNFTRules counts rendered rule lines: chain rule lines plus
-// set definition lines (each named set counts once; its type/flags/elements
-// lines do not). This keeps the audit number meaningful under the
-// named-set rendering (one final drop per family, returns, relay accepts).
 func countServerNFTRules(script string) int {
 	n := 0
 	inSet := false

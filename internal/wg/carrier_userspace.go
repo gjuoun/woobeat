@@ -13,7 +13,6 @@ import (
 	"woobeat/internal/config"
 )
 
-// userspaceCarrier adapts the embedded wireguard-go Device + TUN to Carrier.
 type userspaceCarrier struct {
 	name string
 	tdev tun.Device
@@ -24,13 +23,10 @@ func newUserspaceCarrier(name string, tdev tun.Device, dev *Device) *userspaceCa
 	return &userspaceCarrier{name: name, tdev: tdev, dev: dev}
 }
 
-// Name returns the interface name.
 func (u *userspaceCarrier) Name() string { return u.name }
 
-// Kind reports that this carrier is the embedded userspace wireguard-go device.
 func (u *userspaceCarrier) Kind() config.Carrier { return config.CarrierUserspace }
 
-// Status returns the listen port, RX overflow count, and peer stats parsed from the device's IpcGet dump.
 func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 	st := CarrierStatus{
 		Interface: u.name,
@@ -48,10 +44,6 @@ func (u *userspaceCarrier) Status() (CarrierStatus, error) {
 	return st, nil
 }
 
-// parseUserspaceStatus parses a wireguard-go IpcGet dump into the live listen
-// port and per-peer stats. The endpoint= line is emitted by wireguard-go only
-// when the peer has an endpoint; its absence leaves PeerStats.Endpoint empty,
-// matching wireguard-go's rendering.
 func parseUserspaceStatus(raw string) (int, []PeerStats) {
 	var peers []PeerStats
 	var cur *PeerStats
@@ -91,10 +83,6 @@ func parseUserspaceStatus(raw string) (int, []PeerStats) {
 	return parseListenPort(raw), peers
 }
 
-// normalizeUserspacePublicKey converts the hex key rendered by wireguard-go
-// IpcGet into the base64 form config.Key.String uses (the same form the
-// kernel carrier reports), so callers matching peers by public key see
-// identical keys. Unknown or malformed values are returned unchanged.
 func normalizeUserspacePublicKey(s string) string {
 	raw, err := hex.DecodeString(strings.TrimSpace(s))
 	if err != nil || len(raw) != 32 {
@@ -103,7 +91,6 @@ func normalizeUserspacePublicKey(s string) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
-// UpdatePeers adds, updates, and removes peers through the UAPI without restarting the device.
 func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {
 	if u.dev == nil {
 		return fmt.Errorf("userspace carrier: device is closed")
@@ -125,15 +112,12 @@ func (u *userspaceCarrier) UpdatePeers(peers []config.Peer) error {
 	if uapi == "" {
 		return nil
 	}
-	// The device is already Up with private_key/listen_port installed by New
-	// (UAPIFromConfig), so wireguard-go accepts this peer-only update.
 	if err := u.dev.IpcSet(uapi); err != nil {
 		return fmt.Errorf("userspace carrier update peers: %w", err)
 	}
 	return nil
 }
 
-// Close brings the WireGuard device down, closes it, and closes the underlying TUN device.
 func (u *userspaceCarrier) Close() error {
 	var firstErr error
 	keep := func(err error) {

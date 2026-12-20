@@ -7,15 +7,6 @@ import (
 	"strings"
 )
 
-// LoadFile loads the YAML configuration at path and prints warnings to
-// stderr.
-//
-// YAML is the only config format: .yaml and .yml files are parsed; every
-// other extension — including legacy .conf files, and files with
-// no extension at all — is rejected by extension alone, without reading the
-// file. There is no content sniffing and no fallback format. A trailing
-// .example suffix is ignored when deriving the format, so the shipped
-// configs/sample.yaml.example template parses like any other .yaml file.
 func LoadFile(path string) (*Config, error) {
 	ext := strings.ToLower(filepath.Ext(strings.TrimSuffix(path, ".example")))
 	switch ext {
@@ -40,8 +31,6 @@ func LoadFile(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// warn prints one stderr line per warning, prefixed with the config file it
-// came from.
 func warn(path string, warnings []string) {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", path, w)

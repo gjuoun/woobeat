@@ -16,25 +16,12 @@ import (
 	"woobeat/internal/rules"
 )
 
-// ErrNeedsRoot is returned when an operation needs privileges it does not have.
-// The caller (cmd/labctl) turns it into exit 77 with the exact sudo command.
 var ErrNeedsRoot = os.ErrPermission
 
-// darwinCoalesceBatchSize wraps upstream darwin utun (hardcoded BatchSize=1)
-// with zero-timeout poll(2) coalescing. The fakeTUN loopback harness (not a
-// real utun result) measured batch=2 gains of +10..17% across 64/512/1200B
-// while keeping 64B p50 at ~1.58x of 1-batch (under the 2x latency cap;
-// batch>=3 breached 2x due to upstream's 1024-deep outbound container queue).
-// Real utun validation remains blocked without root (DARWIN-REAL-UTUN=blocked).
 const darwinCoalesceBatchSize = 2
 
-// darwinCoalesceAdaptiveWindow is only armed after a Read actually coalesced
-// more than one packet; idle and single-packet reads stay zero-wait. It is a
-// small bounded wait to catch the next packet of a sustained burst without
-// paying the old fixed 50us window on every read.
 const darwinCoalesceAdaptiveWindow = 25 * time.Microsecond
 
-// Tunnel is a live utun interface with the embedded device attached.
 type Tunnel struct {
 	iface   string
 	conf    *config.Config
@@ -44,9 +31,6 @@ type Tunnel struct {
 	policy  *darwinPolicy
 }
 
-// BringUp creates the utun interface, configures its address, installs one route
-// per tunnel CIDR and starts the embedded device. It must run as root; the
-// error is wrapped so callers can tell "needs sudo" from a real failure.
 func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	if err := validateDarwinCarrier(conf); err != nil {
 		return nil, err
@@ -87,9 +71,6 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	}
 	t.carrier = newUserspaceCarrier(name, tdev, dev)
 
-	// ifconfig already created the connected routes for the interface
-	// subnets (v4 and v6), so only the remaining tunnel CIDRs need an
-	// explicit route.
 	locals := conf.Addresses.Prefixes()
 	for _, prefix := range AllowedIPs(conf) {
 		p := prefix.Masked()
@@ -123,9 +104,6 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	return t, nil
 }
 
-// configureDarwinAddresses applies every configured interface address in one
-// round: IPv4 uses the inet netmask form and IPv6 uses inet6, so a dual-stack
-// config does not lose its v6 address.
 func configureDarwinAddresses(runner *Runner, iface string, addrs config.PrefixList) error {
 	for _, addr := range addrs.Prefixes() {
 		if err := runner.SetAddress(iface, addr); err != nil {
@@ -135,10 +113,8 @@ func configureDarwinAddresses(runner *Runner, iface string, addrs config.PrefixL
 	return nil
 }
 
-// Interface is the utun name, e.g. utun4.
 func (t *Tunnel) Interface() string { return t.iface }
 
-// Carrier returns the active data-plane carrier kind (always userspace on darwin).
 func (t *Tunnel) Carrier() config.Carrier {
 	if t.carrier == nil {
 		return ""
@@ -146,7 +122,6 @@ func (t *Tunnel) Carrier() config.Carrier {
 	return t.carrier.Kind()
 }
 
-// Status queries live handshake and transfer stats from the active carrier.
 func (t *Tunnel) Status() (CarrierStatus, error) {
 	if t.carrier == nil {
 		return CarrierStatus{}, nil
@@ -154,9 +129,6 @@ func (t *Tunnel) Status() (CarrierStatus, error) {
 	return t.carrier.Status()
 }
 
-// ListenPort returns the actual UDP port the WireGuard device is bound to.
-// It reports 0 when the carrier is unavailable or Status fails; this method is
-// for metadata/observability only and intentionally does not return an error.
 func (t *Tunnel) ListenPort() int {
 	if t.carrier == nil {
 		return 0
@@ -168,9 +140,6 @@ func (t *Tunnel) ListenPort() int {
 	return st.ListenPort
 }
 
-// EndpointCandidates enumerates the local unicast addresses paired with the
-// live WireGuard listen port. It returns nil if the port or interfaces are
-// unknown; reporting callers treat nil as "nothing to advertise".
 func (t *Tunnel) EndpointCandidates() []netip.AddrPort {
 	port := t.ListenPort()
 	if port <= 0 {
@@ -202,19 +171,14 @@ func (t *Tunnel) EndpointCandidates() []netip.AddrPort {
 	return EndpointCandidates(ips, port)
 }
 
-// Routes returns the CIDRs routed through the tunnel.
 func (t *Tunnel) Routes() []netip.Prefix {
 	out := make([]netip.Prefix, len(t.routes))
 	copy(out, t.routes)
 	return out
 }
 
-// RouteCount is how many routes were installed (printed in the contract line).
 func (t *Tunnel) RouteCount() int { return len(t.routes) }
 
-// UpdatePeers hot-updates the peer list when the requested allowed-ips set
-// matches the routes already installed. Any route-set change is rejected because
-// it requires a full restart; on success t.conf.Peers is updated in place.
 func (t *Tunnel) UpdatePeers(peers []config.Peer) error {
 	current := canonicalPrefixes(t.routes)
 	desired := peerAllowedIPs(peers)
@@ -238,8 +202,6 @@ func (t *Tunnel) UpdatePeers(peers []config.Peer) error {
 	return nil
 }
 
-// UpdateLocalRecords replaces the local authoritative records served by this
-// tunnel's split-DNS server. With no DNS server configured it is a no-op.
 func (t *Tunnel) UpdateLocalRecords(records map[string]netip.Addr, suffix string) error {
 	if t.policy == nil || t.policy.dnsSrv == nil {
 		return nil
@@ -247,7 +209,6 @@ func (t *Tunnel) UpdateLocalRecords(records map[string]netip.Addr, suffix string
 	return t.policy.dnsSrv.UpdateLocalRecords(records, suffix)
 }
 
-// State renders what a later `labctl down` needs.
 func (t *Tunnel) State(configPath string) State {
 	routes := make([]string, 0, len(t.routes))
 	for _, p := range t.routes {
@@ -264,7 +225,6 @@ func (t *Tunnel) State(configPath string) State {
 	}
 }
 
-// Close removes policy rules, routes, stops the device and closes the interface.
 func (t *Tunnel) Close() error {
 	var firstErr error
 	keep := func(err error) {
@@ -289,10 +249,6 @@ func (t *Tunnel) Close() error {
 	return firstErr
 }
 
-// prefixWithinAny reports whether p is inside any of the interface's local
-// subnets. Darwin can configure both an IPv4 and an IPv6 address on the same
-// utun, so each family's connected route must stay out of Tunnel.routes and
-// the UpdatePeers comparison.
 func prefixWithinAny(p netip.Prefix, locals []netip.Prefix) bool {
 	for _, local := range locals {
 		if prefixWithin(p, local.Masked()) {
@@ -313,7 +269,6 @@ func excludeLocalPrefixes(in []netip.Prefix, locals []netip.Prefix) []netip.Pref
 	return out
 }
 
-// CleanupLeftovers removes macOS routes left behind by a crashed `labctl up`.
 func CleanupLeftovers(state State, audit io.Writer) error {
 	if state.Kind == "server" {
 		return fmt.Errorf("%w: server teardown is Linux-only", ErrUnsupportedServer)

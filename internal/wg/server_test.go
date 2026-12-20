@@ -492,12 +492,9 @@ func peerWithCIDRs(name string, cidrs ...string) config.Peer {
 func TestServerNftIsolationSemanticsEquivalent(t *testing.T) {
 	conf := &config.Config{Server: &config.ServerConfig{Egress: "eth0"}}
 	cases := []struct {
-		name  string
-		peers []config.Peer
-		// conf, when non-nil, overrides the default no-relay conf (relay case).
-		conf *config.Config
-		// relayAccepts lists concrete (src,dst) pairs a relay rule must
-		// accept before isolation (both directions are listed explicitly).
+		name         string
+		peers        []config.Peer
+		conf         *config.Config
 		relayAccepts [][2]netip.Addr
 	}{
 		{
@@ -590,16 +587,12 @@ func TestServerNftScriptScalesRules(t *testing.T) {
 	if got := countScriptDrops(legacy); got != 9900 {
 		t.Errorf("legacy 100-peer drop rules = %d, want 9900", got)
 	}
-	// Near-linear size: the legacy pairwise renderer's N=100 baseline was
-	// 165868B (m3w1 attribution); the named-set script must be a small
-	// fraction of it (absolute bound also asserted).
 	if len(script) >= len(legacy)/4 {
 		t.Errorf("100-peer script bytes = %d, want < legacy/4 = %d (script=%dB legacy=%dB)", len(script), len(legacy)/4, len(script), len(legacy))
 	}
 	if len(script) >= 30000 {
 		t.Errorf("100-peer script bytes = %d, want < 30000 absolute bound", len(script))
 	}
-	// Single final drop per family present.
 	for _, line := range []string{
 		"set wb_peers_v4 {",
 		"iifname \"woobeat-srv\" ip saddr @wb_peers_v4 ip daddr @wb_peers_v4 counter drop",
@@ -636,25 +629,13 @@ type nftDropRule struct {
 }
 
 type nftIsolationRule struct {
-	// sets maps set name -> prefixes (wb_peers_v4, wb_peer_0_v4, ...).
-	sets map[string][]netip.Prefix
-	// relay accepts parsed from forward chain (src prefixes, dst prefixes).
-	relay []nftDropRule
-	// returns: ordered (saddr set name, daddr set name) from peer_isolation.
-	returns [][2]string
-	// drops: ordered final (saddr set name, daddr set name) from peer_isolation.
-	drops [][2]string
-	// jumpInForward is true when forward contains the jump to peer_isolation.
+	sets          map[string][]netip.Prefix
+	relay         []nftDropRule
+	returns       [][2]string
+	drops         [][2]string
 	jumpInForward bool
-	// forwardReturnIdx is unused; peer_isolation is a regular chain, so
-	// falling off its end (or return) resumes forward after the jump.
 }
 
-// parseServerNFTIsolation interprets the named-set script structure:
-// set definitions, relay accepts in forward, the jump into peer_isolation,
-// return rules, and final per-family drops. Verdict: drop iff forward
-// reaches the jump (iifname matches), no earlier relay accept matched, no
-// return matched, and a final drop matched.
 func parseServerNFTIsolation(t *testing.T, script string) nftIsolationRule {
 	t.Helper()
 	rule := nftIsolationRule{sets: make(map[string][]netip.Prefix)}
@@ -799,9 +780,6 @@ func normalizedPeerPrefixSets(peers []config.Peer) [][]netip.Prefix {
 	return out
 }
 
-// referencePeerIsolationDrop is the legacy definition, kept independent of
-// the new rendering: drop iff some peer claims src and a different peer
-// claims dst.
 func referencePeerIsolationDrop(sets [][]netip.Prefix, src, dst netip.Addr) bool {
 	if src.Is4() != dst.Is4() {
 		return false
@@ -831,13 +809,6 @@ func relayVerdictAccepts(pairs [][2]netip.Addr, src, dst netip.Addr) bool {
 	return false
 }
 
-// scriptIsolationDrop interprets the parsed structure with nft semantics:
-// forward relay accepts first; then jump (when present) into
-// peer_isolation where a matching return resumes forward (not dropped)
-// and a matching final drop drops; falling through peer_isolation also
-// resumes forward (not dropped). Family is implied by saddr/daddr proto;
-// mismatched families never match (returns/drops carry their family via
-// the ip/ip6 token, checked by containment against v4/v6 sets).
 func scriptIsolationDrop(rules nftIsolationRule, src, dst netip.Addr) bool {
 	if src.Is4() != dst.Is4() {
 		return false

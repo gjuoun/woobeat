@@ -71,8 +71,6 @@ func TestRegisterFirstAndIdempotent(t *testing.T) {
 		t.Fatalf("version after first register = %d/%d, want 1", first.Snapshot.Version, r.Version())
 	}
 
-	// Same public key re-registered: idempotent, no token, no version bump,
-	// and another bootstrap hash is not consumed.
 	again, err := r.Register("OtherName", "pub-a", h2)
 	if err != nil {
 		t.Fatalf("Register idempotent: %v", err)
@@ -84,7 +82,6 @@ func TestRegisterFirstAndIdempotent(t *testing.T) {
 		t.Fatalf("idempotent register bumped version to %d", r.Version())
 	}
 
-	// h2 must still be available for a new key.
 	second, err := r.Register("Bob", "pub-b", h2)
 	if err != nil {
 		t.Fatalf("Register second with unconsumed hash: %v", err)
@@ -93,7 +90,6 @@ func TestRegisterFirstAndIdempotent(t *testing.T) {
 		t.Fatalf("unexpected second registration: %+v version=%d", second, r.Version())
 	}
 
-	// h1 was consumed by the first registration.
 	if _, err := r.Register("Mallory", "pub-m", h1); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("reused bootstrap hash error = %v, want ErrUnauthorized", err)
 	}
@@ -124,15 +120,12 @@ func TestBootstrapTokenOnceAndAuth(t *testing.T) {
 		t.Fatal("Authenticate accepted empty credential")
 	}
 
-	// Same bootstrap token cannot be reused by a new public key.
 	if _, err := r.Register("bob", "pub-b", hashOf("boot-a")); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("new key with used token error = %v, want ErrUnauthorized", err)
 	}
-	// Unknown token is unauthorized too.
 	if _, err := r.Register("bob", "pub-b", hashOf("nope")); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("expected ErrUnauthorized for unknown token")
 	}
-	// Empty token is unauthorized.
 	if _, err := r.Register("bob", "pub-b", nil); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("expected ErrUnauthorized for empty token")
 	}
@@ -166,7 +159,6 @@ func TestNameConflictSuffix(t *testing.T) {
 }
 
 func TestPoolExhausted(t *testing.T) {
-	// /29: network .0, broadcast .7, server .1 -> usable .2-.6 (5 addresses).
 	cfg := testConfig(t, "10.9.0.0/29", "10.9.0.1")
 	r := newTestRegistry(t, cfg)
 	hashes := make([][]byte, 6)
@@ -192,7 +184,6 @@ func TestPoolExhausted(t *testing.T) {
 	if r.Version() != 5 {
 		t.Fatalf("version after exhaustion = %d, want 5", r.Version())
 	}
-	// The failed registration must not consume its bootstrap hash.
 	if err := r.Remove("nodea"); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
@@ -309,12 +300,10 @@ func TestPersistenceReload(t *testing.T) {
 		t.Fatalf("reloaded Authenticate = %+v, %v", node, ok)
 	}
 
-	// Same key stays idempotent across reload.
 	again, err := r2.Register("whatever", "pub-a", nil)
 	if err != nil || again.Created || again.AllowedIP != a.AllowedIP {
 		t.Fatalf("reloaded idempotent register = %+v, %v", again, err)
 	}
-	// Remaining bootstrap hash still works and allocation continues after .2.
 	b, err := r2.Register("bob", "pub-b", hashOf("b2"))
 	if err != nil {
 		t.Fatalf("reloaded Register bob: %v", err)
@@ -358,25 +347,20 @@ func TestImportNodeUniqueness(t *testing.T) {
 		t.Fatalf("version = %d, want 1", r.Version())
 	}
 
-	// Duplicate name.
 	if err := r.ImportNode("alice", "pub-x", netip.MustParseAddr("10.0.0.10")); err == nil {
 		t.Fatal("duplicate name accepted")
 	}
-	// Duplicate public key.
 	if err := r.ImportNode("other", "pub-a", netip.MustParseAddr("10.0.0.10")); err == nil {
 		t.Fatal("duplicate public key accepted")
 	}
-	// Duplicate address.
 	if err := r.ImportNode("other", "pub-x", netip.MustParseAddr("10.0.0.2")); err == nil {
 		t.Fatal("duplicate address accepted")
 	}
-	// Reserved/outside addresses.
 	for _, addr := range []string{"10.0.0.0", "10.0.0.1", "10.0.0.255", "10.0.1.2"} {
 		if err := r.ImportNode("other", "pub-x", netip.MustParseAddr(addr)); err == nil {
 			t.Fatalf("reserved address %s accepted", addr)
 		}
 	}
-	// Invalid name.
 	if err := r.ImportNode("-bad", "pub-x", netip.MustParseAddr("10.0.0.10")); !errors.Is(err, ErrInvalidName) {
 		t.Fatalf("invalid name error = %v", err)
 	}
@@ -384,7 +368,6 @@ func TestImportNodeUniqueness(t *testing.T) {
 		t.Fatalf("failed imports bumped version to %d", r.Version())
 	}
 
-	// Import advances nextIP past the imported address.
 	if err := r.ImportNode("bob", "pub-b", netip.MustParseAddr("10.0.0.10")); err != nil {
 		t.Fatalf("ImportNode bob: %v", err)
 	}
@@ -406,7 +389,6 @@ func TestImportNodeUniqueness(t *testing.T) {
 func TestSnapshotDNSAndSorting(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	r := newTestRegistry(t, cfg)
-	// Import addresses out of order to verify peer sorting by IP.
 	if err := r.ImportNode("zed", "pub-z", netip.MustParseAddr("10.0.0.20")); err != nil {
 		t.Fatalf("import zed: %v", err)
 	}
@@ -650,7 +632,6 @@ func TestSetNodeEndpointsValidationAndVersion(t *testing.T) {
 		t.Fatalf("version = %d, want %d", r.Version(), before+1)
 	}
 
-	// Same set (duplicates and reordering) must not bump the version.
 	changed, err = r.SetNodeEndpoints("alice", []string{
 		"10.1.2.3:51820",
 		"192.168.1.20:51820",
@@ -662,7 +643,6 @@ func TestSetNodeEndpointsValidationAndVersion(t *testing.T) {
 		t.Fatalf("version after repeat = %d, want %d", r.Version(), before+1)
 	}
 
-	// Clearing endpoints is a change; clearing again is not.
 	changed, err = r.SetNodeEndpoints("alice", nil)
 	if err != nil || !changed {
 		t.Fatalf("clear SetNodeEndpoints = %v, %v; want changed", changed, err)
@@ -673,7 +653,6 @@ func TestSetNodeEndpointsValidationAndVersion(t *testing.T) {
 		t.Fatalf("repeat clear = %v, %v version=%d; want unchanged", changed, err, r.Version())
 	}
 
-	// Link-local is allowed.
 	if changed, err := r.SetNodeEndpoints("alice", []string{"169.254.10.1:51820"}); err != nil || !changed {
 		t.Fatalf("link-local SetNodeEndpoints = %v, %v; want accepted", changed, err)
 	}
@@ -726,12 +705,10 @@ func TestNodeEndpointsExposeAndPersistence(t *testing.T) {
 		t.Fatalf("SetNodeEndpoints = %v, %v", changed, err)
 	}
 
-	// Default ExposeEndpoints=false: stored but omitted from snapshot.
 	hidden := r.Snapshot()
 	if len(hidden.Peers) != 1 || len(hidden.Peers[0].Endpoints) != 0 {
 		t.Fatalf("hidden snapshot endpoints = %+v, want omitted", hidden.Peers)
 	}
-	// Stored state still carries the endpoints.
 	data, err := os.ReadFile(cfg.StatePath)
 	if err != nil {
 		t.Fatalf("read state: %v", err)
@@ -740,7 +717,6 @@ func TestNodeEndpointsExposeAndPersistence(t *testing.T) {
 		t.Fatalf("state file missing stored endpoints: %s", data)
 	}
 
-	// Reload without expose: still hidden; reload with expose: visible sorted.
 	r2, err := NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("reload hidden: %v", err)
@@ -760,10 +736,6 @@ func TestNodeEndpointsExposeAndPersistence(t *testing.T) {
 	}
 }
 
-// TestPersistenceConfigChangeAdvancesVersion pins that a restart with a
-// changed snapshot-affecting coordinator config (e.g. direct-peers flipped)
-// advances the snapshot version so conditional pollers do not keep a stale
-// ETag/snapshot.
 func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 	cfg := testConfig(t, "10.0.0.0/24", "10.0.0.1")
 	cfg.ExposeEndpoints = true
@@ -778,7 +750,6 @@ func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 		t.Fatalf("initial version/etag = %d/%s, want 1/\"v1\"", r.Version(), r.ETag())
 	}
 
-	// Same config reload: version unchanged.
 	rSame, err := NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("reload same cfg: %v", err)
@@ -787,7 +758,6 @@ func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 		t.Fatalf("same-cfg reload version/direct = %d/%v, want 1/false", rSame.Version(), rSame.Snapshot().DirectPeers)
 	}
 
-	// Flip direct-peers: snapshot content changes, so version and ETag advance.
 	cfg.DirectPeers = true
 	rFlip, err := NewRegistry(cfg)
 	if err != nil {
@@ -799,7 +769,6 @@ func TestPersistenceConfigChangeAdvancesVersion(t *testing.T) {
 	if !rFlip.Snapshot().DirectPeers {
 		t.Fatal("flipped snapshot direct_peers = false, want true")
 	}
-	// Persisted state remembers the new config: a second reload stays at v2.
 	rFlip2, err := NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("second reload flipped cfg: %v", err)
@@ -835,7 +804,6 @@ func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
 		t.Fatalf("version = %d, want %d", r.Version(), before+1)
 	}
 
-	// Same normalized set must not bump the version or rewrite state.
 	stateBefore, err := os.ReadFile(cfg.StatePath)
 	if err != nil {
 		t.Fatalf("read state: %v", err)
@@ -858,7 +826,6 @@ func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
 		t.Fatal("unchanged observed endpoints rewrote state file")
 	}
 
-	// Persisted state carries observed endpoints sorted, separately from reported.
 	var persisted registryState
 	if err := json.Unmarshal(stateAfter, &persisted); err != nil {
 		t.Fatalf("decode state: %v", err)
@@ -878,7 +845,6 @@ func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
 		t.Fatalf("persisted reported endpoints = %v, want none", alice.Endpoints)
 	}
 
-	// Reload keeps observations hidden from snapshot while switches are off.
 	r2, err := NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
@@ -887,7 +853,6 @@ func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
 		t.Fatalf("reloaded hidden snapshot endpoints = %v, want none", got)
 	}
 
-	// Clearing observations is a change; clearing again is not.
 	changed, err = r2.SetNodeObservedEndpoints("alice", nil)
 	if err != nil || !changed {
 		t.Fatalf("clear SetNodeObservedEndpoints = %v, %v; want changed", changed, err)
@@ -898,7 +863,6 @@ func TestSetNodeObservedEndpointsValidationAndPersistence(t *testing.T) {
 		t.Fatalf("repeat clear = %v, %v version=%d; want unchanged", changed, err, r2.Version())
 	}
 
-	// Same validation rules as reported endpoints.
 	ver := r2.Version()
 	bad := []struct {
 		name string
@@ -988,7 +952,6 @@ func TestSnapshotObservedEndpointGating(t *testing.T) {
 					}
 				}
 			}
-			// Admin view never includes observed endpoints.
 			nodes := r.Nodes()
 			if len(nodes) != 1 || len(nodes[0].Endpoints) != 1 || nodes[0].Endpoints[0] != reported[0] {
 				t.Fatalf("admin nodes = %+v, want reported only %v", nodes, reported)
@@ -1004,7 +967,6 @@ func TestLoadOldStateWithoutObservedEndpoints(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// Pre-WP2 state: node records have endpoints but no observed_endpoints.
 	old := `{"version":1,"next_ip":"10.0.0.3","nodes":[{"name":"alice","public_key":"pub-a","allowed_ip":"10.0.0.2","endpoints":["192.168.1.20:51820"]}],"bootstrap_hashes":[],"cred_hashes":[]}`
 	if err := os.WriteFile(cfg.StatePath, []byte(old), 0o600); err != nil {
 		t.Fatalf("write old state: %v", err)
@@ -1033,7 +995,6 @@ func TestLoadOldStateWithoutEndpoints(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// Old Wave3 state: node records have no endpoints field at all.
 	old := `{"version":1,"next_ip":"10.0.0.3","nodes":[{"name":"alice","public_key":"pub-a","allowed_ip":"10.0.0.2"}],"bootstrap_hashes":[],"cred_hashes":[]}`
 	if err := os.WriteFile(cfg.StatePath, []byte(old), 0o600); err != nil {
 		t.Fatalf("write old state: %v", err)
@@ -1115,7 +1076,7 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 	before := r.Version()
 	changed, errs, err := r.SetObservedEndpointsBatch(map[string][]string{
 		"alice": {"203.0.113.7:51820", "198.51.100.20:51820"},
-		"bob":   {"127.0.0.1:51820"}, // invalid: loopback
+		"bob":   {"127.0.0.1:51820"},
 		"ghost": {"203.0.113.9:51820"},
 		"carol": {},
 	})
@@ -1131,7 +1092,6 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 	if len(errs) != 2 || errs["bob"] == nil || errs["ghost"] == nil {
 		t.Fatalf("batch errors = %v, want errors for bob and ghost", errs)
 	}
-	// Valid alice update still applied; invalid bob and unknown ghost did not.
 	snap := r.Snapshot()
 	byName := map[string]Node{}
 	for _, n := range snap.Peers {
@@ -1144,7 +1104,6 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 	if got := byName["bob"].ObservedEndpoints; len(got) != 0 {
 		t.Fatalf("bob observed endpoints = %v, want none", got)
 	}
-	// Persisted state contains the batch change and is reloadable.
 	r2, err := NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("reload after batch: %v", err)
@@ -1163,8 +1122,6 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 		t.Fatal("reloaded snapshot missing alice")
 	}
 
-	// Applying the same batch again (including clearing carol) is a no-op:
-	// no version bump and no state rewrite.
 	stateBefore, err := os.ReadFile(cfg.StatePath)
 	if err != nil {
 		t.Fatalf("read state: %v", err)
@@ -1188,7 +1145,6 @@ func TestSetObservedEndpointsBatch(t *testing.T) {
 		t.Fatal("no-op batch rewrote state file")
 	}
 
-	// Clearing alice in a batch is a change; an all-invalid batch is not.
 	changed, errs, err = r2.SetObservedEndpointsBatch(map[string][]string{"alice": {}})
 	if err != nil || !changed || len(errs) != 0 {
 		t.Fatalf("clear batch = changed %v errs %v err %v; want changed", changed, errs, err)
@@ -1236,7 +1192,6 @@ func TestPersistStateCompactAndCrashRecoveryEquivalent(t *testing.T) {
 	if len(tmp) != 0 {
 		t.Fatalf("leftover temp state files: %v", tmp)
 	}
-	// A fresh registry can recover the committed state after a simulated crash.
 	r2, err := NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("recovery load: %v", err)
@@ -1268,8 +1223,6 @@ func TestPersistFailureLeavesStateUnchangedAndCleansTemp(t *testing.T) {
 	oldVersion := r.Version()
 	oldSnapshot := r.Snapshot()
 
-	// Make the rename target a directory so persist fails after the temp file
-	// is written and synced.
 	if err := os.Remove(cfg.StatePath); err != nil {
 		t.Fatalf("remove state: %v", err)
 	}
@@ -1292,7 +1245,6 @@ func TestPersistFailureLeavesStateUnchangedAndCleansTemp(t *testing.T) {
 	if len(tmp) != 0 {
 		t.Fatalf("failed persist left temp files: %v", tmp)
 	}
-	// Restore the previous state file; it must still load as the old version.
 	if err := os.Remove(cfg.StatePath); err != nil {
 		t.Fatalf("remove state dir: %v", err)
 	}
@@ -1365,7 +1317,6 @@ func TestRegistryConcurrentReadsAndEndpointWrites(t *testing.T) {
 	cred := credHash(b.NodeToken)
 
 	var wg sync.WaitGroup
-	// Writer updates endpoints while readers exercise all read paths.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

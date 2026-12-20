@@ -11,10 +11,6 @@ import (
 	"testing"
 )
 
-// TestCleanupPolicyLeftovers pins the exact leftover argv for a policy
-// tunnel: nft table delete, the six IPv6 and six IPv4 fwmark ip-rule deletes
-// at prefs 5185..5180 with their full creation specs, and the dual-family
-// table 51820 flush. A wrong route table records no flush.
 func TestCleanupPolicyLeftovers(t *testing.T) {
 	rec := newRecorder()
 	orig := cgroupRoot
@@ -52,9 +48,6 @@ func TestCleanupPolicyLeftovers(t *testing.T) {
 	}
 }
 
-// TestCleanupPolicyLeftoversToleratesGoneArtifacts pins idempotency: every
-// delete failing with already-gone errors still completes the full argv
-// sequence.
 func TestCleanupPolicyLeftoversToleratesGoneArtifacts(t *testing.T) {
 	rec := newRecorder()
 	rec.err = errors.New("exit status 2: RTNETLINK answers: No such process")
@@ -67,9 +60,6 @@ func TestCleanupPolicyLeftoversToleratesGoneArtifacts(t *testing.T) {
 	}
 }
 
-// TestCleanupAppCgroupLeftovers pins that only woobeat-app-* dirs under the
-// cgroup root are removed, procs are moved back to the root cgroup first,
-// and foreign dirs survive.
 func TestCleanupAppCgroupLeftovers(t *testing.T) {
 	root := t.TempDir()
 	orig := cgroupRoot
@@ -97,10 +87,6 @@ func TestCleanupAppCgroupLeftovers(t *testing.T) {
 	if got := strings.TrimSpace(string(rootProcs)); got != "4242" {
 		t.Errorf("root cgroup.procs = %q, want 4242 moved back", got)
 	}
-	// On a real cgroupfs rmdir removes the pseudo-files with the directory.
-	// The temp-dir fixture is a regular filesystem, so its fake cgroup.procs
-	// file must be removed before a second cleanup can drop the empty dir.
-	// Tolerate the cgroupfs case where the file vanished with the first remove.
 	if err := os.Remove(filepath.Join(appDir, "cgroup.procs")); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("remove fixture cgroup.procs: %v", err)
 	}

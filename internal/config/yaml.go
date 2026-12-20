@@ -18,23 +18,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// cmdTag marks a YAML scalar whose value is a shell command: at parse time
-// the command runs under sh -c (no stdin, a fixed 30s timeout) and its
-// stdout, with trailing whitespace trimmed, becomes the field value. Only
-// the two secret fields accept it — everywhere else it is a hard error.
 const cmdTag = "!command"
 
-// errCommandScope explains the !command whitelist.
 var errCommandScope = errors.New("!command is only allowed on interface.private-key and peers[].preshared-key")
 
-// commandTimeout bounds each !command execution. It is a package var so
-// tests can shorten it; the shipped value is a fixed 30s by design, not a
-// user-configurable knob.
 var commandTimeout = 30 * time.Second
 
-// yamlSecret resolves val to a secret value: a plain scalar, or a !command
-// scalar whose trimmed stdout becomes the value. Command stdout is never
-// echoed — not in errors, not anywhere.
 func yamlSecret(val *yaml.Node, path string) (value string, fromCommand bool, err error) {
 	if val.Tag != cmdTag {
 		if val.Kind != yaml.ScalarNode {
@@ -52,9 +41,6 @@ func yamlSecret(val *yaml.Node, path string) (value string, fromCommand bool, er
 	return out, true, nil
 }
 
-// runCommand executes cmd via sh -c with no stdin and the fixed
-// commandTimeout. On failure the error carries the exit status and a stderr
-// summary; stdout is discarded, never reported.
 func runCommand(cmd, path string, line int) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -79,23 +65,12 @@ func runCommand(cmd, path string, line int) (string, error) {
 	return strings.TrimRight(stdout.String(), " \t\r\n"), nil
 }
 
-// resolveTimeout bounds all host-alias lookups of one parse, shared across
-// aliases. A package var so tests can shorten it; the shipped value is a
-// fixed 5s, not configurable.
 var resolveTimeout = 5 * time.Second
 
-// lookupIP resolves a host name to its addresses. A package var so tests
-// swap in a stub instead of betting on the machine's resolver.
 var lookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
-// yamlAllowedIPs reads allowed-ips entries: CIDRs (anything containing "/")
-// and host aliases (everything else). Aliases are resolved synchronously
-// under ctx, expanded to one /32 (IPv6 /128) per address in Addr.Compare
-// order, appended to the CIDR pool, and recorded with their raw text kept
-// verbatim. A malformed slash-shaped entry is a prefix error, never treated
-// as a host name.
 func yamlAllowedIPs(ctx context.Context, val *yaml.Node, path string) ([]netip.Prefix, []HostAlias, error) {
 	if err := rejectCommand(val, path); err != nil {
 		return nil, nil, err
@@ -147,8 +122,6 @@ func yamlAllowedIPs(ctx context.Context, val *yaml.Node, path string) ([]netip.P
 	return cidrs, aliases, nil
 }
 
-// unresolvedHost classifies an alias lookup failure. The message never
-// contains resolver output beyond the error summary.
 func unresolvedHost(host string, err error) error {
 	if err == nil {
 		return fmt.Errorf("%w %q: the resolver returned no addresses", ErrUnresolvedHost, host)
@@ -156,7 +129,6 @@ func unresolvedHost(host string, err error) error {
 	return fmt.Errorf("%w %q: %w", ErrUnresolvedHost, host, err)
 }
 
-// rejectCommand reports a !command on a field outside the secret whitelist.
 func rejectCommand(val *yaml.Node, path string) error {
 	if val.Tag == cmdTag {
 		return fieldErr(path, val.Line, errCommandScope)
@@ -164,15 +136,6 @@ func rejectCommand(val *yaml.Node, path string) error {
 	return nil
 }
 
-// ParseYAML parses a YAML client configuration from r.
-//
-// The schema mirrors Config: an interface mapping (addresses, private-key,
-// mtu, listen-port, dns) and a non-empty peers list (public-key,
-// preshared-key, endpoint, allowed-ips, keepalive). Every value is routed
-// through the package's validated constructors, and every error names the
-// YAML path and line it came from, so errors.Is keeps classifying by the
-// existing sentinels. Scalar types are strict: integer fields reject quoted
-// numbers, and the library's raw "cannot unmarshal" wording never surfaces.
 func ParseYAML(r io.Reader) (*Config, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -180,7 +143,7 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, err // yaml.v3 syntax errors already carry "line N"
+		return nil, err
 	}
 	root := &doc
 	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
@@ -194,7 +157,6 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	}
 
 	cfg := &Config{MTU: DefaultMTU, Carrier: CarrierAuto, Mode: ModeClient}
-	// One shared deadline for every host-alias lookup this parse performs.
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
 	var haveInterface, havePeers, haveRules bool
@@ -231,7 +193,6 @@ func ParseYAML(r io.Reader) (*Config, error) {
 			haveRules = true
 			return parseYAMLRules(cfg, val)
 		default:
-			// Keep the client unknown-key wording unchanged.
 			return fieldErr(key, keyNode.Line, unknownKeyErr(key, "interface, peers, dns, rules, coordinator, mode, server"))
 		}
 		return nil
@@ -262,8 +223,6 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	if err := validateYAMLMode(cfg, haveRules); err != nil {
 		return nil, err
 	}
-	// A coordinator client may omit both upstreams: applySnapshotToConfig fills
-	// tunnel-upstream from the snapshot. Static configs still need one.
 	if cfg.DNS != nil && cfg.Coordinator == nil && len(cfg.DNS.TunnelUpstream) == 0 && len(cfg.DNS.DirectUpstream) == 0 {
 		return nil, fieldErr("dns", dnsLine, fmt.Errorf("%w: at least one of tunnel-upstream or direct-upstream is required", ErrInvalidDNS))
 	}
@@ -284,9 +243,6 @@ func ParseYAML(r io.Reader) (*Config, error) {
 	return cfg, nil
 }
 
-// validateYAMLMode enforces the mode-specific shape after the whole document
-// has been walked. Client mode keeps the original client validation; server
-// mode requires the egress-node shape and passive, single-host peers.
 func validateYAMLMode(cfg *Config, haveRules bool) error {
 	if cfg.Coordinator != nil && cfg.Mode == ModeServer {
 		return fmt.Errorf("coordinator: %w: coordinator is client-only", ErrInvalidCoordinator)
@@ -342,7 +298,6 @@ func validateYAMLMode(cfg *Config, haveRules bool) error {
 	return nil
 }
 
-// isHostPrefix reports whether p is a single host route after unmapping.
 func isHostPrefix(p netip.Prefix) bool {
 	if !p.IsValid() {
 		return false
@@ -494,10 +449,6 @@ func parseYAMLServerCoord(srv *ServerConfig, m *yaml.Node) error {
 	return nil
 }
 
-// yamlRelayPairs reads server.coord.relay-pairs: a sequence of pairs, each
-// pair a sequence of exactly two scalar string node names. Names are
-// normalized, each pair is sorted lexicographically, self-pairs are
-// rejected, and duplicates (after normalization) are dropped.
 func yamlRelayPairs(val *yaml.Node, path string) ([]RelayPair, error) {
 	if err := rejectCommand(val, path); err != nil {
 		return nil, err
@@ -633,9 +584,6 @@ func validateServerCoord(srv *ServerConfig) error {
 	if addr.IsMulticast() {
 		return fmt.Errorf("server.coord.listen: %w: coord listen must bind an intranet interface address, not multicast address %s", ErrInvalidCoord, host)
 	}
-	// Intranet only: RFC1918/ULA via IsPrivate, plus link-local and
-	// loopback (loopback is accepted for local debugging only). Public
-	// and other global unicast addresses are rejected.
 	if !addr.IsPrivate() && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() {
 		return fmt.Errorf("server.coord.listen: %w: %s is not an intranet address: coord listen must bind an RFC1918, IPv6 ULA, link-local or loopback (local debugging only) interface address, not a public/global address", ErrInvalidCoord, host)
 	}
@@ -1203,7 +1151,6 @@ func parseYAMLRuleMatch(m *yaml.Node, path string) (RuleMatch, error) {
 	return out, nil
 }
 
-// fieldErr prefixes err with the YAML path and the line the value came from.
 func fieldErr(path string, line int, err error) error {
 	if path == "" {
 		return fmt.Errorf("line %d: %w", line, err)
@@ -1214,14 +1161,10 @@ func fieldErr(path string, line int, err error) error {
 	return fmt.Errorf("%s (line %d): %w", path, line, err)
 }
 
-// unknownKeyErr names the offending key and the legal alternatives.
 func unknownKeyErr(key, valid string) error {
 	return fmt.Errorf("unknown key %q: valid keys are %s", key, valid)
 }
 
-// walkMapping iterates a YAML mapping in document order. yaml.v3 keeps
-// duplicate keys in the Node tree without complaint, so duplicates are
-// rejected here — explicitly, not last-wins.
 func walkMapping(m *yaml.Node, path string, fn func(key string, keyNode, val *yaml.Node) error) error {
 	if len(m.Content)%2 != 0 {
 		return fmt.Errorf("line %d: malformed mapping (odd number of entries)", m.Line)
@@ -1252,9 +1195,6 @@ func joinPath(parent, key string) string {
 	return parent + "." + key
 }
 
-// yamlStr returns the text of a scalar node; the field's constructor
-// validates it. !command is rejected here: only the two secret fields run
-// commands.
 func yamlStr(val *yaml.Node, path string) (string, error) {
 	if err := rejectCommand(val, path); err != nil {
 		return "", err
@@ -1265,8 +1205,6 @@ func yamlStr(val *yaml.Node, path string) (string, error) {
 	return val.Value, nil
 }
 
-// yamlIntScalar returns the text of an !!int scalar. Quoted numbers (tag
-// !!str) and every other tag are rejected: the strict-scalar decision.
 func yamlIntScalar(val *yaml.Node, path string) (string, error) {
 	if err := rejectCommand(val, path); err != nil {
 		return "", err
@@ -1280,8 +1218,6 @@ func yamlIntScalar(val *yaml.Node, path string) (string, error) {
 	return val.Value, nil
 }
 
-// yamlKeepalive parses an integer or the literal "off"; anything else —
-// including a quoted number — is a type error.
 func yamlKeepalive(val *yaml.Node, path string) (Keepalive, error) {
 	if err := rejectCommand(val, path); err != nil {
 		return 0, err
@@ -1302,8 +1238,6 @@ func yamlKeepalive(val *yaml.Node, path string) (Keepalive, error) {
 	return 0, fieldErr(path, val.Line, errors.New(`want an integer or "off" (quoted numbers are rejected)`))
 }
 
-// parseYAMLDNS records one warning per dns entry. dns is accepted (scalar or
-// scalar list) and never acted on, matching the old conf parser's stance.
 func parseYAMLDNS(cfg *Config, val *yaml.Node, path string) error {
 	switch val.Kind {
 	case yaml.ScalarNode:
@@ -1332,7 +1266,6 @@ func dnsWarning(v string) string {
 	return "ignoring dns: " + v + ": DNS is not configured by labctl, so queries may leak outside the tunnel"
 }
 
-// yamlCIDRs reads a list of CIDR text elements for addresses/allowed-ips.
 func yamlCIDRs(val *yaml.Node, path string) ([]netip.Prefix, error) {
 	if err := rejectCommand(val, path); err != nil {
 		return nil, err

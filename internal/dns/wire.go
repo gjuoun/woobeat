@@ -1,6 +1,3 @@
-// Package dns implements a lightweight split-DNS UDP/TCP forwarder that routes
-// queries according to rules.Engine and invokes a pre-reply IPObserver hook so
-// dynamic kernel sets/routes are populated before the client sends its first packet.
 package dns
 
 import (
@@ -12,16 +9,12 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// parsedQuery is the normalised result of ParseQuery, carried from the UDP
-// fast path to the worker so a forwarded query is parsed once.
 type parsedQuery struct {
 	qname string
 	qtype dnsmessage.Type
 	qid   uint16
 }
 
-// ParseQuery parses a DNS query wire packet and returns the normalised
-// lowercase QNAME (without trailing dot), QTYPE, and message ID.
 func ParseQuery(pkt []byte) (qname string, qtype dnsmessage.Type, id uint16, err error) {
 	var p dnsmessage.Parser
 	hdr, err := p.Start(pkt)
@@ -36,16 +29,11 @@ func ParseQuery(pkt []byte) (qname string, qtype dnsmessage.Type, id uint16, err
 	return name, q.Type, hdr.ID, nil
 }
 
-// ExtractAnswerIPs parses a DNS response wire packet and returns all unique
-// A/AAAA answer addresses together with the minimum answer TTL in seconds.
 func ExtractAnswerIPs(pkt []byte) ([]netip.Addr, uint32, error) {
 	_, ips, minTTL, err := extractAnswerIPs(pkt)
 	return ips, minTTL, err
 }
 
-// extractAnswerIPs is ExtractAnswerIPs also returning the reply header RCode so
-// the split-DNS miss path can share one parse between the observer and the
-// cache decision instead of unpacking the reply twice.
 func extractAnswerIPs(pkt []byte) (rcode dnsmessage.RCode, ips []netip.Addr, minTTL uint32, err error) {
 	var p dnsmessage.Parser
 	hdr, err := p.Start(pkt)
@@ -106,15 +94,12 @@ func extractAnswerIPs(pkt []byte) (rcode dnsmessage.RCode, ips []netip.Addr, min
 	return rcode, ips, minTTL, nil
 }
 
-// isTruncated reports whether a DNS response carries the TC truncation bit.
 func isTruncated(pkt []byte) bool {
 	var p dnsmessage.Parser
 	hdr, err := p.Start(pkt)
 	return err == nil && hdr.Truncated
 }
 
-// newResponse parses query and returns a response skeleton echoing its ID,
-// recursion flags and first question (when present).
 func newResponse(query []byte, rcode dnsmessage.RCode) (dnsmessage.Message, error) {
 	var p dnsmessage.Parser
 	hdr, err := p.Start(query)
@@ -136,7 +121,6 @@ func newResponse(query []byte, rcode dnsmessage.RCode) (dnsmessage.Message, erro
 	return resp, nil
 }
 
-// BuildServFail builds a minimal SERVFAIL response matching query's ID and question.
 func BuildServFail(query []byte) ([]byte, error) {
 	return buildServFailInto(query, nil)
 }
@@ -149,9 +133,6 @@ func buildServFailInto(query, dst []byte) ([]byte, error) {
 	return packResponse(resp, dst)
 }
 
-// BuildAnswer builds an authoritative answer for query carrying addr with the
-// given TTL. A/AAAA records are emitted according to the query QTYPE; a
-// mismatched address family or unsupported QTYPE yields an empty NOERROR reply.
 func BuildAnswer(query []byte, addr netip.Addr, ttl uint32) ([]byte, error) {
 	return buildAnswerInto(query, addr, ttl, nil)
 }
@@ -190,7 +171,6 @@ func buildAnswerInto(query []byte, addr netip.Addr, ttl uint32, dst []byte) ([]b
 	return packResponse(resp, dst)
 }
 
-// BuildNXDomain builds an NXDOMAIN response matching query's ID and question.
 func BuildNXDomain(query []byte) ([]byte, error) {
 	return buildNXDomainInto(query, nil)
 }
@@ -203,7 +183,6 @@ func buildNXDomainInto(query, dst []byte) ([]byte, error) {
 	return packResponse(resp, dst)
 }
 
-// BuildNoData builds an empty NOERROR response matching query's ID and question.
 func BuildNoData(query []byte) ([]byte, error) {
 	return buildNoDataInto(query, nil)
 }
@@ -216,8 +195,6 @@ func buildNoDataInto(query, dst []byte) ([]byte, error) {
 	return packResponse(resp, dst)
 }
 
-// packResponse packs resp, reusing dst's capacity when provided. Public Build*
-// helpers pass nil and keep using Message.Pack's baseline allocation shape.
 func packResponse(resp dnsmessage.Message, dst []byte) ([]byte, error) {
 	if dst == nil {
 		return resp.Pack()

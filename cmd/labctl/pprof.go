@@ -16,9 +16,6 @@ import (
 
 const envPProfAddr = "WOOBEAT_PPROF_ADDR"
 
-// pprofListenAddr validates WOOBEAT_PPROF_ADDR. Empty disables the endpoint.
-// A non-empty value must be a literal loopback IP with a port (for example
-// 127.0.0.1:6060 or [::1]:6060) so the debug surface can never bind a NIC.
 func pprofListenAddr(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
@@ -33,9 +30,6 @@ func pprofListenAddr(raw string) (string, error) {
 	return addrPort.String(), nil
 }
 
-// startPProfFromEnv starts the pprof/stats server when WOOBEAT_PPROF_ADDR is
-// set and valid. Empty means disabled and returns (nil, nil). The server lives
-// until the process exits.
 func startPProfFromEnv() (*http.Server, error) {
 	addr, err := pprofListenAddr(os.Getenv(envPProfAddr))
 	if err != nil || addr == "" {

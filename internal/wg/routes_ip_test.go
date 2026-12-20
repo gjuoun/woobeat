@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// TestIPAddressAndLinkCommands pins the iproute2 argv shape that replaces the
-// macOS `ifconfig <iface> inet <a> <a> netmask <hex> up` pair.
 func TestIPAddressAndLinkCommands(t *testing.T) {
 	rec := newRecorder()
 	r := rec.runner()
@@ -36,8 +34,6 @@ func TestIPAddressAndLinkCommands(t *testing.T) {
 	}
 }
 
-// TestIPRouteCommands pins the add/del pair. The prefix is masked before it
-// reaches the argv, the same normalization the macOS AddRoute does.
 func TestIPRouteCommands(t *testing.T) {
 	rec := newRecorder()
 	r := rec.runner()
@@ -59,8 +55,6 @@ func TestIPRouteCommands(t *testing.T) {
 	}
 }
 
-// TestIPHelpersIPv6Commands pins the v6 argv shapes: `ip -6 addr add` and
-// `ip -6 route add/del`, with route prefixes masked and dev preserved.
 func TestIPHelpersIPv6Commands(t *testing.T) {
 	rec := newRecorder()
 	r := rec.runner()
@@ -92,8 +86,6 @@ func TestIPHelpersIPv6Commands(t *testing.T) {
 	}
 }
 
-// TestFlushIPRouteTableBothFamilies pins that a numbered table flush covers
-// both the v4 and v6 route tables with the same table number.
 func TestFlushIPRouteTableBothFamilies(t *testing.T) {
 	rec := newRecorder()
 	if err := rec.runner().FlushIPRouteTable(51820); err != nil {
@@ -108,8 +100,6 @@ func TestFlushIPRouteTableBothFamilies(t *testing.T) {
 	}
 }
 
-// TestFlushIPRouteTableAttemptsBothFamiliesOnError proves a v4 flush failure
-// does not skip the v6 flush, and the failure is still reported.
 func TestFlushIPRouteTableAttemptsBothFamiliesOnError(t *testing.T) {
 	rec := newRecorder()
 	rec.err = errors.New("exit status 2")
@@ -125,7 +115,6 @@ func TestFlushIPRouteTableAttemptsBothFamiliesOnError(t *testing.T) {
 	}
 }
 
-// TestIPCommandFailureIsReported proves a failed ip call names the command.
 func TestIPCommandFailureIsReported(t *testing.T) {
 	rec := newRecorder()
 	rec.err = errors.New("exit status 2")

@@ -1,4 +1,3 @@
-// Command labctl is the experimental WireGuard client backend for woobeat.
 package main
 
 import (
@@ -19,7 +18,6 @@ accept !command secrets (sh -c, fixed 30s timeout), and allowed-ips accepts host
 aliases resolved at parse time; .conf files are no longer supported.
 `
 
-// exitNeedsRoot tells callers "this is not broken, it just needs sudo".
 const exitNeedsRoot = 77
 
 func main() {

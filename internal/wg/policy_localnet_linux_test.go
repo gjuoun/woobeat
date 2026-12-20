@@ -19,8 +19,6 @@ func newRouteLocalnetTestPolicy() *linuxPolicy {
 	}
 }
 
-// TestPolicyRouteLocalnetRecordsAndRestores pins the policy layer sequence:
-// read the original 0, write 1, then Close writes the original 0 back.
 func TestPolicyRouteLocalnetRecordsAndRestores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "route_localnet")
 	if err := os.WriteFile(path, []byte("0\n"), 0o644); err != nil {
@@ -61,8 +59,6 @@ func TestPolicyRouteLocalnetRecordsAndRestores(t *testing.T) {
 	}
 }
 
-// TestPolicyRouteLocalnetAlreadyOneNoWrite pins that an original value of 1
-// is left untouched: neither enable nor Close writes the sysctl.
 func TestPolicyRouteLocalnetAlreadyOneNoWrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "route_localnet")
 	if err := os.WriteFile(path, []byte("1\n"), 0o644); err != nil {
@@ -103,8 +99,6 @@ func TestPolicyRouteLocalnetAlreadyOneNoWrite(t *testing.T) {
 	}
 }
 
-// TestTunnelStateIncludesRouteLocalnetOrig pins that Tunnel.State exposes the
-// original recorded by the policy so down can restore it.
 func TestTunnelStateIncludesRouteLocalnetOrig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "route_localnet")
 	if err := os.WriteFile(path, []byte("0\n"), 0o644); err != nil {

@@ -102,7 +102,6 @@ func TestCoalesceMessagesIovecEqualTailSentinel(t *testing.T) {
 		t.Fatalf("UDP_SEGMENT gsoSize = %d, want 100", got)
 	}
 
-	// Mixed-size tail already gives the kernel a short final segment: no sentinel.
 	msgs = newTestSendMsgs()
 	mixed := [][]byte{make([]byte, 100), make([]byte, 100), make([]byte, 40)}
 	n = coalesceMessagesIovecEx(addr, ep, mixed, msgs, true)
@@ -113,15 +112,12 @@ func TestCoalesceMessagesIovecEqualTailSentinel(t *testing.T) {
 		t.Fatalf("mixed tail gsoSize = %d, want 100", got)
 	}
 
-	// The stock/unpatched coalescing mode is kept testable for A/B comparisons.
 	msgs = newTestSendMsgs()
 	n = coalesceMessagesIovecEx(addr, ep, in, msgs, false)
 	if n != 1 || len(msgs[0].Buffers) != 4 {
 		t.Fatalf("no-workaround: n=%d iovecs=%d, want 1/4", n, len(msgs[0].Buffers))
 	}
 
-	// A 1-byte gsoSize cannot be made into a shorter tail by a 1-byte
-	// sentinel, so coalescing is skipped for it.
 	msgs = newTestSendMsgs()
 	ones := testBufs(3, 1)
 	n = coalesceMessagesIovecEx(addr, ep, ones, msgs, true)
@@ -134,7 +130,6 @@ func TestCoalesceMessagesIovecEqualTailSentinel(t *testing.T) {
 		}
 	}
 
-	// Segment count must leave room for the sentinel (63 datagrams + sentinel).
 	msgs = newTestSendMsgs()
 	many := testBufs(udpSegmentMaxDatagrams, 10)
 	n = coalesceMessagesIovecEx(addr, ep, many, msgs, true)
@@ -151,7 +146,6 @@ func TestCoalesceMessagesIovecEqualTailSentinel(t *testing.T) {
 		t.Fatalf("second msg iovecs = %d, want 1", len(msgs[1].Buffers))
 	}
 
-	// Payload accounting reserves one byte for the sentinel.
 	maxPayload := maxIPv4PayloadLen - gsoTailSentinelSize
 	half := maxPayload / 2
 	msgs = newTestSendMsgs()
@@ -244,8 +238,6 @@ func TestReceiveIPEndpointArenaAndOverflow(t *testing.T) {
 		t.Fatalf("RXQueueOverflows = %d, want 7", got)
 	}
 
-	// Endpoints escape ReceiveFunc in wireguard-go: verify a later receive
-	// batch cannot overwrite an endpoint handed out earlier.
 	reader.oob = append(testPktinfo4Cmsg(netip.MustParseAddr("10.9.9.9").As4()), testRXQOverflowCmsg(12)...)
 	udpAddr2 := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 10), Port: 51821}
 	reader.addr = udpAddr2
@@ -336,8 +328,6 @@ func TestReceiveIPBatchAllocs(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	// One arena allocation per batch replaces the old per-datagram endpoint
-	// and src slice allocations (2 * batch before this change).
 	if allocs > 3 {
 		t.Fatalf("receiveIP allocs per %d-packet batch = %.1f, want <= 3", batch, allocs)
 	}
@@ -411,7 +401,6 @@ func TestRXOverflowTrackerWrapAndReset(t *testing.T) {
 	if got := tr.total.Load(); got != 12 {
 		t.Fatalf("total = %d, want 12", got)
 	}
-	// Simulate a 32-bit counter wrap.
 	tr.observe(2)
 	prev, cur := uint32(12), uint32(2)
 	want := uint64(12) + uint64(cur-prev)

@@ -1,13 +1,5 @@
 package wg
 
-// batchFakeTUN is the Step 5 perf variant: a fake tun.Device whose
-// BatchSize() reports 128 and whose Read fills as many buffers as are
-// queued, mirroring the Linux real-TUN read semantics (IFF_VNET_HDR ->
-// wireguard-go tun BatchSize 128). The existing fakeTUN always returns 1,
-// which is also the darwin utun value and cannot be raised by this repo on
-// darwin. Comparing the two on the loopback harness measures the
-// device-layer batch value only; it says nothing about darwin products.
-
 import (
 	"os"
 	"sync"
@@ -96,6 +88,4 @@ func (f *batchFakeTUN) inject(pkt []byte) {
 
 func (f *batchFakeTUN) outChan() <-chan []byte { return f.out }
 
-// fakeTUN gains the same accessor so the harness can treat both fakes
-// through one perfTUN interface.
 func (f *fakeTUN) outChan() <-chan []byte { return f.out }

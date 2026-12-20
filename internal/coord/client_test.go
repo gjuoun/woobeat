@@ -111,7 +111,6 @@ func TestClientRegisterFetchCacheAndRestart(t *testing.T) {
 		t.Fatalf("cached snapshot=%+v want %+v", cached, snap)
 	}
 
-	// Same version is conditional and returns notModified.
 	got, notModified, err := cli.Fetch(ctx)
 	if err != nil {
 		t.Fatalf("Fetch 304: %v", err)
@@ -120,7 +119,6 @@ func TestClientRegisterFetchCacheAndRestart(t *testing.T) {
 		t.Fatalf("conditional fetch notModified=%v snap=%+v", notModified, got)
 	}
 
-	// Registry change yields a new version and updated cache.
 	if err := reg.ImportNode("phone", "pub-phone", netip.MustParseAddr("10.42.0.3")); err != nil {
 		t.Fatalf("ImportNode: %v", err)
 	}
@@ -145,7 +143,6 @@ func TestClientRegisterFetchCacheAndRestart(t *testing.T) {
 		t.Fatalf("second conditional fetch notModified=%v err=%v", notModified, err)
 	}
 
-	// Restart path: existing node token file skips registration and fetches snapshot.
 	restartOpts := opts
 	restartOpts.BootstrapTokenFile = filepath.Join(t.TempDir(), "missing-bootstrap")
 	restarted, err := NewClient(restartOpts)
@@ -192,7 +189,6 @@ func TestClientTLSFingerprintPinning(t *testing.T) {
 	srv := httptest.NewTLSServer(NewHandler(reg, HandlerOptions{}))
 	defer srv.Close()
 
-	// Extract the test server certificate and compute the SPKI pin from a PEM file.
 	cert := srv.Certificate()
 	if cert == nil {
 		t.Fatal("httptest TLS server returned nil certificate")
@@ -221,7 +217,6 @@ func TestClientTLSFingerprintPinning(t *testing.T) {
 		t.Fatalf("TLS register snapshot=%+v", snap)
 	}
 
-	// Wrong pin fails the TLS handshake.
 	badOpts := w3bClientOpts(t, srv.URL, "bob", "pub-bob")
 	bad := []byte(fp)
 	if bad[len(bad)-1] == '0' {
@@ -316,7 +311,6 @@ func TestClientPollCallbackAndCancel(t *testing.T) {
 		t.Fatal("timed out waiting for Poll callback")
 	}
 
-	// Same version must not invoke the callback again.
 	select {
 	case extra := <-changes:
 		t.Fatalf("unexpected extra callback: %+v", extra)
@@ -385,7 +379,6 @@ func TestClientReportEndpointsShapeAndAuth(t *testing.T) {
 		t.Errorf("body endpoints = %v, want %v", decoded.Endpoints, eps)
 	}
 
-	// nil candidates encode as an empty JSON array, not null.
 	if err := cli.ReportEndpoints(context.Background(), nil); err != nil {
 		t.Fatalf("ReportEndpoints nil: %v", err)
 	}
@@ -393,7 +386,6 @@ func TestClientReportEndpointsShapeAndAuth(t *testing.T) {
 		t.Errorf("nil body = %q, want {\"endpoints\":[]}", gotBody)
 	}
 
-	// An in-memory token (set after Register) takes precedence over the file.
 	cli.setStateToken("memory-node-token-2")
 	if err := cli.ReportEndpoints(context.Background(), []string{"10.0.0.5:51820"}); err != nil {
 		t.Fatalf("ReportEndpoints memory token: %v", err)

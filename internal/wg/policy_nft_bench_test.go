@@ -9,9 +9,6 @@ import (
 	"woobeat/internal/rules"
 )
 
-// benchDomainPattern builds a DomainPattern without depending on unexported
-// fields: it goes through the public parser once per plan build (not in the
-// timed loop).
 func benchDomainPattern(b *testing.B, s string) config.DomainPattern {
 	p, err := config.ParseDomainPattern(s)
 	if err != nil {
@@ -20,8 +17,6 @@ func benchDomainPattern(b *testing.B, s string) config.DomainPattern {
 	return p
 }
 
-// benchPlan builds a CompiledPlan with n rules cycling through the
-// expression shapes the renderer emits for each family.
 func benchPlan(b *testing.B, n int) rules.CompiledPlan {
 	plan := rules.CompiledPlan{
 		PeerEndpoints: []netip.AddrPort{
@@ -36,19 +31,19 @@ func benchPlan(b *testing.B, n int) rules.CompiledPlan {
 		}
 		r := rules.CompiledRule{Index: i, Action: action}
 		switch i % 4 {
-		case 0: // domain rule -> v4+v6 sets + twin expressions
+		case 0:
 			r.Domains = []config.DomainPattern{benchDomainPattern(b, fmt.Sprintf("d%d.example.com", i))}
-		case 1: // CIDR + port rule -> v4+v6 inline lists + th dport
+		case 1:
 			r.CIDRs = []netip.Prefix{
 				netip.MustParsePrefix(fmt.Sprintf("198.18.%d.0/24", i%256)),
 				netip.MustParsePrefix("fd00::/8"),
 			}
 			r.Ports = []config.PortRange{{Start: 80, End: 80}, {Start: 8000, End: 8080}}
 			r.Protocol = config.ProtocolTCP
-		case 2: // L4-only rule -> family-agnostic single expression
+		case 2:
 			r.Ports = []config.PortRange{{Start: config.Port(1000 + i), End: config.Port(1000 + i)}}
 			r.Protocol = config.ProtocolUDP
-		case 3: // app + domain rule -> cgroup twin
+		case 3:
 			r.Apps = []config.ProcessName{config.ProcessName(fmt.Sprintf("app%d", i))}
 			r.Domains = []config.DomainPattern{benchDomainPattern(b, fmt.Sprintf("appd%d.example.com", i))}
 		}
