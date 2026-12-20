@@ -149,7 +149,7 @@ func netmaskHex(bits int) string {
 // 255.255.255.0.
 func netmaskDotted(bits int) string {
 	m := mask32(bits)
-	return fmt.Sprintf("%d.%d.%d.%d", byte(m>>24), byte(m>>16), byte(m>>8), byte(m)) //nolint:gosec // G115: intentional byte split of a 32-bit mask
+	return fmt.Sprintf("%d.%d.%d.%d", byte(m>>24), byte(m>>16), byte(m>>8), byte(m))
 }
 
 // isRouteExists reports the "route already installed" case, which route(8)

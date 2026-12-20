@@ -113,7 +113,7 @@ func ParsePort(s string, allowZero bool) (Port, error) {
 	if n < lo || n > 65535 {
 		return 0, fmt.Errorf("%w: %d is outside %d-65535", ErrInvalidPort, n, lo)
 	}
-	return Port(n), nil //nolint:gosec // G115: n is range-checked to 0..65535 above
+	return Port(n), nil
 }
 
 // Uint16 returns p as a plain uint16.

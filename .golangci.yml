@@ -492,6 +492,78 @@ linters:
       - path: ^internal/wg/tun_linux\.go$
         linters: [funlen]
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
+      - path: ^internal/coord/client\.go$
+        linters: [gosec]
+        text: 'G402: TLS InsecureSkipVerify set to true'
+        desc: "G3 nolint migration: SPKI pinning replaces CA verification; shrink-only"
+      - path: ^internal/coord/client\.go$
+        linters: [nilerr]
+        text: 'error is not nil \(line [0-9]+\) but it returns nil'
+        desc: "G3 nolint migration: Poll returns nil on context cancel; shrink-only"
+      - path: ^internal/dns/authoritative\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint16'
+        desc: "G3 nolint migration: reply length checked <= 65535; shrink-only"
+      - path: ^internal/dns/server\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint16'
+        desc: "G3 nolint migration: reply length checked <= 65535; shrink-only"
+      - path: ^internal/dns/transport\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint16'
+        desc: "G3 nolint migration: request length checked <= 65535; shrink-only"
+      - path: ^internal/config/types\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint16'
+        desc: "G3 nolint migration: port range-checked to 0..65535; shrink-only"
+      - path: ^internal/wg/tun_linux\.go$
+        linters: [nilerr]
+        text: 'error is not nil \(line [0-9]+\) but it returns nil'
+        desc: "G3 nolint migration: missing link is already gone; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion uint64 -> uint32'
+        desc: "G3 nolint migration: overflow counter truncated intentionally; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint16'
+        desc: "G3 nolint migration: bounded port/gsoSize converts; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint32'
+        desc: "G3 nolint migration: positive ifindex convert; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint64'
+        desc: "G3 nolint migration: bounded segment count convert; shrink-only"
+      - path: ^internal/wg/bind_linux\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> int32'
+        desc: "G3 nolint migration: process fd converts; shrink-only"
+      - path: ^internal/wg/bind_linux_lease\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion int -> uint64'
+        desc: "G3 nolint migration: bounded receive view count; shrink-only"
+      - path: ^internal/wg/routes\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion uint32 -> byte'
+        desc: "G3 nolint migration: intentional netmask byte split; shrink-only"
+      - path: ^internal/wg/state\.go$
+        linters: [gosec]
+        text: 'G303:'
+        desc: "G3 nolint migration: fixed documented 0600 state file; shrink-only"
+      - path: ^internal/wg/tun_coalesce_unix\.go$
+        linters: [gosec]
+        text: 'G115: integer overflow conversion uintptr -> int32'
+        desc: "G3 nolint migration: process fd convert; shrink-only"
+      - path: ^internal/wg/policy_linux\.go$
+        linters: [gosec]
+        text: 'G204:'
+        desc: "G3 nolint migration: fixed nft binary and constant args; shrink-only"
+      - path: ^internal/wg/policy_linux\.go$
+        linters: [gosec]
+        text: 'G703:'
+        desc: "G3 nolint migration: fixed cgroup root proc write; shrink-only"
 
 formatters:
   enable: [gofumpt, gci]

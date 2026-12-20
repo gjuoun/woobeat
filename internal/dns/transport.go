@@ -534,7 +534,7 @@ func exchangeTCPDNS(conn net.Conn, req []byte) ([]byte, error) {
 		return nil, fmt.Errorf("dns request too large: %d", len(req))
 	}
 	var lenBuf [2]byte
-	binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req))) //nolint:gosec // G115: len(req) checked <= 65535 above
+	binary.BigEndian.PutUint16(lenBuf[:], uint16(len(req)))
 	if _, err := conn.Write(lenBuf[:]); err != nil {
 		return nil, err
 	}
