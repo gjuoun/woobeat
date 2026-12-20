@@ -29,16 +29,7 @@ type stubDNS struct {
 
 func startStubDNS(t *testing.T, records map[string]netip.Addr, truncateUDP bool) *stubDNS {
 	t.Helper()
-	udpConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen stub udp: %v", err)
-	}
-	addr := udpConn.LocalAddr().String()
-	tcpLn, err := net.Listen("tcp4", addr)
-	if err != nil {
-		_ = udpConn.Close()
-		t.Fatalf("listen stub tcp %s: %v", addr, err)
-	}
+	udpConn, tcpLn := listenUDPTCP(t)
 	s := &stubDNS{udp: udpConn, tcp: tcpLn, recs: records, tc: truncateUDP}
 	go func() {
 		buf := make([]byte, 4096)
