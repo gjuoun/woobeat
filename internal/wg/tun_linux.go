@@ -11,11 +11,12 @@ import (
 	"os"
 	"strconv"
 	"time"
-	"woobeat/internal/config"
-	"woobeat/internal/rules"
 
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/tun"
+
+	"woobeat/internal/config"
+	"woobeat/internal/rules"
 )
 
 // ErrNeedsRoot is returned when an operation needs privileges it does not have.

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
 )

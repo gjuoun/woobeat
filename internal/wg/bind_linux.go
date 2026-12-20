@@ -37,12 +37,13 @@ import (
 	"sync/atomic"
 	"syscall"
 	"unsafe"
-	"woobeat/internal/config"
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
+
+	"woobeat/internal/config"
 )
 
 const (

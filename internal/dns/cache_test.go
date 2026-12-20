@@ -8,9 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"woobeat/internal/rules"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"woobeat/internal/rules"
 )
 
 // fakeClock is a mutex-guarded manually advanced clock for cache tests.

@@ -36,11 +36,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
+
+	"woobeat/internal/config"
 )
 
 type perfResult struct {

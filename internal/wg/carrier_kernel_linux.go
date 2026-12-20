@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"io"
 	"syscall"
-	"woobeat/internal/config"
 
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"woobeat/internal/config"
 )
 
 // kernelCarrier manages a native Linux wireguard.ko interface via netlink + wgctrl.

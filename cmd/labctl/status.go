@@ -6,10 +6,11 @@ import (
 	"os"
 	"strings"
 	"time"
-	"woobeat/internal/config"
-	"woobeat/internal/wg"
 
 	"golang.zx2c4.com/wireguard/wgctrl"
+
+	"woobeat/internal/config"
+	"woobeat/internal/wg"
 )
 
 // statusSection is one tunnel's status inputs: the persisted state plus,

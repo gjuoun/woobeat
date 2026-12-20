@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
 )

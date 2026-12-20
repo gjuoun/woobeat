@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )

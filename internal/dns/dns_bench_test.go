@@ -10,10 +10,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"woobeat/internal/config"
-	"woobeat/internal/rules"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"woobeat/internal/config"
+	"woobeat/internal/rules"
 )
 
 // These benchmarks measure the DNS forwarding plane over loopback sockets.

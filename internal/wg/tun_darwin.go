@@ -9,10 +9,11 @@ import (
 	"net/netip"
 	"os"
 	"time"
-	"woobeat/internal/config"
-	"woobeat/internal/rules"
 
 	"golang.zx2c4.com/wireguard/tun"
+
+	"woobeat/internal/config"
+	"woobeat/internal/rules"
 )
 
 // ErrNeedsRoot is returned when an operation needs privileges it does not have.
