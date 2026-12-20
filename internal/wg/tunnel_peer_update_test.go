@@ -91,10 +91,6 @@ func TestTunnelUpdateLocalRecordsNoServer(t *testing.T) {
 	}
 }
 
-// TestTunnelUpdatePeersIgnoresLocalSubnet covers the coordinator client: the
-// server peer's allowed-ips is the whole pool, which equals the interface
-// subnet. Bring-up installs no route for that subnet, so UpdatePeers must not
-// treat it as a route change.
 func TestTunnelUpdatePeersIgnoresLocalSubnet(t *testing.T) {
 	_, serverPub := genKey(t)
 	_, bobPub := genKey(t)
@@ -111,7 +107,7 @@ func TestTunnelUpdatePeersIgnoresLocalSubnet(t *testing.T) {
 		iface:   "woobeat",
 		conf:    conf,
 		carrier: fake,
-		routes:  nil, // bring-up skips the interface subnet
+		routes:  nil,
 	}
 
 	if err := tun.UpdatePeers([]config.Peer{serverPeer}); err != nil {
@@ -121,14 +117,11 @@ func TestTunnelUpdatePeersIgnoresLocalSubnet(t *testing.T) {
 		t.Fatalf("carrier.UpdatePeers calls = %d, want 1", len(fake.updates))
 	}
 
-	// A /32 inside the interface subnet (a direct peer) hot-updates freely:
-	// the connected route covers it and cryptokey routing decides delivery.
 	bobPeer := config.Peer{PublicKey: bobPub, AllowedIPs: mustPrefixList(t, "10.191.0.3/32")}
 	if err := tun.UpdatePeers([]config.Peer{serverPeer, bobPeer}); err != nil {
 		t.Errorf("UpdatePeers with in-subnet direct /32 = %v, want nil", err)
 	}
 
-	// A different prefix outside the local subnet is still a route change.
 	carolPeer := config.Peer{PublicKey: bobPub, AllowedIPs: mustPrefixList(t, "10.192.0.3/32")}
 	if err := tun.UpdatePeers([]config.Peer{serverPeer, carolPeer}); err == nil || !strings.Contains(err.Error(), "restart required") {
 		t.Errorf("UpdatePeers with new out-of-subnet /32 = %v, want restart required", err)

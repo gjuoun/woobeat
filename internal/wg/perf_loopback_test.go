@@ -2,28 +2,6 @@
 
 package wg
 
-// Pipelined loopback perf harness (test-only, env-gated by WOOBEAT_PERF).
-//
-// Methodology and limits (do not quote these numbers as real-TUN numbers):
-//   - Two embedded devices (New() construction replicated via newPerfDevice
-//     with conn.NewDefaultBind) talk over a real 127.0.0.1 UDP socket, each
-//     attached to an in-memory fakeTUN. Traffic is ONE-WAY and PIPELINED:
-//     the test goroutine injects a fixed packet count into the client TUN
-//     (flow-controlled by the fakeTUN channel depth = WOOBEAT_PERF_INFLIGHT)
-//     while a drain goroutine empties the server TUN. This is not the old
-//     synchronous ping-pong (~100-124us) and must not be compared to it.
-//   - Packet i carries seq i (uint64, big-endian) in its first 8 payload
-//     bytes at IP payload offset 28 (20B IPv4 + 8B ICMP). The drain side
-//     computes one-way latency as receive-time minus the seq->send-time
-//     recorded just before injection, which includes fakeTUN queueing.
-//   - Throughput per round = input bytes / (last-receive - first-inject);
-//     rounds report the median MiB/s across WOOBEAT_PERF_ROUNDS rounds.
-//   - Harness self-pollution: fakeTUN copies every packet twice (inject and
-//     Write), the drain goroutine and the seq map live in the measured
-//     process, and channel scheduling is part of every number. Step 3's
-//     pprof separates harness frames from device frames. Loopback-harness
-//     numbers are NOT utun/tun real-device numbers; see the perf report.
-
 import (
 	"encoding/binary"
 	"encoding/json"
@@ -74,9 +52,6 @@ func perfEnvInt(t *testing.T, name string, def int) int {
 	return n
 }
 
-// perfBind is the Bind seam for the perf harness. Step 1 always returns the
-// production default; Step 4 adds the WOOBEAT_PERF_BUFSIZE test-only branch
-// here (perf_bind_test.go). Production New()/device.go stay untouched.
 func perfBind(t *testing.T) conn.Bind {
 	t.Helper()
 	if sz := perfEnvInt(t, "WOOBEAT_PERF_BUFSIZE", 0); sz > 0 {
@@ -85,8 +60,6 @@ func perfBind(t *testing.T) conn.Bind {
 	return conn.NewDefaultBind()
 }
 
-// newPerfDeviceBind mirrors New() with an explicit Bind so the harness can
-// select variants without touching production device.go.
 func newPerfDeviceBind(t *testing.T, conf *config.Config, tdev tun.Device) (*Device, conn.Bind) {
 	t.Helper()
 	bind := perfBind(t)
@@ -98,18 +71,12 @@ func newPerfDeviceBind(t *testing.T, conf *config.Config, tdev tun.Device) (*Dev
 	return &Device{conf: conf, tun: tdev, dev: dev}, bind
 }
 
-// perfTUN is the harness view of a fake TUN: a tun.Device plus the
-// test-side inject/out accessors both fakes provide.
 type perfTUN interface {
 	tun.Device
 	inject([]byte)
 	outChan() <-chan []byte
 }
 
-// makePerfTUNs builds the client/server fake TUN pair. WOOBEAT_PERF_BATCH=128
-// selects the batch fake (BatchSize 128, read fills queued buffers) on BOTH
-// ends, mirroring a Linux real TUN pair; anything else keeps the historic
-// 1-batch fakeTUN. batchUsed reports the batch actually in effect.
 type wrappedPerfTUN struct {
 	tun.Device
 	raw *fakeTUN
@@ -142,7 +109,7 @@ func perfPacket(size int, seq uint64) []byte {
 	binary.BigEndian.PutUint16(pkt[2:4], uint16(size))
 	binary.BigEndian.PutUint16(pkt[4:6], 0x1234)
 	pkt[8] = 64
-	pkt[9] = 1 // ICMP
+	pkt[9] = 1
 	s4 := netip.MustParseAddr("10.191.0.2").As4()
 	d4 := netip.MustParseAddr("10.191.0.1").As4()
 	copy(pkt[12:16], s4[:])
@@ -262,7 +229,6 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 		}
 	}()
 
-	// Warmup: one packet drives the handshake before any timing.
 	clientTUN.inject(perfPacket(512, ^uint64(0)))
 	deadline := time.Now().Add(10 * time.Second)
 	for received.Load() < 1 && time.Now().Before(deadline) {
@@ -274,8 +240,6 @@ func TestPerfLoopbackBaseline(t *testing.T) {
 	if hs := waitForHandshake(t, client); hs == "" {
 		t.Fatalf("no handshake:\n%s", mustIpcGet(t, client))
 	}
-	// Effective (post-clamp) socket buffer readback for the Step 4 variant;
-	// -1/absent for the default bind. Reports name tiers by this value.
 	for _, nb := range []struct {
 		name string
 		b    conn.Bind

@@ -1,12 +1,5 @@
 package wg
 
-// nftGoldenScript is the byte-exact expected output of RenderNFTPolicy for
-// goldenFixturePlan. Regenerate with:
-//
-//	PRINT_GOLDEN=1 go test -run TestRenderNFTPolicyPrintGolden -v ./internal/wg/
-//
-// and review the diff before pasting — the invariant is that rendering
-// refactors must not change nft text semantics.
 const nftGoldenScript = `table inet woobeat {
     set domain_r0_tunnel {
         type ipv4_addr

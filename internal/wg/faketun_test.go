@@ -9,8 +9,6 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 )
 
-// fakeTUN is an in-memory tun.Device: the test injects packets into in and reads
-// whatever the device writes to out. No root, no kernel interface.
 type fakeTUN struct {
 	name   string
 	mtu    int
@@ -25,10 +23,6 @@ func newFakeTUN(name string, mtu int) *fakeTUN {
 	return newFakeTUNWithCap(name, mtu, 16, 16)
 }
 
-// newFakeTUNWithCap is newFakeTUN with caller-chosen channel capacities. The
-// old constructor keeps the historic 16/16 depths so integration_test.go
-// behavior is unchanged byte for byte; the perf harness passes its inflight
-// window here.
 func newFakeTUNWithCap(name string, mtu, capIn, capOut int) *fakeTUN {
 	f := &fakeTUN{
 		name:   name,
@@ -55,8 +49,6 @@ func (f *fakeTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	}
 }
 
-// ReadDeadline implements the optional deadlineReader hook used by
-// coalescingTUN in hermetic tests where File() is nil.
 func (f *fakeTUN) ReadDeadline(bufs [][]byte, sizes []int, offset int, deadline time.Time) (int, error) {
 	select {
 	case pkt := <-f.in:
@@ -109,14 +101,12 @@ func (f *fakeTUN) Close() error {
 	return nil
 }
 
-// inject hands a packet to the device as if it had arrived from the OS stack.
 func (f *fakeTUN) inject(pkt []byte) {
 	cp := make([]byte, len(pkt))
 	copy(cp, pkt)
 	f.in <- cp
 }
 
-// next waits for one packet the device wrote to the interface.
 func (f *fakeTUN) next(t *testing.T) []byte {
 	t.Helper()
 	select {

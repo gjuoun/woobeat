@@ -11,9 +11,6 @@ import (
 	"woobeat/internal/rules"
 )
 
-// goldenFixturePlan builds a plan covering every renderRuleExpressions shape:
-// domain rules on both actions, app rules, CIDR+port, L4-only, v6 CIDRs,
-// a 4in6 prefix, v4+v6 peer endpoints, and DNS redirect.
 func goldenFixturePlan(t *testing.T) (netip.Addr, string, rules.CompiledPlan, *config.DNSConfig) {
 	t.Helper()
 	src := "interface:\n" +
@@ -69,8 +66,6 @@ func TestRenderNFTPolicyGolden(t *testing.T) {
 	}
 }
 
-// TestRenderNFTPolicyPrintGolden is a dev helper to regenerate the golden
-// text below when the render format is intentionally changed.
 func TestRenderNFTPolicyPrintGolden(t *testing.T) {
 	if os.Getenv("PRINT_GOLDEN") == "" {
 		t.Skip("set PRINT_GOLDEN=1 to dump the rendered script")

@@ -100,14 +100,12 @@ func TestCoalescingTUNReadStats(t *testing.T) {
 
 	before := MeasurementStats()
 
-	// Single-packet read: 1 slot, not a full batch.
 	raw.inject([]byte("one"))
 	n, err := wrapped.Read(bufs, sizes, 16)
 	if err != nil || n != 1 {
 		t.Fatalf("single Read = (%d, %v), want (1, nil)", n, err)
 	}
 
-	// Four queued packets fill all len(bufs) slots in one Read.
 	for _, p := range []string{"a", "bb", "ccc", "dddd"} {
 		raw.inject([]byte(p))
 	}

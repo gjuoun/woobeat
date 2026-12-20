@@ -25,8 +25,6 @@ func TestCoalesceMessagesIovec(t *testing.T) {
 		return b
 	}
 
-	// 3 equal packets + 1 shorter tail + 1 next packet -> 2 messages:
-	// msg 0: [100, 100, 100, 40] with gsoSize=100; msg 1: [100] with no GSO cmsg.
 	in := [][]byte{
 		mkBuf(100, 'a'),
 		mkBuf(100, 'b'),
@@ -51,8 +49,6 @@ func TestCoalesceMessagesIovec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getGSOSize: %v", err)
 	}
-	// Note getGSOSize parses UDP_GRO (RX), whereas setGSOSize writes UDP_SEGMENT (TX);
-	// verify OOB is non-empty for msg[0] and empty for single-datagram msg[1].
 	if gso0 != 0 || len(msgs[0].OOB) == 0 {
 		t.Fatalf("msg[0] OOB len=%d, want non-empty UDP_SEGMENT cmsg", len(msgs[0].OOB))
 	}
@@ -127,10 +123,6 @@ func TestLinuxBindOpenSendReceiveAndFallback(t *testing.T) {
 			}
 
 			p1 := make([]byte, 128)
-			// Different sizes avoid the equal-tail GSO sentinel: on kernels
-			// with UDP_SEGMENT the sender coalesces two equal-size datagrams
-			// into a super-packet and appends a 1-byte sentinel datagram,
-			// which would show up as a third packet on the receiving bind.
 			p2 := make([]byte, 127)
 			copy(p1, "hello-batch-1")
 			copy(p2, "hello-batch-2")
@@ -143,7 +135,6 @@ func TestLinuxBindOpenSendReceiveAndFallback(t *testing.T) {
 				t.Fatalf("srv1 received %d, want 2", got)
 			}
 
-			// Verify sending to a second destination seamlessly disconnects via AF_UNSPEC.
 			r2 := readN(srv2Fns[0], 1)
 			if err := cli.Send([][]byte{p1}, ep2); err != nil {
 				t.Fatalf("Send to srv2 after connect: %v", err)

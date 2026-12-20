@@ -10,10 +10,6 @@ var (
 	linkLocalV6 = netip.MustParsePrefix("fe80::/10")
 )
 
-// EndpointCandidates filters local interface addresses down to advertiseable
-// unicast endpoints and attaches the live WireGuard listen port. Unspecified,
-// multicast, loopback, and link-local addresses are dropped; results are
-// de-duplicated and sorted by string for deterministic reporting diffs.
 func EndpointCandidates(ips []netip.Addr, port int) []netip.AddrPort {
 	if port <= 0 || port > 65535 {
 		return nil

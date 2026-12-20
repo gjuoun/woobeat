@@ -8,17 +8,8 @@ import (
 	"woobeat/internal/config"
 )
 
-// Scale microbenchmarks for server-mode nft rendering/signature (M3-W1 lane S).
-// server.go is platform-independent (build tag lives only in server_linux.go),
-// so these run on every GOOS and never invoke nft/root: they only exercise the
-// pure string rendering in serverNftScriptForPeers/serverNftSignature.
-// Research §4.1 predicts O(N^2) script bytes/time: one isolation drop rule per
-// source peer, each carrying the O(N) destination set of all other peers.
-
 var benchServerSink string
 
-// benchServerPeers builds n peers, each with exactly one /32 (the typical
-// server-mode shape), plus a minimal server config with no relay pairs.
 func benchServerPeers(n int) (*config.Config, []config.Peer) {
 	peers := make([]config.Peer, n)
 	for i := 0; i < n; i++ {

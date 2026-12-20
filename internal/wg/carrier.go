@@ -13,78 +13,41 @@ import (
 	"woobeat/internal/config"
 )
 
-// Linux policy-routing marks and table IDs shared by the kernel carrier,
-// split DNS forwarder, and nftables/ip-rule policy enforcer.
 const (
-	// FirewallMarkDirect marks WireGuard outer encrypted UDP packets and
-	// traffic explicitly forced direct, routed via the main table.
-	FirewallMarkDirect = 0x51820
-	// FirewallMarkTunnel marks traffic explicitly forced into the tunnel,
-	// routed via PolicyRouteTable.
-	FirewallMarkTunnel = 0x51821
-	// FirewallMarkDNSDirect marks split-DNS upstream queries destined for direct
-	// upstreams so nftables dns_redirect exempts them and routes via main.
+	FirewallMarkDirect    = 0x51820
+	FirewallMarkTunnel    = 0x51821
 	FirewallMarkDNSDirect = 0x51822
-	// FirewallMarkDNSTunnel marks split-DNS upstream queries destined for tunnel
-	// upstreams so nftables dns_redirect exempts them and routes via table 51820.
 	FirewallMarkDNSTunnel = 0x51823
-	// PolicyRouteTable is the dedicated Linux routing table holding the
-	// tunnel interface default route when policy routing is active.
-	PolicyRouteTable = 51820
+	PolicyRouteTable      = 51820
 )
 
-// ErrUnsupportedCarrier is returned when a config asks for a carrier that
-// cannot run on the current platform (e.g., carrier: kernel on darwin).
 var ErrUnsupportedCarrier = errors.New("unsupported carrier on this platform")
 
-// PeerStats is a carrier-agnostic snapshot of one peer's counters.
 type PeerStats struct {
 	PublicKey     string
 	LastHandshake time.Time
 	TransmitBytes int64
 	ReceiveBytes  int64
-	// Endpoint is the peer's current UDP endpoint in host:port form (IPv6
-	// bracketed), as last configured or learned via WireGuard roaming. The
-	// zero value "" means unknown or unavailable: the backend has no endpoint
-	// for this peer (for example no inbound packet has been seen yet, or the
-	// carrier does not expose one). An empty Endpoint never clears an
-	// existing endpoint; callers should skip empty values.
-	Endpoint string
+	Endpoint      string
 }
 
-// CarrierStatus is a carrier-agnostic snapshot of a live WireGuard interface.
 type CarrierStatus struct {
 	Interface    string
 	Carrier      config.Carrier
 	FirewallMark int
-	// ListenPort is the actual UDP port the WireGuard device is listening on.
-	// It differs from the configured listen-port when the config allows 0
-	// (kernel/userspace pick an ephemeral port); 0 means unknown/unavailable.
-	ListenPort int
-	// RXOverflows is the cumulative count of datagrams dropped because the
-	// bind's kernel receive queue overflowed (SO_RXQ_OVFL). It is populated by
-	// the userspace carrier when its bind exposes RXQueueOverflows (Linux);
-	// the kernel carrier does not report it and platforms without the
-	// telemetry leave it at zero, so zero means "none seen or unavailable".
-	RXOverflows uint64
-	Peers       []PeerStats
+	ListenPort   int
+	RXOverflows  uint64
+	Peers        []PeerStats
 }
 
-// Carrier abstracts the WireGuard data plane (Linux kernel wireguard.ko vs
-// embedded userspace wireguard-go).
 type Carrier interface {
 	Name() string
 	Kind() config.Carrier
 	Status() (CarrierStatus, error)
-	// UpdatePeers replaces the peer set without tearing down the interface or
-	// resetting existing sessions. Existing desired keys are updated in place;
-	// keys absent from peers are removed.
 	UpdatePeers(peers []config.Peer) error
 	Close() error
 }
 
-// formatUDPEndpoint renders a carrier's *net.UDPAddr endpoint as host:port
-// (IPv6 bracketed). A nil address yields the zero value "", meaning unknown.
 func formatUDPEndpoint(ep *net.UDPAddr) string {
 	if ep == nil {
 		return ""
@@ -92,9 +55,6 @@ func formatUDPEndpoint(ep *net.UDPAddr) string {
 	return ep.String()
 }
 
-// Status queries live peer stats (including endpoints learned via roaming)
-// from the server tunnel's active carrier. A nil carrier yields an empty
-// status without error.
 func (t *ServerTunnel) Status() (CarrierStatus, error) {
 	if t == nil {
 		return CarrierStatus{}, nil
@@ -108,8 +68,6 @@ func (t *ServerTunnel) Status() (CarrierStatus, error) {
 	return c.Status()
 }
 
-// validateDarwinCarrier enforces that darwin never silently downgrades an
-// explicit carrier: kernel request.
 func validateDarwinCarrier(conf *config.Config) error {
 	if conf != nil && conf.Carrier == config.CarrierKernel {
 		return fmt.Errorf("%w: carrier %q is not available on darwin (only userspace wireguard-go is supported)", ErrUnsupportedCarrier, conf.Carrier)
@@ -117,8 +75,6 @@ func validateDarwinCarrier(conf *config.Config) error {
 	return nil
 }
 
-// wgctrlConfigFromConfig translates a validated config.Config into a
-// wgtypes.Config suitable for wgctrl.Client.ConfigureDevice.
 func wgctrlConfigFromConfig(conf *config.Config, fwmark int) (wgtypes.Config, error) {
 	if conf == nil {
 		return wgtypes.Config{}, fmt.Errorf("wgctrl config: nil config")
@@ -173,10 +129,6 @@ func wgctrlConfigFromConfig(conf *config.Config, fwmark int) (wgtypes.Config, er
 	return cfg, nil
 }
 
-// kernelPeerConfigs computes the wgtypes peer operations needed to move from
-// existing public keys to the desired peer set. Existing desired keys use
-// UpdateOnly so unrelated peers are never created by accident; missing desired
-// keys are created without UpdateOnly; keys absent from peers are removed.
 func kernelPeerConfigs(existing []wgtypes.Key, peers []config.Peer) []wgtypes.PeerConfig {
 	existingSet := make(map[wgtypes.Key]struct{}, len(existing))
 	for _, k := range existing {
@@ -244,8 +196,6 @@ func kernelPeerConfigs(existing []wgtypes.Key, peers []config.Peer) []wgtypes.Pe
 	return out
 }
 
-// canonicalPrefixes masks, de-duplicates, and sorts a prefix set so route and
-// allowed-ips collections compare and render deterministically.
 func canonicalPrefixes(in []netip.Prefix) []netip.Prefix {
 	set := make(map[netip.Prefix]struct{}, len(in))
 	for _, p := range in {
@@ -269,8 +219,6 @@ func canonicalPrefixes(in []netip.Prefix) []netip.Prefix {
 	return out
 }
 
-// prefixWithin reports whether p is contained in local (including equal).
-// Same-family containment only; cross-family prefixes are never within.
 func prefixWithin(p, local netip.Prefix) bool {
 	p = p.Masked()
 	local = local.Masked()

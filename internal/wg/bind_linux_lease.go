@@ -26,9 +26,6 @@ const (
 	linuxLeaseBufferReserveCap   = 64
 )
 
-// linuxLeaseBufferPool keeps large receive buffers across GC cycles like the
-// device WaitPool: sync.Pool alone drops all 64 KiB buffers at every GC and
-// makes the receive hot path reallocate and zero them.
 type linuxLeaseBufferPool struct {
 	pool    sync.Pool
 	mu      sync.Mutex
@@ -90,8 +87,6 @@ var (
 
 var _ conn.ReceiveLeaseBind = (*linuxBind)(nil)
 
-// linuxRxLease owns a batch of bind receive buffers and the packet views that
-// alias them. It implements conn.ReceiveLease.
 type linuxRxLease struct {
 	refs    atomic.Int32
 	views   []conn.ReceiveView
@@ -102,9 +97,6 @@ func (l *linuxRxLease) Views() []conn.ReceiveView {
 	return l.views
 }
 
-// ReleaseView drops one view reference. The last release returns all backing
-// buffers and the lease object to their pools. It is safe to call from
-// multiple goroutines and in any order.
 func (l *linuxRxLease) ReleaseView(i int) {
 	if i >= 0 && i < len(l.views) {
 		l.views[i] = conn.ReceiveView{}
@@ -123,8 +115,6 @@ func (l *linuxRxLease) ReleaseView(i int) {
 	linuxLeasePool.Put(l)
 }
 
-// linuxLeaseReceiver performs leased receives for one socket. One receiver is
-// created per ReceiveFunc in LeaseReceive and driven by one receive routine.
 type linuxLeaseReceiver struct {
 	br        batchReader
 	rxOffload bool
@@ -152,7 +142,6 @@ func newLinuxLeaseReceiver(br batchReader, rxOffload bool, overflow *rxOverflowT
 	return r
 }
 
-// LeaseReceive implements conn.ReceiveLeaseBind for linuxBind.
 func (b *linuxBind) LeaseReceive(openFns []conn.ReceiveFunc) []conn.LeaseReceiveFunc {
 	b.mu.Lock()
 	defer b.mu.Unlock()

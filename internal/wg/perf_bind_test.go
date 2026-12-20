@@ -2,16 +2,6 @@
 
 package wg
 
-// Test-only fork Bind for the Step 4 socket-buffer A/B (plan Step 2 verdict:
-// darwin StdNetBind does not implement PeekLookAtSocketFd, so there is no
-// supported wrapper-setsockopt road; this file forks the Open path instead).
-//
-// This Bind deliberately mirrors ONLY the upstream non-Linux path: one
-// packet per ReceiveFunc call, BatchSize()==1, no GSO/GRO, no PKTINFO sticky
-// source. It exists to vary SO_RCVBUF/SO_SNDBUF and nothing else, and is
-// used only when WOOBEAT_PERF_BUFSIZE is set in the perf harness. It must
-// never be wired into production New()/device.go (Step 8 gate).
-
 import (
 	"context"
 	"fmt"
@@ -29,7 +19,7 @@ type perfBufBind struct {
 	size      int
 	ipv4      *net.UDPConn
 	ipv6      *net.UDPConn
-	effective int // SO_RCVBUF getsockopt readback after Open (-1 = unknown)
+	effective int
 }
 
 type perfEndpoint struct {
@@ -109,7 +99,7 @@ func (b *perfBufBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 	port = p4
 	v6, _, err := b.listen("udp6", port)
 	if err != nil {
-		v6 = nil // udp6 unavailable: continue v4-only like upstream EAFNOSUPPORT path
+		v6 = nil
 	}
 	b.ipv4, b.ipv6 = v4, v6
 	b.effective = b.readback(v4)
@@ -185,13 +175,8 @@ func (b *perfBufBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	return &perfEndpoint{AddrPort: ap}, nil
 }
 
-// BatchSize mirrors the darwin upstream value (1). This fork intentionally
-// does not replicate the Linux GRO/GSO batch path; Step 4 numbers are
-// darwin-loopback numbers.
 func (b *perfBufBind) BatchSize() int { return 1 }
 
-// EffectiveRCVBUF is the getsockopt SO_RCVBUF readback after Open, i.e. the
-// kernel-effective buffer (post-clamp), which is what reports must name.
 func (b *perfBufBind) EffectiveRCVBUF() int { return b.effective }
 
 var _ conn.Bind = (*perfBufBind)(nil)

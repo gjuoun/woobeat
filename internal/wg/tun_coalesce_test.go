@@ -10,8 +10,6 @@ import (
 )
 
 func TestCoalescingTUNPassthrough(t *testing.T) {
-	// Devices already reporting BatchSize >= target (e.g. Linux TUN 128)
-	// must be returned unwrapped.
 	big := newBatchFakeTUN("tun-big", 1420, 16, 16)
 	defer big.Close()
 	if got := wrapCoalescingTUN(big, 16, 0); got != big {
@@ -34,7 +32,6 @@ func TestCoalescingTUNDrainFakeTUN(t *testing.T) {
 		t.Fatalf("BatchSize = %d, want 4", wrapped.BatchSize())
 	}
 
-	// Single queued packet returns immediately with n=1 and no blocking.
 	raw.inject([]byte("pkt0"))
 	bufs := make([][]byte, 4)
 	sizes := make([]int, 4)
@@ -53,7 +50,6 @@ func TestCoalescingTUNDrainFakeTUN(t *testing.T) {
 		t.Fatalf("single Read blocked too long: %v", elapsed)
 	}
 
-	// Burst of 3 queued packets coalesces into one Read returning 3.
 	raw.inject([]byte("a"))
 	raw.inject([]byte("bb"))
 	raw.inject([]byte("ccc"))
@@ -88,7 +84,6 @@ func (p *pipeTUN) Write(bufs [][]byte, offset int) (int, error) {
 }
 
 func (p *pipeTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
-	// Fixed 4-byte records so stream pipe behaves like framed datagrams.
 	n, err := p.r.Read(bufs[0][offset : offset+4])
 	if err != nil {
 		return 0, err
@@ -109,7 +104,6 @@ func TestCoalescingTUNFileDeadlinePath(t *testing.T) {
 	bufs := [][]byte{make([]byte, 64), make([]byte, 64)}
 	sizes := make([]int, 2)
 
-	// 1) One frame ready -> returns 1 immediately without hanging.
 	if _, err := w.Write([]byte("1111")); err != nil {
 		t.Fatalf("write 1: %v", err)
 	}
@@ -121,7 +115,6 @@ func TestCoalescingTUNFileDeadlinePath(t *testing.T) {
 		t.Fatalf("got n=%d data=%q, want 1/1111", n, bufs[0][16:16+sizes[0]])
 	}
 
-	// 2) Two frames ready -> coalesces both in one Read.
 	if _, err := w.Write([]byte("22223333")); err != nil {
 		t.Fatalf("write 2: %v", err)
 	}
@@ -137,7 +130,6 @@ func TestCoalescingTUNFileDeadlinePath(t *testing.T) {
 		t.Fatalf("unexpected payloads: %q %q", bufs[0][16:16+sizes[0]], bufs[1][16:16+sizes[1]])
 	}
 
-	// 3) Blocking Read after deadline reset still blocks until data arrives.
 	done := make(chan int, 1)
 	go func() {
 		n, err := wrapped.Read(bufs, sizes, 16)
@@ -172,10 +164,6 @@ type highBatchPipeTUN struct {
 
 func (p *highBatchPipeTUN) BatchSize() int { return 128 }
 
-// TestCoalescingTUNForcedWrapHighBatch mirrors the Linux TUN shape: the inner
-// device advertises BatchSize=128 but returns one packet per Read for normal
-// traffic. The forced wrapper must still drain already-queued frames through
-// its zero-wait poll path.
 func TestCoalescingTUNForcedWrapHighBatch(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -227,8 +215,6 @@ func TestCoalescingTUNForcedWrapHighBatch(t *testing.T) {
 	}
 }
 
-// TestFilePollerNoAllocs guards the reusable poll state: repeated readiness
-// checks must not allocate (darwin and linux unix implementations).
 func TestFilePollerNoAllocs(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -264,7 +250,6 @@ func TestCoalescingTUNAdaptiveWindowDeadlineReader(t *testing.T) {
 	bufs := [][]byte{make([]byte, 128), make([]byte, 128)}
 	sizes := make([]int, 2)
 
-	// Cold start: single packet must not wait even though adaptive window > 0.
 	raw.inject([]byte("a"))
 	start := time.Now()
 	n, err := wrapped.Read(bufs, sizes, 16)
@@ -275,7 +260,6 @@ func TestCoalescingTUNAdaptiveWindowDeadlineReader(t *testing.T) {
 		t.Fatalf("cold single Read waited %v, want zero-wait", elapsed)
 	}
 
-	// A coalesced Read arms burst mode for the next Read.
 	raw.inject([]byte("b"))
 	raw.inject([]byte("c"))
 	n, err = wrapped.Read(bufs, sizes, 16)
@@ -283,8 +267,6 @@ func TestCoalescingTUNAdaptiveWindowDeadlineReader(t *testing.T) {
 		t.Fatalf("coalesced Read n=%d err=%v, want 2", n, err)
 	}
 
-	// Burst mode waits up to the adaptive window for the next packet, then
-	// returns the packet already received without stretching into a timer loop.
 	raw.inject([]byte("d"))
 	start = time.Now()
 	n, err = wrapped.Read(bufs, sizes, 16)
@@ -299,7 +281,6 @@ func TestCoalescingTUNAdaptiveWindowDeadlineReader(t *testing.T) {
 		t.Fatalf("burst-mode wait exceeded bound: %v", elapsed)
 	}
 
-	// The non-coalesced Read dropped back to zero wait.
 	raw.inject([]byte("e"))
 	start = time.Now()
 	n, err = wrapped.Read(bufs, sizes, 16)
@@ -323,7 +304,6 @@ func TestCoalescingTUNAdaptiveWindowFileDeadline(t *testing.T) {
 	bufs := [][]byte{make([]byte, 64), make([]byte, 64)}
 	sizes := make([]int, 2)
 
-	// Cold single frame: zero wait via poll(0).
 	if _, err := w.Write([]byte("1111")); err != nil {
 		t.Fatalf("write 1: %v", err)
 	}
@@ -336,7 +316,6 @@ func TestCoalescingTUNAdaptiveWindowFileDeadline(t *testing.T) {
 		t.Fatalf("cold file Read waited %v", elapsed)
 	}
 
-	// Two queued frames: coalesced, arms burst mode.
 	if _, err := w.Write([]byte("22223333")); err != nil {
 		t.Fatalf("write 2: %v", err)
 	}
@@ -345,7 +324,6 @@ func TestCoalescingTUNAdaptiveWindowFileDeadline(t *testing.T) {
 		t.Fatalf("burst Read n=%d err=%v, want 2", n, err)
 	}
 
-	// Burst mode single frame: bounded deadline wait, then deadline cleared.
 	if _, err := w.Write([]byte("4444")); err != nil {
 		t.Fatalf("write 3: %v", err)
 	}
@@ -359,7 +337,6 @@ func TestCoalescingTUNAdaptiveWindowFileDeadline(t *testing.T) {
 		t.Fatalf("adaptive file Read elapsed %v, want bounded wait near %v", elapsed, window)
 	}
 
-	// Reset to zero wait and confirm the cleared deadline blocks normally.
 	if _, err := w.Write([]byte("5555")); err != nil {
 		t.Fatalf("write 4: %v", err)
 	}
@@ -373,9 +350,6 @@ func TestCoalescingTUNAdaptiveWindowFileDeadline(t *testing.T) {
 	}
 }
 
-// TestCoalescingTUNForcedKeepsInnerMultiPacketRead guards GSO-style inner
-// reads that return more packets than the forced drain target: a single inner
-// Read may fill many slots and none of those packets may be truncated.
 func TestCoalescingTUNForcedKeepsInnerMultiPacketRead(t *testing.T) {
 	inner := newBatchFakeTUN("tun-gso", 8920, 16, 16)
 	defer inner.Close()

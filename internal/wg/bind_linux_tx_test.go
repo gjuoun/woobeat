@@ -130,8 +130,6 @@ func TestUDPGSOEnvDisablesTXOffloadAndSends(t *testing.T) {
 	}
 }
 
-// TestLinuxEndpointClearSrcRace guards the src lock against a route-listener
-// ClearSrc racing with TX control-message construction or SrcIP reads.
 func TestLinuxEndpointClearSrcRace(t *testing.T) {
 	ep := &linuxEndpoint{}
 	getSrcFromControl(testPktinfo4Cmsg([4]byte{10, 1, 2, 3}), ep)

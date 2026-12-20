@@ -59,19 +59,14 @@ func TestRenderNFTPolicyIPv6DomainSets(t *testing.T) {
 	script := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"), eng.Plan(), cfg.DNS)
 
 	want := []string{
-		// Both domain actions get a v6 twin set (ipv6_addr, timeout).
 		"set domain_r0_tunnel6 {",
 		"set domain_r1_direct6 {",
 		"type ipv6_addr",
-		// Mirrored daddr rules for both actions.
 		"ip6 daddr @domain_r0_tunnel6 meta mark set 0x51821 ct mark set 0x51821 counter accept",
 		"ip daddr @domain_r0_tunnel meta mark set 0x51821 ct mark set 0x51821 counter accept",
-		// App+domain direct rule: cgroup prefix per family expression.
 		"socket cgroupv2 level 1 \"woobeat-app-chrome\" ip6 daddr @domain_r1_direct6 meta mark set 0x51820 ct mark set 0x51820 counter accept",
 		"socket cgroupv2 level 1 \"woobeat-app-chrome\" ip daddr @domain_r1_direct meta mark set 0x51820 ct mark set 0x51820 counter accept",
-		// Inline v6 CIDR mirrors, with its port suffix.
 		"ip6 daddr { 2001:db8:1::/48 } tcp dport { 443 } meta mark set 0x51821 ct mark set 0x51821 counter accept",
-		// v4 CIDR rule unchanged.
 		"ip daddr { 198.18.77.0/24 } tcp dport { 80 } meta mark set 0x51820 ct mark set 0x51820 counter accept",
 	}
 	for _, w := range want {
@@ -79,11 +74,9 @@ func TestRenderNFTPolicyIPv6DomainSets(t *testing.T) {
 			t.Errorf("rendered nft missing %q\n--- script ---\n%s", w, script)
 		}
 	}
-	// The v4-only CIDR+port rule must not leak a bare v6 port rule.
 	if strings.Contains(script, "        tcp dport { 80 }") {
 		t.Errorf("v4-only CIDR rule leaked a family-agnostic tcp dport line\n--- script ---\n%s", script)
 	}
-	// v6 twin sits beside its v4 rule, ahead of the next rule's expressions.
 	idxV4 := strings.Index(script, "ip daddr @domain_r0_tunnel ")
 	idxV6 := strings.Index(script, "ip6 daddr @domain_r0_tunnel6 ")
 	idxApp := strings.Index(script, "woobeat-app-chrome")
@@ -99,9 +92,9 @@ func TestDomainSetElemsIPv6(t *testing.T) {
 	ips := []netip.Addr{
 		netip.MustParseAddr("203.0.113.1"),
 		netip.MustParseAddr("2606:4700:4700::1111"),
-		netip.MustParseAddr("::ffff:192.0.2.9"), // 4in6 -> Unmap -> v4 set
+		netip.MustParseAddr("::ffff:192.0.2.9"),
 		netip.MustParseAddr("2001:db8::53"),
-		{}, // invalid: skipped
+		{},
 	}
 	v4, v6 := domainSetElems(ips, 60)
 	if got := strings.Join(v4, ", "); got != "203.0.113.1 timeout 60s, 192.0.2.9 timeout 60s" {
@@ -170,7 +163,6 @@ func TestBuildIPRuleSpecsFamily(t *testing.T) {
 			t.Errorf("v6 spec[%d] = %q, want %q", i, got, want)
 		}
 	}
-	// Non-FullTunnel emits four v4 specs and four mirrored v6 specs.
 	partial := BuildIPRuleSpecs(rules.CompiledPlan{}, true)
 	if len(partial) != 8 {
 		t.Errorf("partial dual-family len = %d, want 8", len(partial))
@@ -192,7 +184,6 @@ func TestRenderNFTPolicyIPv6Masquerade(t *testing.T) {
 		t.Errorf("v6 tunIP script unexpectedly emitted v4 masquerade\n%s", script)
 	}
 
-	// v4 tunIP but a v6 prefix routed via the tunnel still renders ip6 rules.
 	dualPlan := rules.CompiledPlan{
 		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("fd00:191::/64")},
 		FullTunnel: true,
@@ -208,14 +199,12 @@ func TestRenderNFTPolicyIPv6Masquerade(t *testing.T) {
 		}
 	}
 
-	// v4-only output keeps no ip6 SNAT rules.
 	v4Only := RenderNFTPolicy("woobeat", netip.MustParseAddr("10.191.0.2"),
 		rules.CompiledPlan{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, FullTunnel: true}, nil)
 	if strings.Contains(v4Only, "ip6 saddr") {
 		t.Errorf("v4-only script emitted ip6 postrouting\n%s", v4Only)
 	}
 
-	// With the full config, a secondary tunnel IPv6 address renders SNAT too.
 	cfg := &config.Config{Addresses: config.PrefixList{
 		netip.MustParsePrefix("10.191.0.2/24"),
 		netip.MustParsePrefix("fd00::2/64"),
@@ -231,7 +220,6 @@ func TestRenderNFTPolicyIPv6Masquerade(t *testing.T) {
 		}
 	}
 
-	// Multiple tunnel v6 addresses render as a set.
 	cfgMulti := &config.Config{Addresses: config.PrefixList{
 		netip.MustParsePrefix("fd00::2/64"),
 		netip.MustParsePrefix("fd00::3/64"),

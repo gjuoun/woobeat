@@ -14,11 +14,6 @@ import (
 	"woobeat/internal/config"
 )
 
-// TestLoopbackTunnelICMPEcho proves handshake *and* data plane without root or
-// docker: two embedded devices talk over a real 127.0.0.1 UDP socket, each
-// attached to an in-memory TUN. The test injects an ICMP echo request into the
-// client TUN, the server TUN answers it, and the reply has to come back out of
-// the client TUN with a non-zero handshake timestamp on the client device.
 func TestLoopbackTunnelICMPEcho(t *testing.T) {
 	srvPriv, srvPub := genKey(t)
 	cliPriv, cliPub := genKey(t)
@@ -74,8 +69,6 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 		}
 	}()
 
-	// The "server stack": every packet that surfaces on the server tun is echoed
-	// back as an ICMP reply, which is what a real peer's kernel would do.
 	go func() {
 		for {
 			select {
@@ -105,7 +98,7 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 	var reply []byte
 	for time.Now().Before(deadline) {
 		pkt := clientTUN.next(t)
-		if len(pkt) >= 20 && pkt[9] == 1 { // IPv4, ICMP
+		if len(pkt) >= 20 && pkt[9] == 1 {
 			reply = pkt
 			break
 		}
@@ -137,7 +130,6 @@ func TestLoopbackTunnelICMPEcho(t *testing.T) {
 		t.Errorf("ICMP payload = %q, want %q", got, payload)
 	}
 
-	// Handshake proof: the client device recorded a handshake with the server.
 	hs := waitForHandshake(t, client)
 	if hs == "" {
 		t.Fatalf("client IpcGet never showed a handshake:\n%s", mustIpcGet(t, client))
@@ -218,12 +210,10 @@ func mustIpcGet(t *testing.T, d *Device) string {
 	return state
 }
 
-// icmpEchoRequest builds an IPv4 + ICMP echo request packet.
 func icmpEchoRequest(src, dst netip.Addr, id, seq uint16, payload []byte) []byte {
 	return icmpPacket(8, src, dst, id, seq, payload)
 }
 
-// icmpPacket builds one IPv4 + ICMP message of the given type (8 request, 0 reply).
 func icmpPacket(typ uint8, src, dst netip.Addr, id, seq uint16, payload []byte) []byte {
 	icmp := make([]byte, 8+len(payload))
 	icmp[0] = typ
@@ -240,7 +230,7 @@ func icmpPacket(typ uint8, src, dst netip.Addr, id, seq uint16, payload []byte) 
 	binary.BigEndian.PutUint16(ip[4:6], 0x1234)
 	binary.BigEndian.PutUint16(ip[6:8], 0)
 	ip[8] = 64
-	ip[9] = 1 // ICMP
+	ip[9] = 1
 	s4 := src.As4()
 	d4 := dst.As4()
 	copy(ip[12:16], s4[:])
@@ -250,7 +240,6 @@ func icmpPacket(typ uint8, src, dst netip.Addr, id, seq uint16, payload []byte) 
 	return append(ip, icmp...)
 }
 
-// echoReply turns an IPv4 ICMP echo request into the matching echo reply.
 func echoReply(pkt []byte) ([]byte, bool) {
 	src, dst, icmp, ok := parseIPv4ICMP(pkt)
 	if !ok || icmp[0] != 8 {
@@ -274,8 +263,6 @@ func parseIPv4ICMP(pkt []byte) (src, dst netip.Addr, icmp []byte, ok bool) {
 	return src, dst, pkt[ihl:total], true
 }
 
-// ipChecksum is the RFC 1071 ones' complement sum; b must have its checksum
-// field zeroed.
 func ipChecksum(b []byte) uint16 {
 	var sum uint32
 	for i := 0; i+1 < len(b); i += 2 {

@@ -91,7 +91,6 @@ func TestLinuxLeaseReceiverSplitsGROWithoutCopy(t *testing.T) {
 			t.Fatalf("view %d endpoint = %#v", i, v.Endpoint)
 		}
 	}
-	// GRO segment views must alias one receive buffer without copying.
 	p0 := unsafe.SliceData(views[0].Packet)
 	p1 := unsafe.SliceData(views[1].Packet)
 	p2 := unsafe.SliceData(views[2].Packet)

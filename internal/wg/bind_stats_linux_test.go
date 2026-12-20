@@ -71,8 +71,6 @@ func TestBindRXStatsGRO(t *testing.T) {
 	if got := after.BindRxBatches - before.BindRxBatches; got != 1 {
 		t.Fatalf("bind_rx_batches delta = %d, want 1", got)
 	}
-	// GRO counts the split packets returned to wireguard-go, not the raw
-	// recvmmsg slot count.
 	if got := after.BindRxPackets - before.BindRxPackets; got != segs {
 		t.Fatalf("bind_rx_packets delta = %d, want %d", got, segs)
 	}
