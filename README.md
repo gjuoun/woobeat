@@ -259,17 +259,19 @@ Gate (the fact-standard local check; `just check` is a thin wrapper for it):
 bash scripts/check.sh    # or: just check
 ```
 
-`scripts/check.sh` runs, in order: `gofmt -l cmd internal` and `gofmt -l .` (both must
-print nothing, experiments included), host `go vet ./...`, cross `go build ./...` +
-`go vet ./...` for `GOOS=linux/darwin/windows` (`GOARCH=amd64`; vet also checks test
-files, so the windows vet catches files `go build` misses), `go test ./... -count=1`,
-and `bash -n scripts/*.sh`. If `golangci-lint` is installed it also runs
-`golangci-lint run` (config: `.golangci.yml`); otherwise it prints a one-line skip
-note and does not fail. Locally, `check.sh` currently narrows only the known
-`internal/wg/perf_bind_test.go` windows-vet line until its build-tag fix lands; every
-other windows vet error fails the gate. CI (`.github/workflows/ci.yml`) runs the test
-job on `ubuntu-latest`, the GOOS vet/build matrix as a hard gate, golangci-lint, and a
-weekly `govulncheck`.
+`scripts/check.sh` runs, in order: `golangci-lint fmt --diff cmd internal experiments`
+(the fmt gate), the hard `go run woobeat/scripts/nocomments` gate, host `go vet ./...`,
+cross `go build ./...` and `go vet ./...` for `linux`, `darwin` and `windows`
+(`GOARCH=amd64`; vet also checks test files), `go test ./... -count=1`,
+`bash -n scripts/*.sh`, then host `golangci-lint run` and `GOOS=linux golangci-lint run`
+(config: `.golangci.yml`). `golangci-lint` is required and pinned to v2.16.0: when it is
+absent the gate fails hard and prints the install hint
+`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0`.
+`just check` is a thin wrapper for `scripts/check.sh`. CI (`.github/workflows/ci.yml`)
+runs the test job on `ubuntu-latest`, the vet/build matrix over `linux`, `darwin` and
+`windows` as a hard gate, and lint (including the fmt gate), with `govulncheck`
+scheduled/dispatch-only. The full style and guardrail reference is in
+[docs/style.md](docs/style.md).
 
 ## Roadmap
 
