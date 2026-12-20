@@ -167,6 +167,11 @@ leg_knob_env_flags() {
   return 0
 }
 
+leg_pipeline_env_flags() {
+  if [ -n "${WOOBEAT_WG_SEND_PIPELINE:-}" ]; then printf ' -e WOOBEAT_WG_SEND_PIPELINE=%s' "$WOOBEAT_WG_SEND_PIPELINE"; fi
+  return 0
+}
+
 leg_start() { # $1=leg_id $2=wg_mtu ; sets LEG_PROC
   local leg=$1 mtu=$2 spec type bin rules_n rest env_flags
   spec=$(resolve_leg "$leg"); type=${spec%%|*}; rest=${spec#*|}; bin=${rest%%|*}; rules_n=${rest##*|}
@@ -180,7 +185,7 @@ leg_start() { # $1=leg_id $2=wg_mtu ; sets LEG_PROC
       ;;
     wu)
       gen_lab_yaml userspace "$mtu" 0
-      env_flags="$(leg_pprof_env_flags "$leg")$(leg_knob_env_flags)"
+      env_flags="$(leg_pprof_env_flags "$leg")$(leg_knob_env_flags)$(leg_pipeline_env_flags)"
       docker exec -d $env_flags "$CT" sh -c "/root/m/labctl-$bin up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
       LEG_PROC="labctl-$bin"
       ;;

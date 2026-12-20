@@ -274,6 +274,7 @@ HOST_LOAD_PRE=$(loadavg)
   echo "udp_jumbo=${PERF_UDP_JUMBO:-0}"
   echo "retrans_arms=${PERF_RETRANS_ARMS:-}"
   echo "perf_retrans_env=$(env | grep -E '^PERF_RETRANS_' | sort | tr '\n' ' ' || true)"
+  echo "woobeat_wg_send_pipeline=${WOOBEAT_WG_SEND_PIPELINE:-}"
   echo "pprof=$PPROF_ENABLED"
   echo "pprof_addr=$PPROF_ADDR"
   echo "pprof_secs=$PPROF_SECS"
