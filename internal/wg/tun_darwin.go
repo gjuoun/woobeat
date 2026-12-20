@@ -14,6 +14,7 @@ import (
 
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
+	"woobeat/internal/wg/routes"
 )
 
 var ErrNeedsRoot = os.ErrPermission
@@ -26,7 +27,7 @@ type Tunnel struct {
 	iface   string
 	conf    *config.Config
 	carrier Carrier
-	runner  *Runner
+	runner  *routes.Runner
 	routes  []netip.Prefix
 	policy  *darwinPolicy
 }
@@ -57,7 +58,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		tdev.Close()
 		return nil, fmt.Errorf("utun name: %w", err)
 	}
-	t := &Tunnel{iface: name, conf: conf, runner: NewRunner(audit)}
+	t := &Tunnel{iface: name, conf: conf, runner: routes.NewRunner(audit)}
 
 	if err := configureDarwinAddresses(t.runner, name, conf.Addresses); err != nil {
 		tdev.Close()
@@ -78,7 +79,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 			continue
 		}
 		if err := t.runner.AddRoute(name, p); err != nil {
-			if !isRouteExists(err) {
+			if !routes.IsRouteExists(err) {
 				_ = t.Close()
 				return nil, err
 			}
@@ -104,7 +105,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	return t, nil
 }
 
-func configureDarwinAddresses(runner *Runner, iface string, addrs config.PrefixList) error {
+func configureDarwinAddresses(runner *routes.Runner, iface string, addrs config.PrefixList) error {
 	for _, addr := range addrs.Prefixes() {
 		if err := runner.SetAddress(iface, addr); err != nil {
 			return err
@@ -273,7 +274,7 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 	if state.Kind == "server" {
 		return fmt.Errorf("%w: server teardown is Linux-only", ErrUnsupportedServer)
 	}
-	runner := NewRunner(audit)
+	runner := routes.NewRunner(audit)
 	var firstErr error
 	for _, route := range state.Routes {
 		prefix, err := netip.ParsePrefix(route)

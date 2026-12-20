@@ -17,9 +17,9 @@ configs/*.yaml ──▶ internal/config ──▶ internal/wg.Device ──▶ 
 (YAML only)        (parse+validate)             │
                                                 ├── TUN interface (needs root; platform layer)
                                                 │     macOS: utun<N> · Linux: woobeat
-                                                ├── internal/wg/routes.go
+                                                ├── internal/wg/routes/routes.go
                                                 │     ifconfig / route add per CIDR    (macOS)
-                                                └── internal/wg/routes_ip.go
+                                                └── internal/wg/routes/routes_ip.go
                                                       ip address / ip route per CIDR   (Linux)
 
                  internal/rules: tunnel CIDR set ──▶ Route | Direct (longest prefix)
@@ -207,10 +207,10 @@ Evidence gathered this round:
   the other, and the client records a non-zero `last_handshake_time_sec`
   (`internal/wg/integration_test.go`).
 - The exact privileged commands the macOS path issues are asserted by tests
-  (`internal/wg/routes_test.go`): `ifconfig utun<N> inet <addr> <addr> netmask 0xffffff00 up`
+  (`internal/wg/routes/routes_test.go`): `ifconfig utun<N> inet <addr> <addr> netmask 0xffffff00 up`
   plus `route -n add -net <cidr> -netmask <mask> -interface utun<N>` per tunnel CIDR that is
   not the interface's own subnet.
-- The Linux command surface is pinned the same way (`internal/wg/routes_ip_test.go`):
+- The Linux command surface is pinned the same way (`internal/wg/routes/routes_ip_test.go`):
   `ip address add <cidr> dev <iface>`, `ip link set dev <iface> up`, and
   `ip route add|del <prefix> dev <iface>` per tunnel CIDR that is not the interface's own
   subnet.

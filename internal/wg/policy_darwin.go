@@ -12,19 +12,20 @@ import (
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
 	"woobeat/internal/rules"
+	"woobeat/internal/wg/routes"
 )
 
 type darwinPolicy struct {
 	iface   string
 	engine  *rules.Engine
 	dnsSrv  *dns.Server
-	runner  *Runner
+	runner  *routes.Runner
 	audit   io.Writer
 	mu      sync.Mutex
 	dynHost map[netip.Prefix]struct{}
 }
 
-func startDarwinPolicy(iface string, conf *config.Config, runner *Runner, audit io.Writer) (*darwinPolicy, error) {
+func startDarwinPolicy(iface string, conf *config.Config, runner *routes.Runner, audit io.Writer) (*darwinPolicy, error) {
 	eng, err := rules.Compile(conf)
 	if err != nil {
 		return nil, err
@@ -74,7 +75,7 @@ func (dp *darwinPolicy) onDNSResolve(_ string, _ int, dec rules.Decision, ips []
 		if _, exists := dp.dynHost[p]; exists {
 			continue
 		}
-		if err := dp.runner.AddRoute(dp.iface, p); err == nil || isRouteExists(err) {
+		if err := dp.runner.AddRoute(dp.iface, p); err == nil || routes.IsRouteExists(err) {
 			dp.dynHost[p] = struct{}{}
 		}
 	}

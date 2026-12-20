@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"woobeat/internal/wg/routes"
 )
 
 const StatePath = "/tmp/woobeat-state.json"
@@ -94,7 +96,7 @@ const clientInterfaceName = "woobeat"
 
 const defaultServerNATTable = "woobeat_srv"
 
-func cleanupServerLeftovers(runner *Runner, state State, restoreIPForward func(int) error, restoreIPv6Forward func(int) error, deleteLink func(string) error) error {
+func cleanupServerLeftovers(runner *routes.Runner, state State, restoreIPForward func(int) error, restoreIPv6Forward func(int) error, deleteLink func(string) error) error {
 	table := state.NATTable
 	if table == "" {
 		table = defaultServerNATTable
@@ -106,7 +108,7 @@ func cleanupServerLeftovers(runner *Runner, state State, restoreIPForward func(i
 		}
 	}
 	if table == ServerNFTTableName {
-		if err := runner.exec("nft", "delete", "table", "inet", table); err != nil && !isMissingNFTTable(err) {
+		if err := runner.Exec("nft", "delete", "table", "inet", table); err != nil && !isMissingNFTTable(err) {
 			keep(err)
 		}
 	}
@@ -141,7 +143,7 @@ func isAlreadyGoneErr(err error) bool {
 		strings.Contains(msg, "cannot find device")
 }
 
-func cleanupClientLeftovers(runner *Runner, state State, restoreRouteLocalnet func(int) error, deleteLink func(string) error) error {
+func cleanupClientLeftovers(runner *routes.Runner, state State, restoreRouteLocalnet func(int) error, deleteLink func(string) error) error {
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {

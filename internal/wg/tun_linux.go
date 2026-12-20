@@ -17,6 +17,7 @@ import (
 
 	"woobeat/internal/config"
 	"woobeat/internal/rules"
+	"woobeat/internal/wg/routes"
 )
 
 var ErrNeedsRoot = os.ErrPermission
@@ -48,7 +49,7 @@ type Tunnel struct {
 	iface      string
 	conf       *config.Config
 	carrier    Carrier
-	runner     *Runner
+	runner     *routes.Runner
 	routes     []netip.Prefix
 	routeTable int
 	policy     *linuxPolicy
@@ -68,7 +69,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	}
 	plan := eng.Plan()
 
-	runner := NewRunner(audit)
+	runner := routes.NewRunner(audit)
 	t := &Tunnel{conf: conf, runner: runner}
 
 	carrierPref := conf.Carrier
@@ -130,7 +131,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 					continue
 				}
 				if err := t.runner.AddIPRoute(t.iface, p); err != nil {
-					if !isRouteExists(err) {
+					if !routes.IsRouteExists(err) {
 						_ = t.Close()
 						return nil, err
 					}
@@ -149,7 +150,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 				continue
 			}
 			if err := t.runner.AddIPRoute(t.iface, p); err != nil {
-				if !isRouteExists(err) {
+				if !routes.IsRouteExists(err) {
 					_ = t.Close()
 					return nil, err
 				}
@@ -195,7 +196,7 @@ func excludeLocalPrefixes(in []netip.Prefix, locals []netip.Prefix) []netip.Pref
 	return out
 }
 
-func openUserspaceLinux(conf *config.Config, runner *Runner) (*userspaceCarrier, error) {
+func openUserspaceLinux(conf *config.Config, runner *routes.Runner) (*userspaceCarrier, error) {
 	tdev, err := tun.CreateTUN(tunName, conf.MTU.Int())
 	if err != nil {
 		return nil, fmt.Errorf("create tun %q: %w", tunName, err)
@@ -370,7 +371,7 @@ func (t *Tunnel) Close() error {
 }
 
 func CleanupLeftovers(state State, audit io.Writer) error {
-	runner := NewRunner(audit)
+	runner := routes.NewRunner(audit)
 	if state.Kind == "server" {
 		return cleanupServerLeftovers(runner, state, writeIPForward, writeIPv6Forward, deleteServerLink)
 	}
@@ -382,7 +383,7 @@ func deleteClientLink(name string) error {
 	if name != clientInterfaceName {
 		return nil
 	}
-	if err := NewRunner(nil).DeleteLink(name); err != nil && !isAlreadyGoneErr(err) {
+	if err := routes.NewRunner(nil).DeleteLink(name); err != nil && !isAlreadyGoneErr(err) {
 		return err
 	}
 	return nil
