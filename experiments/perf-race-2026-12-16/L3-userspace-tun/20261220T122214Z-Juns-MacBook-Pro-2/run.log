@@ -1,0 +1,213 @@
+12:22:15 building candidate from /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t8-netem
+perf-race: WARN: --base-dir/--base-bin omitted; base=cand (A/A only)
+12:22:16 binaries: cand=b407863393f6a21de318228592bf4606948214c5465733aabf4d41424e276767 base=b407863393f6a21de318228592bf4606948214c5465733aabf4d41424e276767
+12:22:29 legs: wu knat aa-wu | rounds=3
+12:22:29 === cell m1420-p1-netem-ctrl (veth=1500 mtu=1420 streams=1 extra=none) ===
+12:22:29 cell m1420-p1-netem-ctrl round 1 order: wu knat aa-wu 
+12:22:56 iperf m1420-p1-netem-ctrl-wu-r1-i1 done
+12:23:07 iperf m1420-p1-netem-ctrl-wu-r1-i2 done
+12:23:19 iperf m1420-p1-netem-ctrl-wu-r1-i3 done
+12:23:57 iperf m1420-p1-netem-ctrl-knat-r1-i1 done
+12:24:08 iperf m1420-p1-netem-ctrl-knat-r1-i2 done
+12:24:19 iperf m1420-p1-netem-ctrl-knat-r1-i3 done
+12:24:50 iperf m1420-p1-netem-ctrl-aa-wu-r1-i1 done
+12:25:02 iperf m1420-p1-netem-ctrl-aa-wu-r1-i2 done
+12:25:13 iperf m1420-p1-netem-ctrl-aa-wu-r1-i3 done
+12:25:17 cell m1420-p1-netem-ctrl round 2 order: knat aa-wu wu 
+12:25:34 iperf m1420-p1-netem-ctrl-knat-r2-i1 done
+12:25:45 iperf m1420-p1-netem-ctrl-knat-r2-i2 done
+12:25:57 iperf m1420-p1-netem-ctrl-knat-r2-i3 done
+12:26:18 iperf m1420-p1-netem-ctrl-aa-wu-r2-i1 done
+12:26:29 iperf m1420-p1-netem-ctrl-aa-wu-r2-i2 done
+12:26:40 iperf m1420-p1-netem-ctrl-aa-wu-r2-i3 done
+12:27:02 iperf m1420-p1-netem-ctrl-wu-r2-i1 done
+12:27:13 iperf m1420-p1-netem-ctrl-wu-r2-i2 done
+12:27:25 iperf m1420-p1-netem-ctrl-wu-r2-i3 done
+12:27:28 cell m1420-p1-netem-ctrl round 3 order: aa-wu wu knat 
+12:27:46 iperf m1420-p1-netem-ctrl-aa-wu-r3-i1 done
+12:27:58 iperf m1420-p1-netem-ctrl-aa-wu-r3-i2 done
+12:28:09 iperf m1420-p1-netem-ctrl-aa-wu-r3-i3 done
+12:28:30 iperf m1420-p1-netem-ctrl-wu-r3-i1 done
+12:28:42 iperf m1420-p1-netem-ctrl-wu-r3-i2 done
+12:28:53 iperf m1420-p1-netem-ctrl-wu-r3-i3 done
+12:29:15 iperf m1420-p1-netem-ctrl-knat-r3-i1 done
+12:29:26 iperf m1420-p1-netem-ctrl-knat-r3-i2 done
+12:29:37 iperf m1420-p1-netem-ctrl-knat-r3-i3 done
+12:29:41 === cell m1420-p1-netem-delay10 (veth=1500 mtu=1420 streams=1 extra=netem:10:0) ===
+12:29:41 cell m1420-p1-netem-delay10 round 1 order: wu knat aa-wu 
+12:30:04 iperf m1420-p1-netem-delay10-wu-r1-i1 done
+12:30:15 iperf m1420-p1-netem-delay10-wu-r1-i2 done
+12:30:27 iperf m1420-p1-netem-delay10-wu-r1-i3 done
+12:30:56 iperf m1420-p1-netem-delay10-knat-r1-i1 done
+12:31:08 iperf m1420-p1-netem-delay10-knat-r1-i2 done
+12:31:19 iperf m1420-p1-netem-delay10-knat-r1-i3 done
+12:31:46 iperf m1420-p1-netem-delay10-aa-wu-r1-i1 done
+12:31:57 iperf m1420-p1-netem-delay10-aa-wu-r1-i2 done
+12:32:09 iperf m1420-p1-netem-delay10-aa-wu-r1-i3 done
+12:32:12 cell m1420-p1-netem-delay10 round 2 order: knat aa-wu wu 
+12:32:31 iperf m1420-p1-netem-delay10-knat-r2-i1 done
+12:32:42 iperf m1420-p1-netem-delay10-knat-r2-i2 done
+12:32:54 iperf m1420-p1-netem-delay10-knat-r2-i3 done
+12:33:15 iperf m1420-p1-netem-delay10-aa-wu-r2-i1 done
+12:33:27 iperf m1420-p1-netem-delay10-aa-wu-r2-i2 done
+12:33:38 iperf m1420-p1-netem-delay10-aa-wu-r2-i3 done
+12:34:00 iperf m1420-p1-netem-delay10-wu-r2-i1 done
+12:34:12 iperf m1420-p1-netem-delay10-wu-r2-i2 done
+12:34:23 iperf m1420-p1-netem-delay10-wu-r2-i3 done
+12:34:27 cell m1420-p1-netem-delay10 round 3 order: aa-wu wu knat 
+12:34:45 iperf m1420-p1-netem-delay10-aa-wu-r3-i1 done
+12:34:57 iperf m1420-p1-netem-delay10-aa-wu-r3-i2 done
+12:35:08 iperf m1420-p1-netem-delay10-aa-wu-r3-i3 done
+12:35:30 iperf m1420-p1-netem-delay10-wu-r3-i1 done
+12:35:41 iperf m1420-p1-netem-delay10-wu-r3-i2 done
+12:35:53 iperf m1420-p1-netem-delay10-wu-r3-i3 done
+12:36:15 iperf m1420-p1-netem-delay10-knat-r3-i1 done
+12:36:26 iperf m1420-p1-netem-delay10-knat-r3-i2 done
+12:36:38 iperf m1420-p1-netem-delay10-knat-r3-i3 done
+12:36:41 === cell m1420-p1-netem-loss1 (veth=1500 mtu=1420 streams=1 extra=netem:0:1) ===
+12:36:41 cell m1420-p1-netem-loss1 round 1 order: wu knat aa-wu 
+12:37:09 iperf m1420-p1-netem-loss1-wu-r1-i1 done
+12:37:20 iperf m1420-p1-netem-loss1-wu-r1-i2 done
+12:37:32 iperf m1420-p1-netem-loss1-wu-r1-i3 done
+12:38:09 iperf m1420-p1-netem-loss1-knat-r1-i1 done
+12:38:20 iperf m1420-p1-netem-loss1-knat-r1-i2 done
+12:38:31 iperf m1420-p1-netem-loss1-knat-r1-i3 done
+12:39:01 iperf m1420-p1-netem-loss1-aa-wu-r1-i1 done
+12:39:12 iperf m1420-p1-netem-loss1-aa-wu-r1-i2 done
+12:39:24 iperf m1420-p1-netem-loss1-aa-wu-r1-i3 done
+12:39:27 cell m1420-p1-netem-loss1 round 2 order: knat aa-wu wu 
+12:39:45 iperf m1420-p1-netem-loss1-knat-r2-i1 done
+12:39:56 iperf m1420-p1-netem-loss1-knat-r2-i2 done
+12:40:07 iperf m1420-p1-netem-loss1-knat-r2-i3 done
+12:40:29 iperf m1420-p1-netem-loss1-aa-wu-r2-i1 done
+12:40:40 iperf m1420-p1-netem-loss1-aa-wu-r2-i2 done
+12:40:51 iperf m1420-p1-netem-loss1-aa-wu-r2-i3 done
+12:41:13 iperf m1420-p1-netem-loss1-wu-r2-i1 done
+12:41:24 iperf m1420-p1-netem-loss1-wu-r2-i2 done
+12:41:36 iperf m1420-p1-netem-loss1-wu-r2-i3 done
+12:41:40 cell m1420-p1-netem-loss1 round 3 order: aa-wu wu knat 
+12:41:57 iperf m1420-p1-netem-loss1-aa-wu-r3-i1 done
+12:42:09 iperf m1420-p1-netem-loss1-aa-wu-r3-i2 done
+12:42:20 iperf m1420-p1-netem-loss1-aa-wu-r3-i3 done
+12:42:41 iperf m1420-p1-netem-loss1-wu-r3-i1 done
+12:42:53 iperf m1420-p1-netem-loss1-wu-r3-i2 done
+12:43:04 iperf m1420-p1-netem-loss1-wu-r3-i3 done
+12:43:26 iperf m1420-p1-netem-loss1-knat-r3-i1 done
+12:43:38 iperf m1420-p1-netem-loss1-knat-r3-i2 done
+12:43:49 iperf m1420-p1-netem-loss1-knat-r3-i3 done
+12:43:52 WARN post-run leftovers: 10406 iperf3
+10431 iperf3
+10513 iperf3
+10602 iperf3
+11024 iperf3
+11050 iperf3
+11132 iperf3
+11220 iperf3
+11635 iperf3
+11662 iperf3
+11744 iperf3
+11832 iperf3
+12226 iperf3
+12247 iperf3
+12307 iperf3
+12373 iperf3
+12772 iperf3
+12800 iperf3
+12883 iperf3
+12971 iperf3
+13383 iperf3
+13404 iperf3
+13464 iperf3
+13530 iperf3
+13920 iperf3
+13948 iperf3
+14030 iperf3
+14119 iperf3
+14514 iperf3
+14535 iperf3
+14595 iperf3
+14661 iperf3
+15042 iperf3
+15068 iperf3
+15150 iperf3
+15238 iperf3
+15652 iperf3
+15679 iperf3
+15761 iperf3
+15849 iperf3
+16270 iperf3
+16297 iperf3
+16379 iperf3
+16467 iperf3
+16883 iperf3
+16911 iperf3
+16994 iperf3
+17083 iperf3
+17477 iperf3
+17498 iperf3
+17558 iperf3
+17624 iperf3
+2370 iperf3
+2396 iperf3
+2479 iperf3
+2567 iperf3
+2962 iperf3
+2983 iperf3
+3043 iperf3
+3109 iperf3
+3488 iperf3
+3515 iperf3
+3597 iperf3
+3686 iperf3
+4076 iperf3
+4097 iperf3
+4157 iperf3
+4223 iperf3
+4593 iperf3
+4620 iperf3
+4702 iperf3
+4790 iperf3
+5194 iperf3
+5220 iperf3
+5302 iperf3
+5391 iperf3
+5793 iperf3
+5821 iperf3
+5904 iperf3
+5992 iperf3
+6395 iperf3
+6423 iperf3
+6505 iperf3
+6593 iperf3
+6982 iperf3
+7003 iperf3
+7063 iperf3
+7129 iperf3
+7522 iperf3
+7548 iperf3
+7631 iperf3
+7719 iperf3
+8130 iperf3
+8151 iperf3
+8211 iperf3
+8277 iperf3
+8667 iperf3
+8693 iperf3
+8776 iperf3
+8865 iperf3
+9259 iperf3
+9280 iperf3
+9340 iperf3
+9406 iperf3
+9787 iperf3
+9812 iperf3
+9894 iperf3
+9984 iperf3
+12:43:53 summarizing -> /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t8-netem/experiments/perf-race-2026-12-16/L3-userspace-tun/20261220T122214Z-Juns-MacBook-Pro-2/summary.json
+summarize: overall=DIAGNOSTIC gates=0 cells=3 pprof_files=0
+12:43:53 done: run_dir=/Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t8-netem/experiments/perf-race-2026-12-16/L3-userspace-tun/20261220T122214Z-Juns-MacBook-Pro-2 verdict_rc=0
+=== cleanup (rc=0) ===
+netem_cleanup=none
+netem_final_qdisc=qdisc noqueue 0: root refcnt 2  
+CLEANUP=ok container removed
+loadavg_post={ 7.18 8.19 8.24 }

@@ -13,7 +13,7 @@ scripts/perf-race.sh --check-env          # environment self-check only, no perf
 
 Suites: `kernel-policy` (L1), `userspace-bind` (L2), `userspace-tun` (L3),
 `dns` (L4), `server-coord` (L5), `final`, `m3-knobs` (DIAGNOSTIC /
-attribution only). Options: `--base-dir` / `--base-bin` (baseline;
+attribution only), `netem` (DIAGNOSTIC only). Options: `--base-dir` / `--base-bin` (baseline;
 omitted = pure A/A), `--mtu`, `--streams`, `--rules`, `--legs`,
 `--udp-sizes`, `--udp-rate-m`, `--cache`, `--proto`, `--peers`,
 `--native-fwmark` (default `0x51820`), `--pprof`, `--pprof-addr`,
@@ -226,3 +226,34 @@ bash experiments/perf-race-2026-12-16/scripts/perf-race.sh \
   `raw/drain-<tag>.txt` (grep of `labctl status`; when `--pprof` is on,
   also drain keys from `/debug/woobeat/stats` JSON). Missing tools/fields
   record `unavailable`/`n/a` and never fail the run.
+
+## M5-T8 netem diagnostic (DIAGNOSTIC only)
+
+`--lane L3 --suite netem` applies a `sch_netem` qdisc as a **DIAGNOSTIC**
+impairment path: never gate evidence, no gate rows (`overall=DIAGNOSTIC`,
+`gate_mode=diagnostic`, `gates=[]`).
+
+- **Placement**: `veth0` only (client egress, client netns); `veth-srv`, the
+  `wgsrv` netns and the `woobeat` tun device are never impaired.
+- **Per leg turn**: applied after the tunnel is up (`wait_tunnel` in
+  `leg_start`) and cleared before `leg_stop`. Each turn writes
+  `raw/netem-<cell>-<leg>-r<N>.txt` with three `tc qdisc show dev veth0`
+  sections: `# default-before`, `# applied`, `# restored`.
+- **Cell token**: `netem:<delay_ms>:<loss_pct>` joins the `+`-separated
+  extra field of a cell (`run_leg_turn`); both values 0 is a no-op.
+  `netem_apply` runs `tc qdisc replace dev veth0 root netem` with
+  `delay <d>ms` when d>0 and `loss <l>%` when l>0; `netem_clear` runs
+  `tc qdisc del dev veth0 root` only when a qdisc was applied.
+- **Suite**: `netem` (L3, legs `wu knat aa-wu`) adds one cell per arm in
+  `PERF_NETEM_ARMS` (default `ctrl,delay10,loss1`): `ctrl` has no token,
+  `delay10` is `netem:10:0`, `loss1` is `netem:0:1`; cell ids are
+  `m<mtu>-p<streams>-netem-<arm>`; an unknown arm is a usage error.
+  `env.txt` records `netem_arms=`, `netem_<cell>=delay_ms=<d> loss_pct=<l>`
+  and the post-run `netem_post=<tc qdisc show dev veth0>`.
+- **`--check-env`**: prints one warning-level `netem=available` or
+  `netem=unavailable` line (never increments `fails`).
+- **Cleanup guarantee**: per-turn `netem_clear` before `leg_stop`; the EXIT
+  trap calls `netem_clear` before leftover cleanup and container removal and
+  logs `netem_cleanup=cleared|none` plus the final `tc qdisc show dev veth0`
+  in `cleanup.log`; `INT`/`TERM` exit 130 so the EXIT trap runs on
+  interrupt. Container removal also destroys `veth0` with its qdisc.

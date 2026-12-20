@@ -9,7 +9,8 @@
 #
 # Suites: kernel-policy (L1) | userspace-bind (L2) | userspace-tun (L3) |
 #         dns (L4) | server-coord (L5) | final | m3-knobs (DIAGNOSTIC/attribution) |
-#         m5-retrans (DIAGNOSTIC/attribution; PERF_RETRANS_ARMS arm subset)
+#         m5-retrans (DIAGNOSTIC/attribution; PERF_RETRANS_ARMS arm subset) |
+#         netem (DIAGNOSTIC; PERF_NETEM_ARMS arm subset)
 #
 # Options:
 #   --repo PATH          candidate worktree to build labctl from (required for runs)
@@ -45,6 +46,10 @@
 # M5 retrans arm suite: --lane L3 --suite m5-retrans runs explicit diagnostic arms
 #   (PERF_RETRANS_ARMS comma subset, default ctrl) covering txqueuelen + drain/GRO/GSO
 #   knobs as DIAGNOSTIC/attribution only (no gates).
+#
+# M5 netem diagnostic suite: --lane L3 --suite netem runs per-cell netem arms
+#   (PERF_NETEM_ARMS comma subset, default ctrl,delay10,loss1) applying a netem qdisc
+#   to veth0 per leg turn as DIAGNOSTIC only (no gates).
 #
 # Exit codes: 0 pass | 1 gate FAIL or run error | 2 usage | 3 lock/env internal |
 #             4 blocked env | 9 bench lock contended.
@@ -186,6 +191,15 @@ if [ "$CHECK_ENV" = "1" ]; then
     ck "apt toolchain reachable" c sh -c 'apt-get update -qq'
     ckw "iproute2+wireguard-tools install" c sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iproute2 wireguard-tools iputils-ping'
     ckw "kernel wireguard after tools" c sh -c 'ip link add wgprobe type wireguard && ip link del wgprobe'
+    # netem probe: warning-level only (never increments fails); one netem= line
+    if c sh -c 'ip link add ve-a type veth peer name ve-b && tc qdisc add dev ve-a root netem delay 1ms && tc qdisc del dev ve-a root; rc=$?; ip link del ve-a 2>/dev/null || true; exit $rc' >/dev/null 2>&1; then
+      echo "ok      netem qdisc on veth (sch_netem add/del)"
+      echo "netem=available"
+    else
+      echo "WARN    netem qdisc on veth (sch_netem add/del)"
+      warns=$((warns+1))
+      echo "netem=unavailable"
+    fi
     docker rm -f "$CT" >/dev/null 2>&1
     if docker ps -a --format '{{.Names}}' | grep -qx "$CT"; then
       echo "FAIL    container cleanup"; fails=$((fails+1))
@@ -213,7 +227,7 @@ REPO=$(cd "$REPO" && pwd)
 if [ -n "$BASE_DIR" ]; then BASE_DIR=$(cd "$BASE_DIR" && pwd); fi
 
 case "$LANE:$SUITE" in
-  L1:kernel-policy|L2:userspace-bind|L3:userspace-tun|L4:dns|L5:server-coord|final:*|*:m3-knobs|*:m5-retrans) ;;
+  L1:kernel-policy|L2:userspace-bind|L3:userspace-tun|L4:dns|L5:server-coord|final:*|*:m3-knobs|*:m5-retrans|*:netem) ;;
   *) log "WARN: unusual lane/suite pair $LANE:$SUITE (continuing)" ;;
 esac
 
@@ -236,6 +250,13 @@ cleanup() {
   local rc=$?
   {
     echo "=== cleanup (rc=$rc) ==="
+    if [ "${NETEM_ACTIVE:-0}" = "1" ]; then
+      netem_clear
+      echo "netem_cleanup=cleared"
+    else
+      echo "netem_cleanup=none"
+    fi
+    echo "netem_final_qdisc=$(dcsh 'tc qdisc show dev veth0 2>/dev/null || true' 2>/dev/null | tr '\n' ' ')"
     cleanup_leftovers
     docker rm -f "$CT" >/dev/null 2>&1 || true
     if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$CT"; then
@@ -247,6 +268,7 @@ cleanup() {
   } | tee -a "${RUN_DIR:-/tmp}/cleanup.log" 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 HOST_LOAD_PRE=$(loadavg)
 {
@@ -278,6 +300,7 @@ HOST_LOAD_PRE=$(loadavg)
   echo "reverse_cells=${PERF_REVERSE:-0}"
   echo "udp_jumbo=${PERF_UDP_JUMBO:-0}"
   echo "retrans_arms=${PERF_RETRANS_ARMS:-}"
+  echo "netem_arms=${PERF_NETEM_ARMS:-}"
   echo "perf_retrans_env=$(env | grep -E '^PERF_RETRANS_' | sort | tr '\n' ' ' || true)"
   echo "woobeat_wg_send_pipeline=${WOOBEAT_WG_SEND_PIPELINE:-}"
   echo "pprof=$PPROF_ENABLED"
@@ -379,11 +402,21 @@ case "$SUITE" in
     [ -n "$LEGS_ARG" ] && { LEGS=(); read -ra LEGS <<< "$(echo "$LEGS_ARG" | tr ',' ' ')"; }
     setup_topology 1500 1420
     run_cells ;;
+  netem)
+    suite_netem
+    [ -n "$LEGS_ARG" ] && { LEGS=(); read -ra LEGS <<< "$(echo "$LEGS_ARG" | tr ',' ' ')"; }
+    setup_topology 1500 1420
+    run_cells ;;
   dns) suite_dns ;;
   server-coord) setup_topology 1500 1420; suite_server_coord ;;
   final) setup_topology 1500 1420; suite_final ;;
   *) die 2 "unknown --suite $SUITE" ;;
 esac
+
+# netem end state, recorded before the container is removed
+if [ "$SUITE" = "netem" ]; then
+  echo "netem_post=$(dcsh 'tc qdisc show dev veth0 2>/dev/null || true' 2>/dev/null | tr '\n' ' ')" >> "$RUN_DIR/env.txt"
+fi
 
 # ---- post-run checks + summarize ---------------------------------------------------------
 left=$(container_leftovers)

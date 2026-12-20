@@ -36,7 +36,7 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   local cell=$1 leg=$2 r=$3 mtu=$4 par=$5 extra=$6
   # extra tokens (separated by +): reverse | udp:<size>:<rate_m> |
   # knobs:<drain>:<gro>:<gso>
-  local reverse=0 udp_spec="" tok kspec
+  local reverse=0 udp_spec="" tok kspec nspec netem_delay_ms=0 netem_loss_pct=0
   LEG_KNOB_DRAIN=""; LEG_KNOB_GRO=""; LEG_KNOB_GSO=""
   LEG_TXQ_VETH=0; LEG_TXQ_TUN=0; LEG_TXQ_SRV=0; IPERF_EXTRA_ARGS=""
   if [ -n "$extra" ]; then
@@ -60,14 +60,26 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
             LEG_TXQ_SRV=$kspec
           fi
           ;;
+        netem:*)
+          nspec=${tok#netem:}
+          netem_delay_ms=${nspec%%:*}
+          netem_loss_pct=${nspec#*:}
+          ;;
       esac
     done
     IFS=$oldifs
   fi
   echo "retrans_knobs_${cell}=${LEG_KNOB_DRAIN}:${LEG_KNOB_GRO}:${LEG_KNOB_GSO}" >> "$RUN_DIR/env.txt"
   echo "retrans_txq_${cell}=veth0:${LEG_TXQ_VETH}:woobeat:${LEG_TXQ_TUN}:veth-srv:${LEG_TXQ_SRV}" >> "$RUN_DIR/env.txt"
+  echo "netem_${cell}=delay_ms=${netem_delay_ms} loss_pct=${netem_loss_pct}" >> "$RUN_DIR/env.txt"
   leg_start "$leg" "$mtu"
   leg_txq_apply "$leg" "$cell-r$r"
+  local netem_raw="$RUN_DIR_RAW/netem-$cell-$leg-r$r.txt"
+  { echo "# default-before"; dcsh 'tc qdisc show dev veth0 2>/dev/null || true'; } > "$netem_raw"
+  netem_apply "$netem_delay_ms" "$netem_loss_pct"
+  { echo "# applied"
+    if [ "${NETEM_ACTIVE:-0}" = "1" ]; then echo "tc qdisc replace dev veth0 root netem ${NETEM_SPEC}"; fi
+    dcsh 'tc qdisc show dev veth0 2>/dev/null || true'; } >> "$netem_raw"
   leg_queue_snapshot "$cell-$leg-r$r" pre
   pprof_leg_pre "$leg" "$cell-$leg-r$r"
   [ "$r" -eq 1 ] && run_ping "$cell-$leg-idle" 0
@@ -105,6 +117,8 @@ run_leg_turn() { # $1=cell_id $2=leg $3=round $4=wg_mtu $5=streams $6=extra
   pprof_leg_post "$leg" "$cell-$leg-r$r"
   leg_snapshots "$cell-$leg-r$r"
   leg_queue_snapshot "$cell-$leg-r$r" post
+  netem_clear
+  { echo "# restored"; dcsh 'tc qdisc show dev veth0 2>/dev/null || true'; } >> "$netem_raw"
   dcsh "cat /root/m/up-$leg.log 2>/dev/null || true" > "$RUN_DIR_RAW/up-$cell-$leg-r$r.log"
   leg_stop "$leg"
   leg_txq_restore
@@ -234,6 +248,31 @@ suite_m5_retrans() {
           *) die 2 "unknown m5-retrans arm: $arm" ;;
         esac
         add_cell "m${m}-p${s}-${arm}|${veth}|${m}|${s}|knobs:${drain_v}:${gro_v}:${gso_v}:${txqv}:${txqt}:${txqs}${iperf_tok}"
+      done
+    done
+  done
+}
+
+# ---- M5 netem impairment arms (DIAGNOSTIC only) ----------------------------------
+# One cell per arm in PERF_NETEM_ARMS (default ctrl,delay10,loss1):
+#   ctrl -> no token; delay10 -> netem:10:0; loss1 -> netem:0:1.
+# The token applies a netem qdisc to veth0 (client egress) per leg turn.
+suite_netem() {
+  LEGS=(wu knat aa-wu)
+  local arms="${PERF_NETEM_ARMS:-ctrl,delay10,loss1}"
+  local m s arm veth tok
+  for m in $(echo "$MTUS" | tr ',' ' '); do
+    veth=1500; [ "$m" = "8920" ] && veth=9000
+    for s in $(expand_streams "$STREAMS"); do
+      if [ "$m" = "8920" ] && [ "$s" != "1" ] && [ -z "${PERF_JUMBO_P4:-}" ]; then continue; fi
+      for arm in $(echo "$arms" | tr ',' ' '); do
+        case "$arm" in
+          ctrl)    tok="" ;;
+          delay10) tok="netem:10:0" ;;
+          loss1)   tok="netem:0:1" ;;
+          *) die 2 "unknown netem arm: $arm" ;;
+        esac
+        add_cell "m${m}-p${s}-netem-${arm}|${veth}|${m}|${s}|${tok}"
       done
     done
   done

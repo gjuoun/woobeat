@@ -260,6 +260,35 @@ leg_txq_restore() {
   fi
 }
 
+# ---- netem impairment plumbing (veth0 client egress; diagnostic only) ----------
+# NETEM_ACTIVE is set by netem_apply and consumed by netem_clear (per leg turn
+# and by the EXIT cleanup trap).
+NETEM_ACTIVE=${NETEM_ACTIVE:-0}
+NETEM_SPEC=""
+netem_apply() { # $1=delay_ms $2=loss_pct
+  local d=${1:-0} l=${2:-0} args=""
+  NETEM_ACTIVE=0
+  NETEM_SPEC=""
+  if [ "$d" = "0" ] && [ "$l" = "0" ]; then return 0; fi
+  if [ "$d" != "0" ]; then args="delay ${d}ms"; fi
+  if [ "$l" != "0" ]; then
+    if [ -n "$args" ]; then args="$args loss ${l}%"; else args="loss ${l}%"; fi
+  fi
+  if ! dcsh "tc qdisc replace dev veth0 root netem $args"; then
+    return 1
+  fi
+  NETEM_ACTIVE=1
+  NETEM_SPEC=$args
+  return 0
+}
+netem_clear() {
+  if [ "${NETEM_ACTIVE:-0}" != "1" ]; then return 0; fi
+  dcsh 'tc qdisc del dev veth0 root 2>/dev/null || true'
+  NETEM_ACTIVE=0
+  NETEM_SPEC=""
+  return 0
+}
+
 # fwmark parity evidence: record actual marks; never edits woobeat config.
 leg_fwmark_snapshot() { # $1=leg_id $2=out file
   local leg=$1 out=$2
