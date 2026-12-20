@@ -97,7 +97,13 @@ Saturation is the highest offered rate where at least one side completes fewer q
 
 ### Still blocked
 
-- `DARWIN-REAL-UTUN=blocked` — pending T10; no Darwin run yet.
+- `DARWIN-REAL-UTUN=blocked (script-ready)` — root-gated diagnostic script
+  `experiments/perf-race-2026-12-16/scripts/darwin-real-utun.sh` (`--dry-run` verified:
+  exit 0, before==after route snapshot, zero state change; unprivileged path exits 77
+  at `sudo -n true`; evidence
+  `experiments/perf-race-2026-12-16/darwin-real-utun/20261220T132505Z-Juns-MacBook-Pro-2/`,
+  note `experiments/m5-t10-darwin-2026-12-20.md`). Exit: run script under interactive
+  sudo (`sudo bash experiments/perf-race-2026-12-16/scripts/darwin-real-utun.sh`).
 - `SLAB-RX=blocked` — needs a wireguard-go API change. Status line in
   `experiments/m5-t2-jumbo-spike-2026-12-20.md`: lease RX landed
   (`TestReceiveIncomingLease*` green); per-MTU slab pool absent. The T2 spike did
