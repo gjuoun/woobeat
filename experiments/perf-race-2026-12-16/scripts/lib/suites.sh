@@ -226,10 +226,32 @@ leg_stop_dns() {
 }
 
 start_dns_upstream() {
-  dcsh "ip netns exec $NETNS sh -c 'nohup python3 /root/h/dnsload.py --serve --addr 0.0.0.0 --port 53 > /tmp/dns-up.log 2>&1 &'"
+  dcsh "rm -f /tmp/dns-up-stats.json; ip netns exec $NETNS sh -c 'nohup python3 /root/h/dnsload.py --serve --addr 0.0.0.0 --port 53 --stats-file /tmp/dns-up-stats.json > /tmp/dns-up.log 2>&1 &'"
   sleep 0.5
 }
 stop_dns_upstream() { dcsh "ip netns exec $NETNS pkill -f dnsload.py 2>/dev/null || true"; }
+
+dns_stats_clear() {
+  dcsh 'rm -f /tmp/dns-up-stats.json' || true
+  for _ in $(seq 30); do
+    dcsh 'test -s /tmp/dns-up-stats.json' >/dev/null 2>&1 && return 0
+    sleep 0.1
+  done
+  return 0
+}
+
+dns_stats_snapshot() { # $1=tag
+  local tag=$1 prev="" cur="" i
+  sleep 0.3
+  for i in $(seq 1 10); do
+    cur=$(dc cat /tmp/dns-up-stats.json 2>/dev/null || echo '{}')
+    [ "$cur" = "$prev" ] && break
+    prev=$cur
+    sleep 0.15
+  done
+  printf '%s\n' "$cur" > "$RUN_DIR_RAW/dnssrc-$tag.json"
+  dcsh 'rm -f /tmp/dns-up-stats.json' || true
+}
 
 suite_dns() {
   LEGS=(dns-base dns-cand aa-dns-base)
@@ -245,7 +267,10 @@ suite_dns() {
   for proto in $(echo "$PROTOS" | tr ',' ' '); do
     for wmode in hit miss; do
       for rls in $(echo "$RULES" | tr ',' ' '); do
-        DNSCELLS+=("${proto}-${wmode}-r${rls}|${proto}|${wmode}|${rls}")
+        DNSCELLS+=("${proto}-${wmode}-r${rls}|${proto}|${wmode}|${rls}|0")
+        if [ "${DNS_SATURATE:-0}" = "1" ] && [ "$wmode" = "miss" ]; then
+          DNSCELLS+=("${proto}-miss-r${rls}-sat|${proto}|${wmode}|${rls}|1")
+        fi
       done
     done
   done
@@ -253,8 +278,8 @@ suite_dns() {
   start_dns_upstream
   local cell r
   for cell in "${DNSCELLS[@]}"; do
-    local id proto2 wmode2 rules_n
-    IFS='|' read -r id proto2 wmode2 rules_n <<< "$cell"
+    local id proto2 wmode2 rules_n sat
+    IFS='|' read -r id proto2 wmode2 rules_n sat <<< "$cell"
     # dnsload --mode: on=repeated name (cache-hit), off=unique names (cache-miss)
     local dlmode=on; [ "$wmode2" = "miss" ] && dlmode=off
     for r in $(seq 1 "$rounds"); do
@@ -264,10 +289,16 @@ suite_dns() {
       for leg in $order; do
         leg_start_dns "$leg" "$rules_n"
         local tag="${id}-${leg}-r$r"
+        local mode_arg="--qps ${DNS_QPS:-1500}"
+        [ "$sat" = "1" ] && mode_arg="--saturate"
+        local extra_args="--workers ${DNS_WORKERS:-1}"
+        [ "${DNS_TCP_KEEPALIVE:-0}" = "1" ] && extra_args="$extra_args --tcp-keepalive"
+        dns_stats_clear
         dcsh "python3 /root/h/dnsload.py --server 127.0.0.53 --port 53 --proto $proto2 \\
-          --mode $dlmode --duration $IPERF_SECS --qps ${DNS_QPS:-1500} \\
+          --mode $dlmode --duration $IPERF_SECS $mode_arg $extra_args \\
           --rules-domain bench- > /tmp/dns-$tag.json 2>/tmp/dns-$tag.err || true"
         dc cat "/tmp/dns-$tag.json" > "$RUN_DIR_RAW/dns-$tag.json" 2>/dev/null || echo '{}' > "$RUN_DIR_RAW/dns-$tag.json"
+        dns_stats_snapshot "$tag"
         leg_snapshots "$tag"
         leg_stop_dns "$leg"
         sleep "$COOLDOWN_SECS"

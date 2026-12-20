@@ -119,7 +119,7 @@ gen_lab_yaml() {
       local i=1
       while [ "$i" -le "$rules_n" ]; do
         printf '  - match:\n'
-        printf '      domain: [bench-%03d.example.com]\n' "$i"
+        printf '      domain: ["*.bench-%03d.example.com"]\n' "$i"
         printf '    action: tunnel\n'
         i=$((i + 1))
       done

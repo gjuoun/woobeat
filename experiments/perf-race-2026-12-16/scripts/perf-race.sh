@@ -23,6 +23,10 @@
 #   --udp-rate-m N       UDP target rate Mbps (default 500)
 #   --cache on,off       dns cache cells (off is blocked: no config toggle)
 #   --proto udp,tcp      dns transports
+#   --dns-qps N          dns offered qps for fixed offered-load cells (default 1500; env DNS_QPS honored)
+#   --dns-saturate       add <proto>-miss-r<N>-sat saturation cells (default off)
+#   --dns-workers N      dnsload client workers (default 1)
+#   --dns-tcp-keepalive  reuse client TCP connections where supported (default off)
 #   --peers 1,10,100     server-coord peer counts
 #   --native-fwmark HEX  fwmark applied to the native kernel leg (default 0x51820)
 #   --pprof              enable pprof+stats attribution capture (default off; never gate evidence)
@@ -45,6 +49,7 @@ EVIDENCE_BASE=$(cd "$SCRIPT_DIR/.." && pwd)
 LANE="" SUITE="" REPO="" BASE_DIR="" BASE_BIN="" EVIDENCE_ROOT="$EVIDENCE_BASE"
 MTUS="1420,8920" STREAMS="p1,p4" RULES="0,10,100" LEGS_ARG=""
 UDP_SIZES="" UDP_RATE_M=500 CACHE_MODES="on" PROTOS="udp,tcp" PEERS="1,10,100"
+DNS_QPS=${DNS_QPS:-1500} DNS_SATURATE=0 DNS_WORKERS=1 DNS_TCP_KEEPALIVE=0
 NATIVE_FWMARK=0x51820 CHECK_ENV=0
 
 IMG=ubuntu:24.04
@@ -81,6 +86,10 @@ while [ $# -gt 0 ]; do
     --udp-rate-m) UDP_RATE_M=$2; shift 2 ;;
     --cache) CACHE_MODES=$2; shift 2 ;;
     --proto) PROTOS=$2; shift 2 ;;
+    --dns-qps) DNS_QPS=$2; shift 2 ;;
+    --dns-saturate) DNS_SATURATE=1; shift ;;
+    --dns-workers) DNS_WORKERS=$2; shift 2 ;;
+    --dns-tcp-keepalive) DNS_TCP_KEEPALIVE=1; shift ;;
     --peers) PEERS=$2; shift 2 ;;
     --native-fwmark) NATIVE_FWMARK=$2; shift 2 ;;
     --pprof) PPROF_ENABLED=1; shift ;;
@@ -242,6 +251,10 @@ HOST_LOAD_PRE=$(loadavg)
   echo "pprof_addr=$PPROF_ADDR"
   echo "pprof_secs=$PPROF_SECS"
   echo "rules=$RULES"
+  echo "dns_qps=$DNS_QPS"
+  echo "dns_saturate=$DNS_SATURATE"
+  echo "dns_workers=$DNS_WORKERS"
+  echo "dns_tcp_keepalive=$DNS_TCP_KEEPALIVE"
   echo "iperf_runs=$IPERF_RUNS"
   echo "iperf_secs=$IPERF_SECS"
   echo "warmup_s=$WARMUP_SECS"

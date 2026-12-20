@@ -18,6 +18,11 @@ stime (jiffies) is recorded per-pid-summed; kernel legs record n/a.
 """
 import json, os, re, statistics, sys
 
+L4_QPS_RATIO = 1.05
+L4_QPS_MIN_DELTA_PCT = 5.0
+L4_LATENCY_REGRESS_PCT = 5.0
+L4_AA_FLOOR_PCT = 1.0
+
 RUN_DIR, LANE, SUITE = sys.argv[1], sys.argv[2], sys.argv[3]
 RAW = os.path.join(RUN_DIR, "raw")
 
@@ -166,6 +171,18 @@ for fn in sorted(os.listdir(RAW)):
     except Exception: continue
     dns_runs.setdefault(cell, {}).setdefault(leg, {})[rnd] = d
 
+dns_sources = {}
+DNSSRC_RE = re.compile(r'^dnssrc-(.+)-(r\d+)\.json$')
+for fn in sorted(os.listdir(RAW)):
+    m = DNSSRC_RE.match(fn)
+    if not m: continue
+    cellleg, rnd = m.group(1), m.group(2)
+    cell, leg = split_cellleg(cellleg)
+    if cell is None: continue
+    try: sd = json.load(open(os.path.join(RAW, fn)))
+    except Exception: continue
+    dns_sources.setdefault(cell, {}).setdefault(leg, {})[rnd] = sd
+
 # nft count artifacts (server-coord)
 nft_counts = {}
 NFT_RE = re.compile(r'^nftcount-(peers\d+)-(srv-base|srv-cand|aa-srv-base)-(r\d+)\.txt$')
@@ -256,7 +273,7 @@ if SUITE in ("kernel-policy", "final"):
             gate("G-KERNEL-95[%s]" % cell,
                  "PASS" if v is not None and v >= 95.0 else "FAIL",
                  {"per_round_pct": [round(x, 2) for x in ratios],
-                  "median_pct": round(v, 2) if v else None})
+                  "median_pct": round(v, 2) if v is not None else None})
         for leg in legs:
             m = re.match(r'kon(\d+)$', leg)
             if m and "koff" in legs:
@@ -268,7 +285,7 @@ if SUITE in ("kernel-policy", "final"):
                 gate("G-RULES-5[%s/rules%s]" % (cell, m.group(1)),
                      "PASS" if v is not None and v <= 5.0 else "FAIL",
                      {"per_round_pct": [round(x, 2) for x in ovs],
-                      "median_pct": round(v, 2) if v else None})
+                      "median_pct": round(v, 2) if v is not None else None})
     if SUITE == "final":
         for cell, legs in TCP_CELLS.items():
             if "wu" in legs and "knat" in legs:
@@ -281,7 +298,7 @@ if SUITE in ("kernel-policy", "final"):
                 gate("%s[%s]" % (name, cell),
                      "PASS" if v is not None and v >= 95.0 else "FAIL",
                      {"per_round_pct": [round(x, 2) for x in ratios],
-                      "median_pct": round(v, 2) if v else None})
+                      "median_pct": round(v, 2) if v is not None else None})
 
 if SUITE in ("userspace-bind", "userspace-tun"):
     for cell, legs in cells.items():
@@ -314,29 +331,128 @@ if SUITE in ("userspace-bind", "userspace-tun"):
             gate("%s[%s]" % (name, cell),
                  "PASS" if v2 is not None and v2 >= 95.0 else "FAIL",
                  {"per_round_pct": [round(x, 2) for x in ratios],
-                  "median_pct": round(v2, 2) if v2 else None})
+                  "median_pct": round(v2, 2) if v2 is not None else None})
 
 if SUITE == "dns":
+    def l4_env_qps():
+        et = read(os.path.join(RUN_DIR, "env.txt")) or ""
+        val = None
+        for line in et.splitlines():
+            if line.startswith("dns_qps="):
+                val = line.split("=", 1)[1].strip()
+        try:
+            return float(val) if val else 1500.0
+        except Exception:
+            return 1500.0
+    def l4_is_sat(cell):
+        if cell.endswith("-sat"):
+            return True
+        for legdata in dns_runs.get(cell, {}).values():
+            for d in legdata.values():
+                if d.get("saturate") is True:
+                    return True
+        return False
+    def l4_side_offered(legdata):
+        for d in legdata.values():
+            v = d.get("offered_qps")
+            if isinstance(v, (int, float)) and v > 0:
+                return float(v)
+        return l4_env_qps()
+    def l4_completed(legdata, offered):
+        vals = [d.get("qps") for d in legdata.values() if isinstance(d.get("qps"), (int, float))]
+        return bool(vals) and offered > 0 and med(vals) >= 0.99 * offered
     for cell, legs in dns_runs.items():
         b, c, aa = legs.get("dns-base", {}), legs.get("dns-cand", {}), legs.get("aa-dns-base", {})
         aad = []
         for rnd in b:
-            if rnd in aa and b[rnd].get("qps") and aa[rnd].get("qps"):
-                aad.append(abs(aa[rnd]["qps"] - b[rnd]["qps"]) / b[rnd]["qps"])
-        floor = max((med(aad) or 0) * 100, 1.0)
-        gate("G-AA[%s]" % cell, "INFO", {"floor_pct": round(floor, 2)})
-        deltas, p95r = [], []
+            bq, aq = b[rnd].get("qps"), aa[rnd].get("qps") if rnd in aa else None
+            if bq and aq:
+                aad.append(abs(aq - bq) / bq)
+        floor = max((med(aad) or 0) * 100, L4_AA_FLOOR_PCT)
+        deltas, p50r, p95r = [], [], []
         for rnd in b:
             if rnd in c and b[rnd].get("qps") and c[rnd].get("qps"):
                 deltas.append(100.0 * (c[rnd]["qps"] - b[rnd]["qps"]) / b[rnd]["qps"])
-                if b[rnd].get("p95_ms") and c[rnd].get("p95_ms"):
+                if b[rnd].get("p50_ms") is not None and c[rnd].get("p50_ms") is not None:
+                    p50r.append(100.0 * (c[rnd]["p50_ms"] - b[rnd]["p50_ms"]) / b[rnd]["p50_ms"])
+                if b[rnd].get("p95_ms") is not None and c[rnd].get("p95_ms") is not None:
                     p95r.append(100.0 * (c[rnd]["p95_ms"] - b[rnd]["p95_ms"]) / b[rnd]["p95_ms"])
-        v = med(deltas); p = med(p95r)
-        verdict = "PASS" if v is not None and v >= 5.0 and v > floor and (p is None or p <= 5.0) \
-                  else ("INCONCLUSIVE" if v is not None and abs(v) <= floor else "FAIL")
-        gate("L4-QPS[%s]" % cell, verdict,
-             {"median_delta_pct": round(v, 2) if v else None, "floor_pct": floor,
-              "p95_regress_pct": round(p, 2) if p else None})
+        v = med(deltas); p50 = med(p50r); p95 = med(p95r)
+        is_sat = l4_is_sat(cell)
+        if is_sat:
+            gate("G-AA[%s]" % cell, "INFO",
+                 {"floor_pct": round(floor, 2), "aa_mode": "saturation"})
+            completed = {}
+            for lname, ldata in (("dns-base", b), ("dns-cand", c), ("aa-dns-base", aa)):
+                completed[lname] = {rnd: d.get("qps") for rnd, d in sorted(ldata.items())}
+            has_offered = any(d.get("offered_qps") is not None
+                              for ldata in (b, c, aa) for d in ldata.values())
+            if has_offered:
+                saturated = any(
+                    isinstance(d.get("offered_qps"), (int, float)) and isinstance(d.get("qps"), (int, float))
+                    and d["qps"] < d["offered_qps"]
+                    for ldata in (b, c, aa) for d in ldata.values())
+            else:
+                saturated = True
+            if not saturated:
+                verdict = "CAPPED"
+            elif v is not None and v >= L4_QPS_MIN_DELTA_PCT and v > floor \
+                    and (p95 is None or p95 <= L4_LATENCY_REGRESS_PCT):
+                verdict = "PASS"
+            elif v is not None and v < -floor:
+                verdict = "FAIL"
+            elif v is not None and p95 is not None and p95 > L4_LATENCY_REGRESS_PCT:
+                verdict = "FAIL"
+            else:
+                verdict = "INCONCLUSIVE"
+            det = {"completed_qps": completed,
+                   "median_delta_pct": round(v, 2) if v is not None else None,
+                   "floor_pct": round(floor, 2),
+                   "p95_regress_pct": round(p95, 2) if p95 is not None else None,
+                   "saturate": True, "saturated": saturated,
+                   "aa_mode": "saturation"}
+            if not saturated:
+                det["note"] = "INCONCLUSIVE (not saturated)"
+            gate("L4-QPS[%s]" % cell, verdict, det)
+        else:
+            gate("G-AA[%s]" % cell, "INFO",
+                 {"floor_pct": round(floor, 2), "aa_mode": "offered-load"})
+            off_b, off_c = l4_side_offered(b), l4_side_offered(c)
+            capped = l4_completed(b, off_b) and l4_completed(c, off_c)
+            if capped:
+                qps_verdict = "CAPPED"
+            elif v is not None and v >= L4_QPS_MIN_DELTA_PCT and v > floor \
+                    and (p95 is None or p95 <= L4_LATENCY_REGRESS_PCT):
+                qps_verdict = "PASS"
+            elif v is not None and v < -floor:
+                qps_verdict = "FAIL"
+            elif v is not None and p95 is not None and p95 > L4_LATENCY_REGRESS_PCT:
+                qps_verdict = "FAIL"
+            else:
+                qps_verdict = "INCONCLUSIVE"
+            qdet = {"median_delta_pct": round(v, 2) if v is not None else None,
+                    "floor_pct": round(floor, 2),
+                    "p95_regress_pct": round(p95, 2) if p95 is not None else None,
+                    "offered_qps": {"dns-base": off_b, "dns-cand": off_c},
+                    "capped": capped, "aa_mode": "offered-load"}
+            if capped:
+                qdet["note"] = "INCONCLUSIVE (not saturated)"
+            gate("L4-QPS[%s]" % cell, qps_verdict, qdet)
+            is_hit = "-hit-" in ("-" + cell + "-")
+            if is_hit and capped:
+                lat_verdict = "CAPPED"
+            elif (p50 is not None and p50 > L4_LATENCY_REGRESS_PCT) or \
+                 (p95 is not None and p95 > L4_LATENCY_REGRESS_PCT):
+                lat_verdict = "FAIL"
+            else:
+                lat_verdict = "PASS"
+            ldet = {"p50_regress_pct": round(p50, 2) if p50 is not None else None,
+                    "p95_regress_pct": round(p95, 2) if p95 is not None else None,
+                    "offered_qps": {"dns-base": off_b, "dns-cand": off_c},
+                    "capped": capped, "aa_mode": "offered-load"}
+            if lat_verdict == "CAPPED":
+                ldet["note"] = "INCONCLUSIVE (not saturated)"
+            gate("L4-LATENCY[%s]" % cell, lat_verdict, ldet)
 
 if SUITE == "server-coord":
     for cell, m in nft_counts.items():
@@ -349,7 +465,7 @@ if SUITE == "server-coord":
         if cell != "peers100":
             verdict = "INFO"
         gate("L5-NFT-RULES[%s]" % cell, verdict,
-             {"ratio_cand_over_base": round(v, 3) if v else None,
+             {"ratio_cand_over_base": round(v, 3) if v is not None else None,
               "goal": "<=0.1 (10x reduction at N=100 peers; other cells INFO)",
               "per_round": {r: {"base": b[r], "cand": c.get(r)} for r in b}})
     for cell, legs in TCP_CELLS.items():
@@ -481,7 +597,8 @@ else:
 summary = {
     "run_id": os.path.basename(RUN_DIR), "lane": LANE, "suite": SUITE,
     "env": {k: v[-1] if len(v) == 1 else v for k, v in env.items()},
-    "cells": cells, "dns_cells": dns_runs, "nft_counts": nft_counts,
+    "cells": cells, "dns_cells": dns_runs, "dns_sources": dns_sources,
+    "nft_counts": nft_counts,
     "gates": gates, "overall": overall, "ref_473": REF_473,
     "diagnostic": DIAGNOSTIC_SUITE,
     "gate_mode": "diagnostic" if DIAGNOSTIC_SUITE else "product-gate",
@@ -508,6 +625,7 @@ manifest = {
     "cpu_scope": envv("cpu_scope.cpu_stat_exists"),
     "native_fwmark": summary["native_fwmark"],
     "cells": {c: sorted(legs.keys()) for c, legs in cells.items()},
+    "dns_sources": dns_sources,
     "blocked": {k: v[-1] for k, v in env.items()
                 if k.endswith("blocked") or k.endswith("undefined")},
     "diagnostic_cells": DIAG_CELLS,

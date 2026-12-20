@@ -1,0 +1,3 @@
+=== cleanup (rc=143) ===
+CLEANUP=ok container removed
+loadavg_post={ 5.15 4.83 4.21 }

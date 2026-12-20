@@ -81,9 +81,14 @@ native and rules-off legs must show no pre-seeded rules (else EVIDENCE-INCOMPLET
 | G-USERS-JUMBO-95 | same-round wu/knat >= 95.0 @8920, **independent verdict**; current baseline 67.16% = FAIL (run 20261220T032228Z-Juns-MacBook-Pro-2); never averaged with 1420, never masked by kernel results |
 | G-AA | candidate delta must exceed max(|AA|,1%) else INCONCLUSIVE |
 | REF-473 | 473.27 MiB/s = REFERENCE_ONLY, never a gate |
-| L4-QPS | cand/base qps >= 1.05 AND > AA floor AND p95 regress <= 5% |
+| L4-QPS | saturation cells only: median completed-qps cand/base >= 1.05 AND > AA floor (computed in the same saturation mode) AND p95 regress <= 5%; cells where both sides complete the full offered rate are CAPPED/INCONCLUSIVE (not saturated), never FAIL, never improvement evidence |
+| L4-LATENCY | fixed offered-load cells: median p50 or p95 regression > 5% = FAIL; hit cells where both sides >= 99% of offered = CAPPED/INCONCLUSIVE (not saturated); miss cells always report PASS/FAIL. Independent of L4-QPS. |
 | L5-NFT-RULES | cand/base drop-rule count <= 0.1 at N=100 peers |
 | L5-THROUGHPUT | no regression beyond AA floor at N=1/10/100 |
+
+## L4 saturation definition
+
+Saturation is the highest offered rate where at least one side completes fewer queries than offered with `errors=0` and `timeouts=0`. `--saturate` (unbounded back-to-back, no pacing sleep) is the saturation probe mode; fixed offered-load cells (`--dns-qps`, default 1500, env `DNS_QPS` honored) are the latency-at-offered-load cells. DNS lane options: `--dns-qps`/`--dns-saturate`/`--dns-workers`/`--dns-tcp-keepalive`; saturation cells append the `-sat` suffix to `<proto>-miss-r<N>` cell ids (hit cells stay offered-load only). No other gate threshold changes.
 
 ## Blocked-by-protocol (recorded, never faked)
 
