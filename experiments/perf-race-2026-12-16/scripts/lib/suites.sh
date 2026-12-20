@@ -258,7 +258,7 @@ dns:
   redirect: true
 YML'
   dcsh "rm -f /tmp/dns-fwd-$tag.json" || true
-  docker exec -d "$CT" sh -c "WOOBEAT_DNS_STATS_FILE=/tmp/dns-fwd-$tag.json /root/m/labctl-$bin up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
+  docker exec -d -e WOOBEAT_DNS_STATS_FILE=/tmp/dns-fwd-$tag.json $(leg_dns_cache_flags) "$CT" sh -c "/root/m/labctl-$bin up -c /root/m/lab.yaml > /root/m/up-$leg.log 2>&1"
   LEG_PROC="labctl-$bin"
   wait_tunnel || die 1 "leg $leg failed to come up"
   for _ in $(seq 30); do
@@ -345,12 +345,6 @@ dns_stub_snapshot() { # $1=tag $2=phase
 suite_dns() {
   LEGS=(dns-base dns-cand aa-dns-base)
   local rounds=$(round_count)
-  # record the config-toggle dimension once: woobeat has no cache on/off
-  # config, so requested 'off' cells are blocked, not silently aliased.
-  local cache_flag
-  for cache_flag in $(echo "$CACHE_MODES" | tr ',' ' '); do
-    [ "$cache_flag" = "off" ] && echo "CACHE-OFF=blocked (no config toggle)" >> "$RUN_DIR_RAW/skipped.txt"
-  done
   local DNSCELLS=()
   local proto wmode rls
   for proto in $(echo "$PROTOS" | tr ',' ' '); do

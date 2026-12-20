@@ -98,7 +98,7 @@ Saturation is the highest offered rate where at least one side completes fewer q
 - `PHYSICAL-NIC=blocked` — no second Linux host; veth results do not extrapolate.
 - `PACKET-64K=blocked` — MTUMax=9000; 64KiB has no legal path.
 - `DARWIN-REAL-UTUN=blocked`, `SLAB-RX=blocked` (needs wireguard-go API change),
-  `DNS-COUNTERPART=undefined`, `CACHE-OFF=blocked` (no config toggle),
+  `DNS-COUNTERPART=undefined`,
   `L5-COORD-SNAPSHOT=blocked-manual`.
 
 ## M2 harness additions (2026-12-18, M2-P0)

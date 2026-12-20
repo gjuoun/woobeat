@@ -23,7 +23,7 @@
 #   --legs a,b,c         override leg list
 #   --udp-sizes 64,512,1400  fixed-size UDP cells (userspace suites)
 #   --udp-rate-m N       UDP target rate Mbps (default 500)
-#   --cache on,off       dns cache cells (off is blocked: no config toggle)
+#   --cache on|off       dns cache mode (WOOBEAT_DNS_CACHE=1|0; one mode per run)
 #   --proto udp,tcp      dns transports
 #   --dns-qps N          dns offered qps for fixed offered-load cells (default 1500; env DNS_QPS honored)
 #   --dns-saturate       add <proto>-miss-r<N>-sat saturation cells (default off)
@@ -132,6 +132,11 @@ esac
 case "$BASE_ROLE" in
   ""|pinned|previous-wave) ;;
   *) die 2 "bad --base-role '$BASE_ROLE' (want pinned|previous-wave)" ;;
+esac
+case "$CACHE_MODES" in
+  on) CACHE_MODE=on; CACHE_ENV=1 ;;
+  off) CACHE_MODE=off; CACHE_ENV=0 ;;
+  *) die 2 "--cache takes one of on|off; run once per mode (got '$CACHE_MODES')" ;;
 esac
 if [ "$SUITE" = "server-coord" ] && { [ -n "$BASE_DIR" ] || [ -n "$BASE_BIN" ]; } && [ -z "$BASE_ROLE" ]; then
   die 2 "--base-role pinned|previous-wave required with --suite server-coord and a base"
@@ -285,6 +290,8 @@ HOST_LOAD_PRE=$(loadavg)
   echo "dns_tcp_keepalive=$DNS_TCP_KEEPALIVE"
   echo "dns_stub_single=$DNS_STUB_SINGLE"
   echo "dns_stub_restart=$DNS_STUB_RESTART"
+  echo "dns_cache=$CACHE_MODE"
+  echo "dns_cache_env=$CACHE_ENV"
   echo "iperf_runs=$IPERF_RUNS"
   echo "iperf_secs=$IPERF_SECS"
   echo "warmup_s=$WARMUP_SECS"

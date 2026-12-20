@@ -1,0 +1,21 @@
+11:35:51 building candidate from /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t7-cacheoff
+11:35:53 building baseline from /tmp/jun/m5-t1-grid/base-pre-m4
+11:35:53 binaries: cand=d4fe213409b146ebdefdc72cfc078958344ffd1a0ceafd63da83686bdaac48c8 base=b6848ae29f196b983569e34c03d035eee1ab835690237d63720becbe05831445
+11:36:06 cell udp-hit-r0 round 1 order: dns-base dns-cand aa-dns-base 
+11:37:02 cell udp-hit-r0 round 2 order: dns-cand aa-dns-base dns-base 
+11:37:59 cell udp-hit-r0 round 3 order: aa-dns-base dns-base dns-cand 
+11:38:55 cell udp-miss-r0 round 1 order: dns-base dns-cand aa-dns-base 
+11:39:51 cell udp-miss-r0 round 2 order: dns-cand aa-dns-base dns-base 
+11:40:47 cell udp-miss-r0 round 3 order: aa-dns-base dns-base dns-cand 
+11:41:43 cell tcp-hit-r0 round 1 order: dns-base dns-cand aa-dns-base 
+11:42:39 cell tcp-hit-r0 round 2 order: dns-cand aa-dns-base dns-base 
+11:43:37 cell tcp-hit-r0 round 3 order: aa-dns-base dns-base dns-cand 
+11:44:32 cell tcp-miss-r0 round 1 order: dns-base dns-cand aa-dns-base 
+11:45:28 cell tcp-miss-r0 round 2 order: dns-cand aa-dns-base dns-base 
+11:46:24 cell tcp-miss-r0 round 3 order: aa-dns-base dns-base dns-cand 
+11:47:20 summarizing -> /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t7-cacheoff/experiments/perf-race-2026-12-16/L4-dns/20261220T113551Z-Juns-MacBook-Pro-2/summary.json
+summarize: overall=INCONCLUSIVE gates=12 cells=0 pprof_files=0
+11:47:20 done: run_dir=/Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t7-cacheoff/experiments/perf-race-2026-12-16/L4-dns/20261220T113551Z-Juns-MacBook-Pro-2 verdict_rc=1
+=== cleanup (rc=1) ===
+CLEANUP=ok container removed
+loadavg_post={ 5.21 5.45 5.55 }

@@ -45,6 +45,7 @@ type Stats struct {
 	TunnelQueries         uint64
 	DirectQueries         uint64
 	CacheHits             uint64
+	CacheEnabled          bool
 	Errors                uint64
 	PoolGetHit            uint64
 	PoolGetMiss           uint64
@@ -58,7 +59,16 @@ const (
 	udpWorkerCount = 64
 	udpQueueSize   = 256
 	udpMaxPacket   = 4096
+	envDNSCache    = "WOOBEAT_DNS_CACHE"
 )
+
+func dnsCacheOff(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false":
+		return true
+	}
+	return false
+}
 
 type queryScratch struct {
 	reply    []byte
@@ -108,11 +118,12 @@ type Server struct {
 	localSuffix  string
 	localRecords map[string]netip.Addr
 
-	cache    map[cacheKey]*cacheEntry
-	cacheLRU *cacheList
-	cacheMu  sync.RWMutex
-	cacheSeq atomic.Uint64
-	nowFn    func() time.Time
+	cache         map[cacheKey]*cacheEntry
+	cacheLRU      *cacheList
+	cacheMu       sync.RWMutex
+	cacheSeq      atomic.Uint64
+	nowFn         func() time.Time
+	cacheDisabled bool
 
 	udpConn *net.UDPConn
 	tcpLn   net.Listener
@@ -144,6 +155,7 @@ type statsFileSnapshot struct {
 	TunnelQueries         uint64 `json:"tunnelQueries"`
 	DirectQueries         uint64 `json:"directQueries"`
 	CacheHits             uint64 `json:"cacheHits"`
+	CacheEnabled          bool   `json:"cacheEnabled"`
 	Errors                uint64 `json:"errors"`
 	PoolGetHit            uint64 `json:"poolGetHit"`
 	PoolGetMiss           uint64 `json:"poolGetMiss"`
@@ -189,21 +201,22 @@ func NewServer(opts Options) (*Server, error) {
 		localRecords = normalizeRecords(localSuffix, opts.LocalRecords)
 	}
 	s := &Server{
-		cfg:          opts.Config,
-		engine:       opts.Engine,
-		observer:     opts.Observer,
-		directMark:   opts.DirectMark,
-		tunnelMark:   opts.TunnelMark,
-		timeout:      timeout,
-		localSuffix:  localSuffix,
-		localRecords: localRecords,
-		cache:        make(map[cacheKey]*cacheEntry),
-		nowFn:        time.Now,
-		udpConn:      udpConn,
-		tcpLn:        tcpLn,
-		udpJobs:      make(chan udpJob, udpQueueSize),
-		stopCh:       make(chan struct{}),
-		statsFile:    os.Getenv("WOOBEAT_DNS_STATS_FILE"),
+		cfg:           opts.Config,
+		engine:        opts.Engine,
+		observer:      opts.Observer,
+		directMark:    opts.DirectMark,
+		tunnelMark:    opts.TunnelMark,
+		timeout:       timeout,
+		localSuffix:   localSuffix,
+		localRecords:  localRecords,
+		cache:         make(map[cacheKey]*cacheEntry),
+		nowFn:         time.Now,
+		cacheDisabled: dnsCacheOff(os.Getenv(envDNSCache)),
+		udpConn:       udpConn,
+		tcpLn:         tcpLn,
+		udpJobs:       make(chan udpJob, udpQueueSize),
+		stopCh:        make(chan struct{}),
+		statsFile:     os.Getenv("WOOBEAT_DNS_STATS_FILE"),
 	}
 	s.udpReqPool.New = func() any { return new([udpMaxPacket]byte) }
 	s.wg.Add(2 + udpWorkerCount)
@@ -240,6 +253,7 @@ func (s *Server) Stats() Stats {
 		TunnelQueries:         s.tunnelQueries.Load(),
 		DirectQueries:         s.directQueries.Load(),
 		CacheHits:             s.cacheHits.Load(),
+		CacheEnabled:          !s.cacheDisabled,
 		Errors:                s.errCount.Load(),
 		PoolGetHit:            s.plainPool.getHit.Load(),
 		PoolGetMiss:           s.plainPool.getMiss.Load(),
