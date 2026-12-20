@@ -9,12 +9,10 @@ import (
 	"woobeat/internal/config"
 )
 
-// ExactAppMatcher matches process names case-insensitively against a fixed set.
 type ExactAppMatcher struct {
 	names map[string]struct{}
 }
 
-// NewExactAppMatcher builds an ExactAppMatcher from validated process names.
 func NewExactAppMatcher(names []config.ProcessName) *ExactAppMatcher {
 	m := make(map[string]struct{}, len(names))
 	for _, n := range names {
@@ -26,7 +24,6 @@ func NewExactAppMatcher(names []config.ProcessName) *ExactAppMatcher {
 	return &ExactAppMatcher{names: m}
 }
 
-// MatchApp reports whether name is in the matcher's process set.
 func (m *ExactAppMatcher) MatchApp(name config.ProcessName) bool {
 	if m == nil || len(m.names) == 0 {
 		return false
@@ -39,14 +36,11 @@ func (m *ExactAppMatcher) MatchApp(name config.ProcessName) bool {
 	return ok
 }
 
-// DomainMatcher matches exact hostnames and "*.suffix" wildcard patterns
-// case-insensitively, normalising any trailing dot.
 type DomainMatcher struct {
 	exact    map[string]struct{}
-	suffixes []string // stored as ".suffix" for boundary-safe HasSuffix
+	suffixes []string
 }
 
-// NewDomainMatcher builds a DomainMatcher from parsed DomainPatterns.
 func NewDomainMatcher(patterns []config.DomainPattern) *DomainMatcher {
 	dm := &DomainMatcher{
 		exact: make(map[string]struct{}),
@@ -61,9 +55,6 @@ func NewDomainMatcher(patterns []config.DomainPattern) *DomainMatcher {
 	return dm
 }
 
-// Match reports whether domain matches any pattern in dm.
-// Wildcard "*.example.com" matches "a.example.com" and "a.b.example.com",
-// and does not match "notexample.com" or bare "example.com".
 func (d *DomainMatcher) Match(domain string) bool {
 	if d == nil {
 		return false
@@ -71,8 +62,6 @@ func (d *DomainMatcher) Match(domain string) bool {
 	return d.matchNormalized(normalizeDomain(domain))
 }
 
-// matchNormalized matches a domain already normalised by normalizeDomain, so
-// multi-rule scans normalise the query once instead of once per rule.
 func (d *DomainMatcher) matchNormalized(norm string) bool {
 	if d == nil || norm == "" {
 		return false
@@ -97,7 +86,6 @@ func normalizeDomain(s string) string {
 	return strings.ToLower(s)
 }
 
-// Query is a request context evaluated against an Engine.
 type Query struct {
 	DstIP   netip.Addr
 	Domain  string
@@ -106,7 +94,6 @@ type Query struct {
 	Proto   config.Protocol
 }
 
-// CompiledRule is a single compiled rule preserved in declaration order.
 type CompiledRule struct {
 	Index    int
 	Action   config.RuleAction
@@ -117,15 +104,12 @@ type CompiledRule struct {
 	Protocol config.Protocol
 }
 
-// DomainRule captures one rule's domain patterns and its target decision.
 type DomainRule struct {
 	RuleIndex int
 	Patterns  []config.DomainPattern
 	Decision  Decision
 }
 
-// CompiledPlan is the read-only execution plan shared by platform enforcers
-// (Linux nftables/ip-rule and macOS parity guard).
 type CompiledPlan struct {
 	Rules          []CompiledRule
 	DomainRules    []DomainRule
@@ -150,14 +134,12 @@ type compiledEntry struct {
 	proto    config.Protocol
 }
 
-// Engine evaluates ordered multi-dimensional rules with AllowedIPs fallback.
 type Engine struct {
 	entries  []compiledEntry
 	fallback *RuleSet
 	plan     CompiledPlan
 }
 
-// Compile builds an immutable Engine from cfg.
 func Compile(cfg *config.Config) (*Engine, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("rules: nil config")
@@ -258,9 +240,6 @@ func actionToDecision(a config.RuleAction) Decision {
 	return Direct
 }
 
-// Match evaluates q against the explicit rules in declaration order.
-// It returns (decision, true) if an explicit rule matched, or (Direct, false)
-// when no rule matched.
 func (e *Engine) Match(q Query) (Decision, bool) {
 	if e == nil {
 		return Direct, false
@@ -274,8 +253,6 @@ func (e *Engine) Match(q Query) (Decision, bool) {
 	return Direct, false
 }
 
-// Decide evaluates q against explicit rules first-match-wins, falling back
-// to the peer AllowedIPs CIDR set (Route if matched, Direct otherwise).
 func (e *Engine) Decide(q Query) Decision {
 	if d, ok := e.Match(q); ok {
 		return d
@@ -286,8 +263,6 @@ func (e *Engine) Decide(q Query) Decision {
 	return e.fallback.Match(q.DstIP)
 }
 
-// MatchDomainRule returns the first rule index and decision whose domain
-// dimension matches domain.
 func (e *Engine) MatchDomainRule(domain string) (int, Decision, bool) {
 	if e == nil {
 		return -1, Direct, false
@@ -304,22 +279,15 @@ func (e *Engine) MatchDomainRule(domain string) (int, Decision, bool) {
 	return -1, Direct, false
 }
 
-// MatchDomain checks only the domain dimension of rules (in declaration order)
-// for DNS query routing. Rules that constrain other dimensions alongside domain
-// still route their domain lookups according to their action so the resolved
-// IP lands in the corresponding nftables set before connection setup.
 func (e *Engine) MatchDomain(domain string) (Decision, bool) {
 	_, dec, ok := e.MatchDomainRule(domain)
 	return dec, ok
 }
 
-// DefaultTunnel reports whether peer AllowedIPs contain a default route
-// (0.0.0.0/0 or ::/0).
 func (e *Engine) DefaultTunnel() bool {
 	return e != nil && e.plan.FullTunnel
 }
 
-// Plan returns a copy of the compiled policy plan for platform enforcers.
 func (e *Engine) Plan() CompiledPlan {
 	if e == nil {
 		return CompiledPlan{}

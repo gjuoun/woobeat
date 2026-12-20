@@ -39,8 +39,8 @@ func TestMatchRoutesTunnelCIDRs(t *testing.T) {
 		{"10.191.0.1", Route},
 		{"10.191.0.254", Route},
 		{"198.18.77.9", Route},
-		{"10.191.1.1", Direct}, // one bit outside the tunnel CIDR
-		{"1.1.1.1", Direct},    // no match at all
+		{"10.191.1.1", Direct},
+		{"1.1.1.1", Direct},
 		{"192.168.1.1", Direct},
 	}
 	for _, tc := range cases {
