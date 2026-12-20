@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
 	"woobeat/internal/rules"

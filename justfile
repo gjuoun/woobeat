@@ -4,7 +4,7 @@
 default:
     @just --list
 
-# Full local gate: gofmt + vet + cross build/vet + test + bash -n + lint-if-installed
+# Full local gate: fmt gate + vet + cross build/vet + test + bash -n + lint
 check:
     bash scripts/check.sh
 
@@ -21,7 +21,7 @@ vet:
 
 # Format Go sources under cmd/, internal/ and experiments/
 fmt:
-    gofmt -w cmd internal experiments
+    golangci-lint fmt cmd internal experiments
 
 # Lint with golangci-lint (must be installed; see .golangci.yml)
 lint:

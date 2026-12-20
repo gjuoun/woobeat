@@ -7,9 +7,10 @@ import (
 	"net/netip"
 	"sort"
 	"time"
-	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"woobeat/internal/config"
 )
 
 // Linux policy-routing marks and table IDs shared by the kernel carrier,

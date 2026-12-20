@@ -7,9 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"woobeat/internal/config"
 
 	"golang.zx2c4.com/wireguard/tun"
+
+	"woobeat/internal/config"
 )
 
 // userspaceCarrier adapts the embedded wireguard-go Device + TUN to Carrier.

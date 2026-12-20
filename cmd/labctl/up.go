@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 	"woobeat/internal/wg"

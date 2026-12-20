@@ -53,6 +53,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.16.0
+      - run: golangci-lint fmt --diff cmd internal experiments
 
   govulncheck:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

@@ -494,6 +494,13 @@ linters:
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
 
 formatters:
-  enable:
-    - gofumpt
-    - goimports
+  enable: [gofumpt, gci]
+  settings:
+    gofumpt:
+      module-path: woobeat
+    gci:
+      sections: [standard, default, localmodule]
+      no-inline-comments: true
+      no-prefix-comments: true
+  exclusions:
+    paths: [third_party]

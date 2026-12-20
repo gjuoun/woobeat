@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )

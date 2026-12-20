@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+
 	"woobeat/internal/config"
 	"woobeat/internal/coord"
 )

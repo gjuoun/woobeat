@@ -1,27 +1,18 @@
 #!/usr/bin/env bash
 # scripts/check.sh — local gate; works without .git (LayerFS mount).
-# Fast by design (<60s): gofmt + vet + cross build/vet + test + bash -n,
-# plus golangci-lint when installed. go build ./... with multiple packages
+# Fast by design (<60s): fmt gate + vet + cross build/vet + test + bash -n,
+# plus host+linux lint. go build ./... with multiple packages
 # writes no binaries into the workspace.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-echo "== gofmt (cmd internal) =="
-bad=$(gofmt -l cmd internal)
-if [[ -n "$bad" ]]; then
-  echo "gofmt needed:"
-  echo "$bad"
+echo "== fmt gate (cmd internal experiments) =="
+if ! command -v golangci-lint >/dev/null 2>&1; then
+  echo "error: golangci-lint not installed; install pinned v2.16.0 (go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0)"
   exit 1
 fi
-
-echo "== gofmt (.) =="
-bad=$(gofmt -l .)
-if [[ -n "$bad" ]]; then
-  echo "gofmt needed:"
-  echo "$bad"
-  exit 1
-fi
+golangci-lint fmt --diff cmd internal experiments
 
 echo "== go vet (host) =="
 go vet ./...
@@ -43,11 +34,7 @@ for f in scripts/*.sh; do
 done
 
 echo "== golangci-lint =="
-if command -v golangci-lint >/dev/null 2>&1; then
-  golangci-lint run
-  GOOS=linux golangci-lint run
-else
-  echo "note: golangci-lint not installed; skipped lint"
-fi
+golangci-lint run
+GOOS=linux golangci-lint run
 
 echo "check: OK"

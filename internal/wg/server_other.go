@@ -5,6 +5,7 @@ package wg
 import (
 	"fmt"
 	"io"
+
 	"woobeat/internal/config"
 )
 

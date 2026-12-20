@@ -3,9 +3,9 @@
 package wg
 
 import (
-	"woobeat/internal/config"
-
 	"golang.zx2c4.com/wireguard/conn"
+
+	"woobeat/internal/config"
 )
 
 func newBind(_ *config.Config) conn.Bind {
