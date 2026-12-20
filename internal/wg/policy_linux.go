@@ -49,7 +49,7 @@ var readRouteLocalnet = func() (int, error) {
 }
 
 var writeRouteLocalnet = func(value int) error {
-	return os.WriteFile(routeLocalnetPath, []byte(strconv.Itoa(value)+"\n"), 0o644) //nolint:gosec // G306: procfs sysctl; the mode is ignored by the kernel
+	return os.WriteFile(routeLocalnetPath, []byte(strconv.Itoa(value)+"\n"), 0o600)
 }
 
 // procWatcherPollInterval is how often the watcher checks for new processes.
@@ -407,7 +407,7 @@ func (lp *linuxPolicy) scanProcCgroups() {
 		}
 		comm := strings.ToLower(strings.TrimSpace(string(commBytes)))
 		if dir, ok := lp.appCgroups[comm]; ok {
-			_ = os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(pid+"\n"), 0o644) //nolint:gosec // G306: cgroupfs pseudo-file; the mode is ignored by the kernel
+			_ = os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(pid+"\n"), 0o600)
 		}
 	}
 }
@@ -430,7 +430,7 @@ var applyNFTPolicy = func(script string) error {
 // deleteNFTPolicyTable removes the loaded table through the test seam.
 var deleteNFTPolicyTable = func() error {
 	delArgs := NFTDeleteTableArgs()
-	return exec.Command(delArgs[0], delArgs[1:]...).Run() //nolint:gosec // G204: fixed nft binary and constant args
+	return exec.Command(delArgs[0], delArgs[1:]...).Run()
 }
 
 func (lp *linuxPolicy) applyNFT(script string) error {
@@ -555,7 +555,7 @@ func moveCgroupProcsToRoot(dir string) {
 		return
 	}
 	for _, pid := range strings.Fields(string(data)) {
-		_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o644) //nolint:gosec // G306: cgroupfs pseudo-file; the mode is ignored by the kernel
+		_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.procs"), []byte(pid+"\n"), 0o600)
 	}
 }
 

@@ -235,7 +235,7 @@ func (r *linuxLeaseReceiver) recv() (conn.ReceiveLease, error) {
 			count := 1
 			if gsoSize > 0 {
 				count = (m.N + gsoSize - 1) / gsoSize
-				groViewCount += uint64(count) //nolint:gosec // G115: bounded by the 65535-byte receive buffer
+				groViewCount += uint64(count)
 			}
 			if totalViews+count > linuxLeaseMaxViews {
 				tooManyViews = true

@@ -149,10 +149,10 @@ func (t *rxOverflowTracker) observe(raw uint32) {
 	}
 	for {
 		prev := t.last.Load()
-		if uint32(prev) == raw { //nolint:gosec // prev stores a uint32 overflow counter; truncation is the intended comparison
+		if uint32(prev) == raw {
 			return
 		}
-		delta := uint32(raw - uint32(prev)) //nolint:gosec // prev stores a uint32 overflow counter; truncation is the intended arithmetic
+		delta := uint32(raw - uint32(prev))
 		if t.last.CompareAndSwap(prev, uint64(raw)) {
 			t.total.Add(uint64(delta))
 			return
@@ -426,7 +426,7 @@ again:
 	b.rxOverflow6.reset()
 	b.publishStateLocked()
 	b.startRouteListener()
-	return fns, uint16(port), nil //nolint:gosec // G115: port comes from the kernel as a 16-bit port
+	return fns, uint16(port), nil
 }
 
 // Close stops route-change tracking, closes both UDP sockets, and resets per-open state.
@@ -757,7 +757,7 @@ func netipZoneScopeID(zone string) (uint32, bool) {
 	if err != nil || ifi == nil || ifi.Index <= 0 {
 		return 0, false
 	}
-	return uint32(ifi.Index), true //nolint:gosec // G115: interface indices are positive Unix ifindex values
+	return uint32(ifi.Index), true
 }
 
 // Send writes bufs to endpoint, using GSO when available and the connected UDPv4 fast path when enabled.
@@ -962,7 +962,7 @@ func finishGSOBatch(msg *ipv6.Message, gsoSize, dgramCnt int, shortTail, avoidEq
 	if avoidEqualTail && !shortTail {
 		msg.Buffers = append(msg.Buffers, gsoTailSentinel)
 	}
-	setGSOSize(&msg.OOB, uint16(gsoSize)) //nolint:gosec // G115: gsoSize is bounded by maxPayloadLen (<= 65535)
+	setGSOSize(&msg.OOB, uint16(gsoSize))
 }
 
 func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err error) {
@@ -986,7 +986,7 @@ func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int) (n int, err err
 		}
 		if gsoSize > 0 {
 			numToSplit = (msg.N + gsoSize - 1) / gsoSize
-			groSegments += uint64(numToSplit) //nolint:gosec // G115: positive segment count bounded by the 64 KiB packet size
+			groSegments += uint64(numToSplit)
 			end = gsoSize
 		}
 		for j := 0; j < numToSplit; j++ {
@@ -1253,8 +1253,8 @@ func (rl *netlinkRouteListener) run() {
 	defer close(rl.done)
 	buf := make([]byte, 1<<16)
 	pfds := []unix.PollFd{
-		{Fd: int32(rl.fd), Events: unix.POLLIN},    //nolint:gosec // G115: fd is a small process file descriptor
-		{Fd: int32(rl.stopR), Events: unix.POLLIN}, //nolint:gosec // G115: fd is a small process file descriptor
+		{Fd: int32(rl.fd), Events: unix.POLLIN},
+		{Fd: int32(rl.stopR), Events: unix.POLLIN},
 	}
 	for {
 		pfds[0].Revents = 0

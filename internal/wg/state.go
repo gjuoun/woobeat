@@ -43,7 +43,7 @@ func SaveState(s State) error {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.WriteFile(StatePath, b, 0o600); err != nil { //nolint:gosec // G303: StatePath is the fixed, documented 0600 state file
+	if err := os.WriteFile(StatePath, b, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", StatePath, err)
 	}
 	return nil

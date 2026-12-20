@@ -452,14 +452,14 @@ func deleteClientLink(name string) error {
 // server bring-up. It is a package var so tests can substitute a fake,
 // following the commandTimeout seam in internal/config.
 var writeIPForward = func(value int) error {
-	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(strconv.Itoa(value)+"\n"), 0o644) //nolint:gosec // G306: procfs sysctl; the mode is ignored by the kernel
+	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte(strconv.Itoa(value)+"\n"), 0o600)
 }
 
 // writeIPv6Forward restores net.ipv6.conf.all.forwarding to the value
 // recorded before server bring-up. It is a package var for the same test
 // seam as writeIPForward.
 var writeIPv6Forward = func(value int) error {
-	return os.WriteFile(ipv6ForwardPath, []byte(strconv.Itoa(value)+"\n"), 0o644) //nolint:gosec // G306: procfs sysctl; the mode is ignored by the kernel
+	return os.WriteFile(ipv6ForwardPath, []byte(strconv.Itoa(value)+"\n"), 0o600)
 }
 
 // deleteServerLink deletes an interface via netlink. A link that cannot be
@@ -467,7 +467,7 @@ var writeIPv6Forward = func(value int) error {
 func deleteServerLink(name string) error {
 	l, err := netlink.LinkByName(name)
 	if err != nil {
-		return nil //nolint:nilerr // link already absent is not an error
+		return nil
 	}
 	return netlink.LinkDel(l)
 }

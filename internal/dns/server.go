@@ -391,7 +391,7 @@ func (s *Server) serveTCP() {
 			if len(reply) == 0 || len(reply) > 65535 {
 				return
 			}
-			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply))) //nolint:gosec // G115: len(reply) checked <= 65535 above
+			binary.BigEndian.PutUint16(lenBuf[:], uint16(len(reply)))
 			_, _ = c.Write(lenBuf[:])
 			_, _ = c.Write(reply)
 		}(conn)
