@@ -37,10 +37,6 @@ func TestLoadDownStatePresentAndParseError(t *testing.T) {
 	}
 }
 
-// TestCmdDownNoStateIsIdempotent pins the repeated-down contract at the
-// command level: with the real state paths absent (the common case on a
-// test host), down exits 0. It only runs when both state files are absent,
-// so it never touches a live tunnel record.
 func TestCmdDownNoStateIsIdempotent(t *testing.T) {
 	if _, err := os.Stat(wg.StatePath); err == nil {
 		t.Skip("client state file present on this host")
@@ -59,9 +55,6 @@ func TestCmdDownRejectsArgs(t *testing.T) {
 	}
 }
 
-// TestSignalAndWaitGonePid pins that signaling an already-gone pid
-// reports not-exited promptly (the caller then falls back to leftover
-// cleanup) instead of blocking for the full timeout.
 func TestSignalAndWaitGonePid(t *testing.T) {
 	orig := downSignalTimeout
 	t.Cleanup(func() { downSignalTimeout = orig })

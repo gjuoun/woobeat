@@ -45,7 +45,6 @@ func cmdSrv(args []string) int {
 		return exitNeedsRoot
 	}
 
-	// Registered before bring-up so a Ctrl-C during setup still tears down.
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(signals)
@@ -170,15 +169,12 @@ func cmdSrv(args []string) int {
 		}})
 		coordServer = coord.NewCoordServer(coordCfg.Listen, handler)
 		go func() {
-			// ErrServerClosed is the normal shutdown result; any other error
-			// means the listener failed and is worth reporting.
 			if err := coordServer.ServeTLS(ln, certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				fmt.Fprintf(os.Stderr, "labctl: coordinator serve: %v\n", err)
 			}
 		}()
 	}
 
-	// Contract lines: scripts parse these to learn the interface and carrier.
 	fmt.Printf("labctl: interface %s up (addr %s, %d peers)\n",
 		tunnel.Interface(), effectiveConf.Addresses[0], tunnel.PeerCount())
 	egress, dnsSuffix := "", ""
@@ -233,15 +229,8 @@ func cmdSrv(args []string) int {
 	return 0
 }
 
-// serverObservedEndpointInterval is how often srv reads its own WireGuard
-// peers' current endpoints and writes them back to the coordinator registry.
 const serverObservedEndpointInterval = 30 * time.Second
 
-// reportObservedEndpoints reads the server tunnel's live peer endpoints and
-// stores each non-empty endpoint under the registry node owning that public
-// key. All peers are submitted in one batch so one state persist covers the
-// tick. Failures are logged and the next tick retries; observation problems
-// never interrupt the coordinator.
 func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) {
 	st, err := tunnel.Status()
 	if err != nil {
@@ -278,7 +267,6 @@ func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) 
 	}
 }
 
-// coordListenIP parses the IP literal from server.coord.listen.
 func coordListenIP(listen string) (netip.Addr, error) {
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {

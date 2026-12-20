@@ -13,10 +13,6 @@ import (
 	"woobeat/internal/wg"
 )
 
-// statusSection is one tunnel's status inputs: the persisted state plus,
-// for kernel carriers, the live device peers and listen port read via
-// wgctrl. PeerErr records a failed live read so the formatter can say so
-// instead of inventing handshake data.
 type statusSection struct {
 	Label      string
 	State      wg.State
@@ -41,8 +37,6 @@ func cmdStatus(args []string) int {
 	return 0
 }
 
-// statusSectionFor builds a section from persisted state, reading the live
-// kernel device when the carrier is kernel and the interface is known.
 func statusSectionFor(label string, st wg.State) statusSection {
 	sec := statusSection{Label: label, State: st}
 	if st.Carrier == string(config.CarrierKernel) {
@@ -57,7 +51,6 @@ func statusSectionFor(label string, st wg.State) statusSection {
 	return sec
 }
 
-// kernelDeviceStatus reads one kernel WireGuard device via wgctrl.
 func kernelDeviceStatus(iface string) ([]wg.PeerStats, int, error) {
 	if iface == "" {
 		return nil, 0, errors.New("empty interface name")
@@ -83,14 +76,10 @@ func kernelDeviceStatus(iface string) ([]wg.PeerStats, int, error) {
 	return peers, dev.ListenPort, nil
 }
 
-// pidAlive reports whether pid currently exists.
 func pidAlive(pid int) bool {
 	return processAlive(pid)
 }
 
-// formatStatus renders one block per section. It is pure: live inputs
-// (peers, listen port, pid liveness) arrive through the section values and
-// pidAlive, so tests can drive it with synthetic state.
 func formatStatus(sections []statusSection, now time.Time, alive func(int) bool) string {
 	var b strings.Builder
 	for _, sec := range sections {
@@ -150,7 +139,6 @@ func formatStatus(sections []statusSection, now time.Time, alive func(int) bool)
 	return b.String()
 }
 
-// handshakeAge renders a handshake time as an age ("5s ago", "never").
 func handshakeAge(now, t time.Time) string {
 	if t.IsZero() {
 		return "never"

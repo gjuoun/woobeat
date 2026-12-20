@@ -39,7 +39,6 @@ func cmdUp(args []string) int {
 		return exitNeedsRoot
 	}
 
-	// Registered before bring-up so a Ctrl-C during setup still tears down.
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(signals)
@@ -110,10 +109,6 @@ func cmdUp(args []string) int {
 			if cc.DirectPeers {
 				directEnabled = true
 				tracker = newDirectTracker()
-				// Base peers reuse the applySnapshotToConfig result (server
-				// peer) plus the static config peers; active direct peers
-				// are merged on top and installed at bring-up so their host
-				// routes exist from the start.
 				directBasePeers = mergePeerLists(activeConf.Peers, staticPeers)
 				var desired []directPeerCandidate
 				if snap.DirectPeers {
@@ -164,10 +159,6 @@ func cmdUp(args []string) int {
 		}
 		reportEndpoints(context.Background(), false)
 		if advertiseEndpoints {
-			// Local interface changes never bump the snapshot version, so
-			// resample on a fixed ticker independent of Poll's onChange and
-			// the 1s direct-peer status ticker (which only runs when
-			// direct-peers is enabled).
 			go func() {
 				ticker := time.NewTicker(endpointResampleInterval)
 				defer ticker.Stop()
@@ -251,7 +242,6 @@ func cmdUp(args []string) int {
 		}
 	}
 
-	// Contract line: scripts parse this to learn the interface name.
 	fmt.Printf("labctl: interface %s up (addr %s, %d routes)\n",
 		tunnel.Interface(), activeConf.Addresses[0], tunnel.RouteCount())
 	fmt.Printf("labctl: carrier %s (rules=%d, dns=%v)\n",

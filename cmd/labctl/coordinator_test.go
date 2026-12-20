@@ -76,7 +76,6 @@ func TestApplySnapshotMatchesByPublicKeyBeforeName(t *testing.T) {
 	conf := &config.Config{DNS: &config.DNSConfig{}}
 	snap := testSnapshot()
 
-	// ownName points at alice, but the public key belongs to bob: the key wins.
 	if err := applySnapshotToConfig(conf, snap, testPubKey(4), "alice"); err != nil {
 		t.Fatalf("applySnapshotToConfig: %v", err)
 	}
@@ -123,7 +122,6 @@ func TestApplySnapshotFallsBackToName(t *testing.T) {
 	if len(addrs) != 1 || addrs[0] != mustPrefix(t, "10.191.0.2/24") {
 		t.Fatalf("Addresses = %v, want [10.191.0.2/24]", addrs)
 	}
-	// Existing TunnelUpstream must be preserved.
 	if len(conf.DNS.TunnelUpstream) != 1 || conf.DNS.TunnelUpstream[0].Host != "1.1.1.1" {
 		t.Errorf("TunnelUpstream = %v, want existing 1.1.1.1", conf.DNS.TunnelUpstream)
 	}
@@ -259,7 +257,6 @@ func TestLoadBootstrapTokenHashesRejectsPermissiveMode(t *testing.T) {
 	if !strings.Contains(err.Error(), "chmod 600") || !strings.Contains(err.Error(), path) {
 		t.Errorf("error = %v, want it to name %s and chmod 600", err, path)
 	}
-	// The same file at 0600 is accepted.
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatalf("chmod tokens 0600: %v", err)
 	}
@@ -307,7 +304,6 @@ func TestApplySnapshotWidensServerPeerWithTunnelDestinationCIDRs(t *testing.T) {
 	if set[mustPrefix(t, "203.0.113.0/24")] {
 		t.Errorf("server allowed-ips = %v, direct rule CIDR must not be widened", allowed)
 	}
-	// The poll path must agree with bring-up.
 	peer, err := serverPeerFromSnapshotWithRoutes(testSnapshot(), tunnelDestinationCIDRs(conf))
 	if err != nil {
 		t.Fatalf("serverPeerFromSnapshotWithRoutes: %v", err)
@@ -372,13 +368,11 @@ func TestEndpointReportDecisionReportsOnlyOnListChange(t *testing.T) {
 	}
 	state.commit(desired)
 
-	// Same set in a different order/with duplicates must not PUT.
 	report, _ = state.decide([]string{" 10.0.0.5:51820 ", "192.168.1.10:51820", "10.0.0.5:51820"})
 	if report {
 		t.Fatal("unchanged reordered sample reported as changed")
 	}
 
-	// A changed list reports; an uncommitted (failed) report retries.
 	changed := []string{"10.0.0.5:51820"}
 	report, desired = state.decide(changed)
 	if !report || !slices.Equal(desired, changed) {
@@ -397,8 +391,6 @@ func TestEndpointReportDecisionReportsOnlyOnListChange(t *testing.T) {
 
 func TestEndpointRefreshDisabledAdvertiseDoesNotReport(t *testing.T) {
 	state := endpointRefreshState{advertise: false}
-	// Existing opt-out behavior: withdraw earlier candidates once with an
-	// empty list, but never report local candidates.
 	report, desired := state.decide([]string{"10.0.0.5:51820"})
 	if !report || len(desired) != 0 {
 		t.Fatalf("initial withdrawal = (%v, %v), want (true, [])", report, desired)
@@ -442,7 +434,6 @@ func TestEndpointRefreshPeriodicTriggerCount(t *testing.T) {
 		t.Fatalf("unchanged ticks: resamples=%d reports=%d, want 10/0", state.resamples, reports)
 	}
 
-	// Candidate changes once among further ticks: exactly one PUT.
 	for i := 0; i < 5; i++ {
 		if !state.onPeriodicTick() {
 			t.Fatalf("periodic trigger %d skipped while advertise is true", i)
