@@ -86,11 +86,50 @@ linters:
           deny:
             - pkg: "woobeat/internal/"
               desc: "internal/config is the leaf config package"
-        wg-no-coord:
+        coord-is-leaf:
+          files: ["**/internal/coord/**"]
+          deny:
+            - pkg: "woobeat/internal/"
+              desc: "coord is a leaf composed only in cmd; it must not depend on other internal packages"
+        api-is-leaf:
+          files: ["**/internal/api/**"]
+          deny:
+            - pkg: "woobeat/internal/"
+              desc: "api is a leaf control-plane package; it must not depend on other internal packages"
+        rules-layer:
+          files: ["**/internal/rules/**"]
+          deny:
+            - pkg: "woobeat/internal/dns"
+              desc: "rules sits below dns; rules must not depend on dns"
+            - pkg: "woobeat/internal/wg"
+              desc: "rules sits below wg; rules must not depend on wg"
+            - pkg: "woobeat/internal/coord"
+              desc: "coord stays in cmd composition root; rules must not depend on it"
+            - pkg: "woobeat/internal/api"
+              desc: "api is a control-plane leaf composed in cmd; rules must not depend on it"
+        dns-layer:
+          files: ["**/internal/dns/**"]
+          deny:
+            - pkg: "woobeat/internal/wg"
+              desc: "dns sits below wg: tun layer sits above dns"
+            - pkg: "woobeat/internal/coord"
+              desc: "coord stays in cmd composition root; dns must not depend on it"
+            - pkg: "woobeat/internal/api"
+              desc: "api is a control-plane leaf composed in cmd; dns must not depend on it"
+        wg-layer:
           files: ["**/internal/wg/**"]
           deny:
             - pkg: "woobeat/internal/coord"
               desc: "coord stays in cmd composition root; wg must not depend on it"
+            - pkg: "woobeat/internal/api"
+              desc: "wg/tun layer must not depend on the control API; api is composed in cmd"
+        cmd-direct-set:
+          files: ["**/cmd/**"]
+          deny:
+            - pkg: "woobeat/internal/dns"
+              desc: "cmd reaches dns through wg; direct dns imports are forbidden"
+            - pkg: "woobeat/internal/rules"
+              desc: "cmd reaches rules through dns/wg; direct rules imports are forbidden"
     forbidigo:
       forbid:
         - pattern: ^panic$
