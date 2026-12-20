@@ -281,7 +281,8 @@ suite_netem() {
 # ---- dns suite (L4) ---------------------------------------------------------------
 # Legs: dns-base / dns-cand (woobeat client with split-DNS forwarder).
 # Cells: <proto>-<hit|miss>-r<rules>. Upstream = local python authoritative
-# responder in NETNS (DNS-COUNTERPART=undefined: relative gates only).
+# responder in NETNS. The counterpart for the relative gates is the dns-base leg
+# (same family, pre-change binary); the gates are relative only.
 
 leg_start_dns() { # $1=leg $2=rules_n $3=tag
   local leg=$1 rules_n=$2 tag=${3:-} bin
@@ -452,9 +453,10 @@ suite_dns() {
 # ---- server-coord suite (L5) --------------------------------------------------------
 # Legs: srv-base / srv-cand = labctl srv inside NETNS with N peers.
 # Client side: woobeat kernel client (candidate binary) reaches the server
-# tunnel IP; iperf measures the server datapath. coord snapshot scale cells are
-# blocked-manual (TLS bootstrap out of harness scope; covered by internal/coord
-# tests). See PROTOCOL.md.
+# tunnel IP; iperf measures the server datapath. Coord snapshot scale cells are
+# an accepted limitation (TLS bootstrap out of harness scope; correctness and
+# scale covered by internal/coord tests and benchmarks). See PROTOCOL.md,
+# Accepted limitations (closed).
 
 gen_server_yaml() { # $1=peer count
   local n=$1 i

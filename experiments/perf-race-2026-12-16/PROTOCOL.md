@@ -95,11 +95,52 @@ Saturation is the highest offered rate where at least one side completes fewer q
 
 ## Blocked-by-protocol (recorded, never faked)
 
-- `PHYSICAL-NIC=blocked` — no second Linux host; veth results do not extrapolate.
-- `PACKET-64K=blocked` — MTUMax=9000; 64KiB has no legal path.
-- `DARWIN-REAL-UTUN=blocked`, `SLAB-RX=blocked` (needs wireguard-go API change),
-  `DNS-COUNTERPART=undefined`,
-  `L5-COORD-SNAPSHOT=blocked-manual`.
+### Still blocked
+
+- `DARWIN-REAL-UTUN=blocked` — pending T10; no Darwin run yet.
+- `SLAB-RX=blocked` — needs a wireguard-go API change. Status line in
+  `experiments/m5-t2-jumbo-spike-2026-12-20.md`: lease RX landed
+  (`TestReceiveIncomingLease*` green); per-MTU slab pool absent. The T2 spike did
+  not touch SLAB-RX; its NO-GO is not evidence for or against it.
+
+### Accepted limitations (closed)
+
+Closed 2026-12-20 (M5 dispositions T9/T11/T12/T13; evidence and edits in
+`experiments/m5-dispositions-2026-12-20.md`). Each entry gives status, rationale,
+evidence, and exit condition. None of these is a PASS claim.
+
+- `DNS-COUNTERPART` — **status:** accepted, relative-only (T9).
+  **Rationale:** the counterpart for the L4 relative gates is the `dns-base` leg
+  (same family, pre-change binary). The docs make no absolute third-party DNS
+  performance claim. `summarize.py` verdict logic is unchanged.
+  **Exit:** build a pinned dnsmasq or unbound leg if absolute numbers are ever
+  required (effort M).
+- `L5-COORD-SNAPSHOT` — **status:** accepted limitation (T11).
+  **Rationale:** TLS bootstrap is outside harness scope.
+  **Evidence:** correctness and scale are covered by
+  `TestEnsureTLSFilesGenerateReuseAndFingerprint`, `TestNewCoordServerTLSConfig`,
+  `TestClientTLSFingerprintPinning`, `TestRegistrySnapshotCacheAndDefensiveClone`,
+  and the `BenchmarkAuthenticateN`, `BenchmarkSnapshotJSONN`, and
+  `BenchmarkSnapshotCloneN` benchmarks at N=10/100/500 (`internal/coord`).
+  Numbers are in `experiments/m3w5-coord-scale-2026-12-18.md`. The
+  `summarize.py` gate row keeps its `BLOCKED` label with an accepted-limitation
+  detail; it is not a PASS.
+  **Exit:** a wire-level snapshot gate is demanded (effort L).
+- `PACKET-64K` — **status:** wont-fix (T12).
+  **Rationale:** `MTUMax = 9000` (`internal/config/types.go:66`); the intent is
+  the IP packet size. A 65,536-byte IPv4 packet does not fit the 16-bit IPv4
+  total-length field, which tops out at 65,535 bytes (RFC 791, section 3.1).
+  WireGuard adds 60 bytes (IPv4 outer) or 80 bytes (IPv6 outer), so no single
+  legal packet carries 64 KiB at any MTU. IPv6 jumbograms (RFC 2675) are out of
+  scope. The j8920 cells cover the largest legal tunnel MTU
+  (`scripts/lib/suites.sh`: `j8920-p1`, `j8920-p1-rev`, `udp<size>-j8920`).
+  **Exit:** reopen only if MTUMax changes.
+- `PHYSICAL-NIC` — **status:** accepted limitation (T13).
+  **Rationale:** the harness runs one container with a veth pair
+  (`scripts/lib/legs.sh:22-43`), so veth results do not carry over to physical
+  NICs.
+  **Exit:** a second Linux host is available. Then build a remote-host mode
+  (effort L).
 
 ## M2 harness additions (2026-12-18, M2-P0)
 

@@ -527,8 +527,9 @@ if SUITE == "server-coord":
                  "PASS" if v is not None and v <= floor else "FAIL",
                  {"floor_pct": floor, "per_round_regression_pct": [round(x, 2) for x in regr]})
     gate("L5-COORD-SNAPSHOT", "BLOCKED",
-         "coord snapshot 10/100/1000 nodes: TLS bootstrap out of harness scope; "
-         "covered by internal/coord tests. Recorded as blocked-manual.")
+         "accepted limitation: TLS bootstrap out of harness scope; correctness and "
+         "scale covered by internal/coord tests and benchmarks (PROTOCOL.md, "
+         "Accepted limitations). Not a PASS.")
 
 # ---------- manifest + report ---------------------------------------------------
 env = {}
