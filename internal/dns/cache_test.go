@@ -14,7 +14,6 @@ import (
 	"woobeat/internal/rules"
 )
 
-// fakeClock is a mutex-guarded manually advanced clock for cache tests.
 type fakeClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -32,8 +31,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// sendCacheTestQuery talks to the server over UDP with an explicit qtype/id
-// and returns the answer IPs, RCode and the reply's DNS ID.
 func sendCacheTestQuery(t *testing.T, serverAddr, domain string, qtype dnsmessage.Type, id uint16) ([]netip.Addr, dnsmessage.RCode, uint16) {
 	t.Helper()
 	conn, err := net.DialTimeout("udp4", serverAddr, 2*time.Second)
@@ -93,8 +90,6 @@ func TestDNSCacheHitExpiryAndObserver(t *testing.T) {
 		t.Fatalf("upstream count after first query = %d, want 1", got)
 	}
 
-	// Same name+qtype, different ID: cache hit, upstream untouched, reply
-	// carries the new query ID, observer not re-invoked.
 	ips, rcode, respID := sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x2222)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.10" {
 		t.Fatalf("cached query = (%v, %v)", ips, rcode)
@@ -112,7 +107,6 @@ func TestDNSCacheHitExpiryAndObserver(t *testing.T) {
 		t.Errorf("observerCalls = %d, want 1 (hit must not re-trigger observer)", got)
 	}
 
-	// Case-insensitive qname hits the same entry.
 	ips, rcode, _ = sendCacheTestQuery(t, srv.ListenAddr(), "API.Tunnel.EXAMPLE", dnsmessage.TypeA, 0x3333)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
 		t.Fatalf("uppercase cached query = (%v, %v)", ips, rcode)
@@ -124,7 +118,6 @@ func TestDNSCacheHitExpiryAndObserver(t *testing.T) {
 		t.Errorf("CacheHits after uppercase = %d, want 2", st.CacheHits)
 	}
 
-	// Advance the fake clock past the 60s TTL: must go back upstream.
 	clock.Advance(61 * time.Second)
 	ips, rcode, _ = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x4444)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
@@ -140,7 +133,6 @@ func TestDNSCacheHitExpiryAndObserver(t *testing.T) {
 		t.Errorf("observerCalls after expiry = %d, want 2", got)
 	}
 
-	// Refreshed entry hits again.
 	_, _, _ = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x5555)
 	if got := len(tunUp.Queries()); got != 2 {
 		t.Errorf("upstream count after refresh-hit = %d, want 2", got)
@@ -170,7 +162,6 @@ func TestDNSCacheDifferentQTypeMiss(t *testing.T) {
 		t.Fatalf("upstream after A = %d, want 1", got)
 	}
 
-	// Same name, different qtype: not a cache hit.
 	_, _, _ = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeAAAA, 0x2222)
 	if got := len(tunUp.Queries()); got != 2 {
 		t.Errorf("upstream after AAAA = %d, want 2 (different qtype must miss)", got)
@@ -179,7 +170,6 @@ func TestDNSCacheDifferentQTypeMiss(t *testing.T) {
 		t.Errorf("CacheHits = %d, want 0", st.CacheHits)
 	}
 
-	// Repeat AAAA: now cached under its own key.
 	_, _, _ = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeAAAA, 0x3333)
 	if got := len(tunUp.Queries()); got != 2 {
 		t.Errorf("upstream after repeat AAAA = %d, want 2", got)
@@ -200,7 +190,6 @@ func TestDNSCacheNoAnswerNotCached(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// Unknown name: upstream answers NOERROR with no records (minTTL 0).
 	for i := 0; i < 2; i++ {
 		ips, rcode, _ := sendCacheTestQuery(t, srv.ListenAddr(), "missing.example", dnsmessage.TypeA, uint16(0x1000+i))
 		if rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
@@ -284,8 +273,6 @@ func TestDNSCacheOverflowEvictsLRU(t *testing.T) {
 	if n != maxCacheEntries {
 		t.Fatalf("cache size = %d, want %d", n, maxCacheEntries)
 	}
-	// Touch h0 so it becomes most-recently-used; the next store evicts the
-	// least-recently-used entry (h1), not the whole table.
 	if _, ok := srv.cacheLookup("h0.example", dnsmessage.TypeA, 0x0002); !ok {
 		t.Fatal("h0.example missing before overflow")
 	}
@@ -319,8 +306,6 @@ func TestDNSCacheEvictsExpiredFirst(t *testing.T) {
 	for i := 0; i < half; i++ {
 		srv.cacheStoreReply(fmt.Sprintf("fresh%d.example", i), dnsmessage.TypeA, reply, 60)
 	}
-	// Table is full; storing a new entry purges the expired half before any
-	// least-recently-used eviction.
 	srv.cacheStoreReply("new.example", dnsmessage.TypeA, reply, 60)
 	srv.cacheMu.Lock()
 	n := len(srv.cache)
@@ -433,7 +418,6 @@ func TestDNSCacheQTypeIsolation(t *testing.T) {
 		t.Fatalf("upstream after A = %d, want 1", got)
 	}
 
-	// AAAA must miss the cache (A reply must not poison AAAA) and go upstream.
 	ips, rcode, respID = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeAAAA, 0x2222)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::10" || respID != 0x2222 {
 		t.Fatalf("AAAA query = (%v, %v, 0x%x), want fd00::10 NOERROR", ips, rcode, respID)
@@ -446,13 +430,11 @@ func TestDNSCacheQTypeIsolation(t *testing.T) {
 		t.Errorf("CacheHits after A+AAAA misses = %d, want 0", st.CacheHits)
 	}
 
-	// Cached A reply still returns the IPv4 answer and the current query ID.
 	ips, rcode, respID = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeA, 0x3333)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "10.191.0.10" || respID != 0x3333 {
 		t.Fatalf("cached A query = (%v, %v, 0x%x), want 10.191.0.10 NOERROR", ips, rcode, respID)
 	}
 
-	// Cached AAAA reply returns the IPv6 answer and is not overwritten by A.
 	ips, rcode, respID = sendCacheTestQuery(t, srv.ListenAddr(), "api.tunnel.example", dnsmessage.TypeAAAA, 0x4444)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 || ips[0].String() != "fd00::10" || respID != 0x4444 {
 		t.Fatalf("cached AAAA query = (%v, %v, 0x%x), want fd00::10 NOERROR", ips, rcode, respID)

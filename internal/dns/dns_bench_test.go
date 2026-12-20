@@ -17,10 +17,6 @@ import (
 	"woobeat/internal/rules"
 )
 
-// These benchmarks measure the DNS forwarding plane over loopback sockets.
-// They are developer microbenchmarks only: loopback numbers are NOT product
-// gates and must not be compared with container packet benchmarks.
-
 func benchQueryPacket(b *testing.B, id uint16, name string) []byte {
 	b.Helper()
 	msg := dnsmessage.Message{
@@ -180,7 +176,7 @@ func BenchmarkDNSServerUDPCacheHit(b *testing.B) {
 	query := benchQueryPacket(b, 0x1234, "api.tunnel.example.")
 	conn := benchUDPClient(b, srv.ListenAddr())
 	reply := make([]byte, 4096)
-	benchSendRecv(b, conn, query, reply) // warm cache entry
+	benchSendRecv(b, conn, query, reply)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -215,8 +211,6 @@ func BenchmarkDNSServerUDPCacheHitParallel(b *testing.B) {
 }
 
 func BenchmarkDNSServerUDPForward(b *testing.B) {
-	// TTL 0 responses are never cached, so every iteration exercises the full
-	// route decision + upstream forward + cache-skip path (observer is nil).
 	stub := startBenchUDPStub(b, "api.tunnel.example.", 0)
 	cfg, eng := benchDNSConfig(b, stub.Addr(), "127.0.0.1:1", "")
 	srv, err := NewServer(Options{Config: cfg.DNS, Engine: eng})

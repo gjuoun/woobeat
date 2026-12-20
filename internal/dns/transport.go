@@ -22,19 +22,10 @@ import (
 const dotALPN = "dns-identification"
 
 const (
-	// maxIdlePlainConns bounds idle pooled plain UDP/TCP sockets kept per
-	// upstream+mark. Active concurrent queries may exceed this; surplus sockets
-	// are closed on release.
-	maxIdlePlainConns = 16
-	// maxDoTConnsPerUpstream bounds resident TLS connections per DoT upstream.
-	// Multiple connections let concurrent queries proceed in parallel while
-	// each connection still carries one length-prefixed exchange at a time.
+	maxIdlePlainConns      = 16
 	maxDoTConnsPerUpstream = 4
 )
 
-// dotTLSConfig builds the TLS client config used by encrypted DNS upstreams.
-// It is a package variable so tests can inject a self-signed root; production
-// verifies normally (IP-literal hosts validate against IP SANs).
 var dotTLSConfig = func(host string) *tls.Config {
 	return &tls.Config{
 		ServerName: host,
@@ -65,9 +56,6 @@ type connPoolKey struct {
 	mark    int
 }
 
-// plainConnPool reuses plain UDP/TCP upstream connections per network, address,
-// and firewall mark. Each connection is checked out by one query at a time; a
-// failed connection is discarded, never returned to the idle list.
 type plainConnPool struct {
 	mu   sync.Mutex
 	idle map[connPoolKey][]net.Conn
@@ -140,11 +128,6 @@ func exchangePlain(conn net.Conn, req []byte, network string, timeout time.Durat
 	return buf[:n], nil
 }
 
-// forwardPlainPooled performs one plain upstream exchange, reusing an idle
-// connection when available. Semantics match the old dial-per-query path: a
-// fresh connection failure is returned immediately; a reused connection that
-// was closed by the upstream while idle is redialed once (except on timeout,
-// where retrying would double the caller's latency budget).
 func forwardPlainPooled(pool *plainConnPool, timeout time.Duration, req []byte, network, addr string, mark int, sc *queryScratch) ([]byte, error) {
 	key := connPoolKey{network: network, addr: addr, mark: mark}
 	conn := pool.get(key)
@@ -186,8 +169,6 @@ func (s *Server) forwardPlain(req []byte, network string, upstream config.Endpoi
 	return forwardPlainPooled(&s.plainPool, s.timeout, req, network, upstream.Addr(), mark, sc)
 }
 
-// upstreamKey identifies a DoT/DoH upstream cache entry. path is only used by
-// DoH; DoT leaves it empty.
 type upstreamKey struct {
 	addr string
 	host string
@@ -195,11 +176,6 @@ type upstreamKey struct {
 	mark int
 }
 
-// dotUpstreamPool keeps up to maxDoTConnsPerUpstream resident TLS connections
-// for one DoT upstream. DNS-over-TCP frames are strictly length-prefixed, so
-// each individual connection carries one in-flight exchange at a time (a
-// checked-out connection is never shared); a small pool lets concurrent
-// queries use separate connections instead of serializing behind one mutex.
 type dotUpstreamPool struct {
 	mu     sync.Mutex
 	idle   []*tls.Conn
@@ -234,8 +210,6 @@ func waitForPoolSignal(ch <-chan struct{}, deadline time.Time) error {
 	}
 }
 
-// acquire returns an idle connection (reused=true) or reserves a slot for a
-// fresh dial (reused=false, caller must dial and call abortSlot on failure).
 func (p *dotUpstreamPool) acquire(deadline time.Time) (*tls.Conn, bool, error) {
 	for {
 		p.mu.Lock()
@@ -263,8 +237,6 @@ func (p *dotUpstreamPool) acquire(deadline time.Time) (*tls.Conn, bool, error) {
 	}
 }
 
-// reserveNew reserves a slot for a forced fresh dial, evicting an idle
-// connection when the pool is at capacity.
 func (p *dotUpstreamPool) reserveNew(deadline time.Time) error {
 	for {
 		p.mu.Lock()
@@ -410,8 +382,6 @@ func (s *Server) forwardDoT(req []byte, upstream config.Endpoint, mark int) ([]b
 	if !reused {
 		return nil, err
 	}
-	// The resident connection failed (for example the peer closed it while
-	// idle). Force one fresh dial and retry once, matching the old redial.
 	if err := pool.reserveNew(time.Now().Add(s.timeout)); err != nil {
 		return nil, err
 	}

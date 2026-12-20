@@ -60,7 +60,6 @@ func TestAuthoritativeUpdateReplacesRecordsAndSources(t *testing.T) {
 	records := map[string]netip.Addr{"new": netip.MustParseAddr("10.191.0.9")}
 	sources := []netip.Prefix{netip.MustParsePrefix("10.191.0.0/16")}
 	srv.Update(records, sources)
-	// Mutating the caller's map/slice after Update must not affect the server.
 	records["old"] = netip.MustParseAddr("10.191.0.8")
 	sources[0] = netip.MustParsePrefix("10.0.0.0/8")
 

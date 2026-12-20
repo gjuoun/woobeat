@@ -15,22 +15,15 @@ import (
 	"woobeat/internal/config"
 )
 
-// AuthoritativeOptions configures the tunnel authoritative DNS server.
 type AuthoritativeOptions struct {
-	// Listen is host:port to bind (port 0 allowed in tests).
-	Listen string
-	// Suffix is the authoritative zone, normalized lowercase, no trailing dot.
-	Suffix string
-	// Records maps short names (or FQDNs) to tunnel addresses.
-	Records map[string]netip.Addr
-	// Upstreams receive non-authoritative queries.
-	Upstreams []config.Endpoint
-	// AllowedSources, when non-empty, restricts who may query (tunnel peers).
+	Listen         string
+	Suffix         string
+	Records        map[string]netip.Addr
+	Upstreams      []config.Endpoint
 	AllowedSources []netip.Prefix
 	Timeout        time.Duration
 }
 
-// AuthoritativeStats counts authoritative server outcomes.
 type AuthoritativeStats struct {
 	Hits      uint64
 	Forwarded uint64
@@ -39,9 +32,6 @@ type AuthoritativeStats struct {
 	Errors    uint64
 }
 
-// AuthoritativeServer is a UDP+TCP DNS server that answers names under its
-// authoritative suffix from a static record table and forwards everything
-// else to configured upstreams.
 type AuthoritativeServer struct {
 	opts    AuthoritativeOptions
 	suffix  string
@@ -70,8 +60,6 @@ type AuthoritativeServer struct {
 	wg        sync.WaitGroup
 }
 
-// normalizeSuffix lowercases the zone name, strips trailing dots and falls
-// back to "woobeat" when empty.
 func normalizeSuffix(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.TrimRight(s, ".")
@@ -81,8 +69,6 @@ func normalizeSuffix(s string) string {
 	return s
 }
 
-// normalizeRecords lowercases keys and registers each record under both its
-// short name and its FQDN form within suffix.
 func normalizeRecords(suffix string, in map[string]netip.Addr) map[string]netip.Addr {
 	out := make(map[string]netip.Addr, len(in)*2)
 	for k, addr := range in {
@@ -107,8 +93,6 @@ func normalizeRecords(suffix string, in map[string]netip.Addr) map[string]netip.
 	return out
 }
 
-// zoneShortName reports whether qname lies in the suffix zone and returns the
-// short name relative to it (empty for the zone apex).
 func zoneShortName(qname, suffix string) (string, bool) {
 	if qname == suffix {
 		return "", true
@@ -119,11 +103,6 @@ func zoneShortName(qname, suffix string) (string, bool) {
 	return "", false
 }
 
-// listenAuthoritativePair binds TCP and UDP listeners on the same port. When
-// addr requests an ephemeral port (port 0), TCP is bound first and its chosen
-// port is reused for UDP; if UDP cannot bind that port, the pair is retried
-// with a fresh TCP port. This keeps both listeners on one port and avoids
-// failing on transient cross-protocol port collisions.
 func listenAuthoritativePair(addr string) (net.Listener, *net.UDPConn, error) {
 	_, port, splitErr := net.SplitHostPort(addr)
 	attempts := 1
@@ -153,7 +132,6 @@ func listenAuthoritativePair(addr string) (net.Listener, *net.UDPConn, error) {
 	return nil, nil, lastErr
 }
 
-// NewAuthoritativeServer binds TCP and UDP listeners on the same port of opts.Listen and starts serving.
 func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, error) {
 	if strings.TrimSpace(opts.Listen) == "" {
 		return nil, errors.New("dns: authoritative server: empty listen address")
@@ -192,9 +170,6 @@ func NewAuthoritativeServer(opts AuthoritativeOptions) (*AuthoritativeServer, er
 	return s, nil
 }
 
-// Update replaces the entire authoritative record table and allowed-source
-// set atomically. Both inputs are copied so callers may reuse or mutate them
-// after Update returns.
 func (s *AuthoritativeServer) Update(records map[string]netip.Addr, allowed []netip.Prefix) {
 	norm := normalizeRecords(s.suffix, records)
 	var sources []netip.Prefix
@@ -207,12 +182,10 @@ func (s *AuthoritativeServer) Update(records map[string]netip.Addr, allowed []ne
 	s.mu.Unlock()
 }
 
-// ListenAddr returns the bound UDP/TCP listen address (host:port).
 func (s *AuthoritativeServer) ListenAddr() string {
 	return s.udpConn.LocalAddr().String()
 }
 
-// Stats returns a snapshot of the server's atomic counters.
 func (s *AuthoritativeServer) Stats() AuthoritativeStats {
 	return AuthoritativeStats{
 		Hits:      s.hits.Load(),
@@ -223,7 +196,6 @@ func (s *AuthoritativeServer) Stats() AuthoritativeStats {
 	}
 }
 
-// Close stops both listeners and waits for active handlers to finish.
 func (s *AuthoritativeServer) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
@@ -261,9 +233,6 @@ func (s *AuthoritativeServer) serveUDP() {
 			return
 		}
 		src := peer.Addr().Unmap()
-		// Fast path: rejection, malformed query, local zone answer, or
-		// upstream-less SERVFAIL complete inline with no goroutine. Only
-		// queries that actually forward upstream enter the bounded pool.
 		reply, pq, handled := s.tryFastQuery(readBuf[:n], src, &scratch)
 		if handled {
 			if len(reply) > 0 {
@@ -420,8 +389,6 @@ func (s *AuthoritativeServer) answerLocalZone(req []byte, qname string, records 
 		return reply
 	}
 	s.hits.Add(1)
-	// BuildAnswer returns an empty NOERROR when the record family does not
-	// match the query QTYPE (NODATA).
 	reply, err := buildAnswerInto(req, addr, 60, dst)
 	if err != nil {
 		s.errCount.Add(1)
@@ -443,9 +410,6 @@ func (s *AuthoritativeServer) handleQueryBuf(req []byte, src netip.Addr, sc *que
 	return s.handleParsedQueryBuf(req, src, sc, parsedQuery{qname: qname, qtype: qtype, qid: qid})
 }
 
-// handleParsedQueryBuf is handleQueryBuf with the query already parsed. UDP
-// workers get the parsed form from the read-loop fast path so a forwarded
-// query is parsed once; TCP and direct callers parse in handleQueryBuf.
 func (s *AuthoritativeServer) handleParsedQueryBuf(req []byte, src netip.Addr, sc *queryScratch, pq parsedQuery) []byte {
 	s.mu.RLock()
 	allowed := s.allowedSources
@@ -484,8 +448,6 @@ func (s *AuthoritativeServer) forwardUpstream(req []byte, network, upstream stri
 	return forwardPlainPooled(&s.plainPool, s.timeout, req, network, upstream, 0, sc)
 }
 
-// AuthoritativeRecords derives short-name records from server peers:
-// peer name -> first allowed-IP address.
 func AuthoritativeRecords(conf *config.Config) map[string]netip.Addr {
 	if conf == nil {
 		return map[string]netip.Addr{}
@@ -493,8 +455,6 @@ func AuthoritativeRecords(conf *config.Config) map[string]netip.Addr {
 	return AuthoritativeRecordsFromPeers(conf.Peers)
 }
 
-// AuthoritativeRecordsFromPeers derives short-name records from peers:
-// peer name -> first allowed-IP address.
 func AuthoritativeRecordsFromPeers(peers []config.Peer) map[string]netip.Addr {
 	out := map[string]netip.Addr{}
 	for _, p := range peers {
@@ -508,8 +468,6 @@ func AuthoritativeRecordsFromPeers(peers []config.Peer) map[string]netip.Addr {
 	return out
 }
 
-// normalizePeerPrefix converts IPv4-in-IPv6 prefixes to plain IPv4 prefixes,
-// mirroring the server-side normalization used for nftables and DNS sources.
 func normalizePeerPrefix(p netip.Prefix) netip.Prefix {
 	addr := p.Addr()
 	if addr.Is4In6() && p.Bits() >= 96 {
@@ -518,8 +476,6 @@ func normalizePeerPrefix(p netip.Prefix) netip.Prefix {
 	return p
 }
 
-// SourcesFromPeers returns the masked allowed-source prefixes for all peers,
-// suitable for AuthoritativeOptions.AllowedSources and Update.
 func SourcesFromPeers(peers []config.Peer) []netip.Prefix {
 	var out []netip.Prefix
 	for _, p := range peers {

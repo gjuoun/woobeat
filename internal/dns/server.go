@@ -16,26 +16,18 @@ import (
 	"woobeat/internal/rules"
 )
 
-// IPObserver is invoked synchronously BEFORE a DNS reply is returned to the
-// client, so dynamic firewall sets or host routes are installed before the
-// client's first SYN/UDP packet leaves the host. ruleIdx is the index of the
-// first matching domain rule, or -1 when no domain rule matched (decision
-// then comes from the default fallback in decideRoute).
 type IPObserver interface {
 	OnResolve(domain string, ruleIdx int, decision rules.Decision, ips []netip.Addr, ttl time.Duration)
 }
 
-// IPObserverFunc adapts a function to IPObserver.
 type IPObserverFunc func(domain string, ruleIdx int, decision rules.Decision, ips []netip.Addr, ttl time.Duration)
 
-// OnResolve invokes f.
 func (f IPObserverFunc) OnResolve(domain string, ruleIdx int, decision rules.Decision, ips []netip.Addr, ttl time.Duration) {
 	if f != nil {
 		f(domain, ruleIdx, decision, ips, ttl)
 	}
 }
 
-// Options configures a split-DNS Server.
 type Options struct {
 	Config          *config.DNSConfig
 	Engine          *rules.Engine
@@ -43,14 +35,10 @@ type Options struct {
 	DirectMark      int
 	TunnelMark      int
 	UpstreamTimeout time.Duration
-	// LocalRecords maps short names (or FQDNs) under LocalSuffix to addresses
-	// answered locally without forwarding or invoking the observer.
-	LocalRecords map[string]netip.Addr
-	// LocalSuffix enables local authoritative answers when non-empty.
-	LocalSuffix string
+	LocalRecords    map[string]netip.Addr
+	LocalSuffix     string
 }
 
-// Stats holds privacy-minimal atomic counters (no domain names are logged).
 type Stats struct {
 	TunnelQueries uint64
 	DirectQueries uint64
@@ -59,17 +47,11 @@ type Stats struct {
 }
 
 const (
-	// udpWorkerCount bounds concurrent upstream-forwarding handlers for UDP
-	// queries, replacing one goroutine per query. Local/cache replies take the
-	// synchronous fast path and never enter this pool.
 	udpWorkerCount = 64
 	udpQueueSize   = 256
 	udpMaxPacket   = 4096
 )
 
-// queryScratch holds caller-owned reusable buffers for one query handler.
-// A nil scratch keeps the original allocate-per-call behavior for direct test
-// and TCP callers. Buffers must not be shared across concurrent queries.
 type queryScratch struct {
 	reply    []byte
 	upstream []byte
@@ -106,7 +88,6 @@ type udpJob struct {
 	pq   parsedQuery
 }
 
-// Server is a local UDP+TCP split-DNS forwarder.
 type Server struct {
 	cfg        *config.DNSConfig
 	engine     *rules.Engine
@@ -148,7 +129,6 @@ type Server struct {
 	wg        sync.WaitGroup
 }
 
-// NewServer binds UDP and TCP listeners on opts.Config.Listen and starts serving.
 func NewServer(opts Options) (*Server, error) {
 	if opts.Config == nil {
 		return nil, errors.New("dns: nil config")
@@ -170,7 +150,6 @@ func NewServer(opts Options) (*Server, error) {
 		_ = udpPC.Close()
 		return nil, fmt.Errorf("dns listen udp %s: unsupported connection type %T", listenAddr, udpPC)
 	}
-	// Bind TCP on the exact port UDP bound (important when port 0 is used in tests).
 	tcpAddr := udpConn.LocalAddr().String()
 	tcpLn, err := net.Listen("tcp", tcpAddr)
 	if err != nil {
@@ -211,13 +190,10 @@ func NewServer(opts Options) (*Server, error) {
 	return s, nil
 }
 
-// ListenAddr returns the bound UDP/TCP listen address (host:port).
 func (s *Server) ListenAddr() string {
 	return s.udpConn.LocalAddr().String()
 }
 
-// UpdateLocalRecords replaces the local authoritative zone atomically. An
-// empty suffix disables local authoritative answers, matching NewServer.
 func (s *Server) UpdateLocalRecords(records map[string]netip.Addr, suffix string) error {
 	newSuffix := ""
 	if strings.Trim(strings.TrimSpace(suffix), ".") != "" {
@@ -234,7 +210,6 @@ func (s *Server) UpdateLocalRecords(records map[string]netip.Addr, suffix string
 	return nil
 }
 
-// Stats returns a snapshot of the server's atomic counters.
 func (s *Server) Stats() Stats {
 	return Stats{
 		TunnelQueries: s.tunnelQueries.Load(),
@@ -244,7 +219,6 @@ func (s *Server) Stats() Stats {
 	}
 }
 
-// Close stops both listeners and waits for active handlers to finish.
 func (s *Server) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
@@ -275,13 +249,6 @@ func (s *Server) serveUDP() {
 		if err != nil {
 			return
 		}
-		// Fast path: malformed queries, local authoritative zone answers, and
-		// cache hits are fully resolved inline on the read loop with no
-		// goroutine handoff and no per-query buffer allocation. Semantics match
-		// handleQuery's pre-forward stages exactly (local zone priority, cache
-		// hit bypasses observer, error counters). Queries that need upstream
-		// I/O are copied to the bounded worker pool instead of spawning an
-		// unbounded goroutine per datagram.
 		reply, pq, handled := s.tryFastQueryParsed(readBuf[:n], &scratch)
 		if handled {
 			if len(reply) > 0 {
@@ -293,17 +260,11 @@ func (s *Server) serveUDP() {
 	}
 }
 
-// tryFastQuery handles every UDP query that requires no upstream I/O. It
-// returns (reply, true) when fully handled and (nil, false) when the query
-// must be forwarded by a worker (which re-runs handleQueryBuf from the top,
-// preserving all ordering rules).
 func (s *Server) tryFastQuery(req []byte, sc *queryScratch) ([]byte, bool) {
 	reply, _, handled := s.tryFastQueryParsed(req, sc)
 	return reply, handled
 }
 
-// tryFastQueryParsed is tryFastQuery carrying the parsed query through to the
-// worker on a miss so the full path does not parse the same packet twice.
 func (s *Server) tryFastQueryParsed(req []byte, sc *queryScratch) ([]byte, parsedQuery, bool) {
 	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
@@ -398,11 +359,6 @@ func (s *Server) serveTCP() {
 	}
 }
 
-// decideRoute resolves qname to a decision, upstream set, mark, and the
-// index of the first matching domain rule (-1 when unmatched, in which case
-// the decision falls back exactly as before). MatchDomainRule returns the
-// same decision MatchDomain would, plus the rule index the observer needs,
-// so the DNS path matches each query exactly once.
 func (s *Server) decideRoute(qname string) (rules.Decision, []config.Endpoint, int, int) {
 	ruleIdx, dec, matched := s.engine.MatchDomainRule(qname)
 	if !matched {
@@ -426,12 +382,6 @@ func (s *Server) handleQuery(req []byte, network string) []byte {
 	return s.handleQueryBuf(req, network, nil)
 }
 
-// handleQueryBuf runs the full split-DNS query path. When sc is non-nil its
-// reusable buffers back built and cached replies; callers must consume the
-// returned slice before reusing sc. Protocol ordering is unchanged: local
-// authoritative zone first, then cache (observer bypass), then forward, then
-// synchronous observer notification BEFORE the reply is returned, then cache
-// store.
 func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []byte {
 	qname, qtype, qid, err := ParseQuery(req)
 	if err != nil {
@@ -441,9 +391,6 @@ func (s *Server) handleQueryBuf(req []byte, network string, sc *queryScratch) []
 	return s.handleParsedQueryBuf(req, network, sc, parsedQuery{qname: qname, qtype: qtype, qid: qid})
 }
 
-// handleParsedQueryBuf is handleQueryBuf with the query already parsed. UDP
-// workers receive the parsed form from the read-loop fast path so a miss is
-// parsed once instead of twice; TCP and direct callers parse in handleQueryBuf.
 func (s *Server) handleParsedQueryBuf(req []byte, network string, sc *queryScratch, pq parsedQuery) []byte {
 	qname, qtype, qid := pq.qname, pq.qtype, pq.qid
 	s.localMu.RLock()
@@ -456,10 +403,6 @@ func (s *Server) handleParsedQueryBuf(req []byte, network string, sc *queryScrat
 			return sc.setReply(s.localZoneReplyInto(req, qname, localSuffix, localRecords, sc.replyBuf()))
 		}
 	}
-	// Cache lookup: local authoritative replies above bypass the cache
-	// entirely (never looked up, never stored). A hit does not re-invoke
-	// the observer: the first (miss) query already did so before its reply
-	// was returned, so firewall sets/routes are already installed.
 	if reply, ok := s.cacheLookupNormalized(qname, qtype, qid, sc.replyBuf()); ok {
 		s.cacheHits.Add(1)
 		return sc.setReply(reply)
@@ -495,18 +438,11 @@ func (s *Server) handleParsedQueryBuf(req []byte, network string, sc *queryScrat
 		return sc.setReply(s.servFailInto(req, sc.replyBuf()))
 	}
 
-	// Parse answers once and share the result between the synchronous observer
-	// and the cache store. The observer still runs BEFORE the reply is returned
-	// to the client so nftables sets / host routes exist before the first data
-	// packet is sent; the cache store still happens after the observer.
 	rcode, ips, minTTL, extractErr := extractAnswerIPs(reply)
 	if s.observer != nil && extractErr == nil && len(ips) > 0 {
 		ttl := clampTTL(minTTL)
 		s.observer.OnResolve(qname, ruleIdx, dec, ips, ttl)
 	}
-	// Store successful replies carrying answers (min answer TTL, unclamped;
-	// SERVFAIL and no-answer replies are skipped). Stored after the observer so
-	// its pre-reply guarantee is unchanged.
 	s.maybeCacheParsedReply(qname, qtype, reply, rcode, ips, minTTL, extractErr)
 	return reply
 }
@@ -525,8 +461,6 @@ func (s *Server) localZoneReplyInto(req []byte, qname, suffix string, records ma
 		}
 		return reply
 	}
-	// BuildAnswer returns an empty NOERROR when the record family does not
-	// match the query QTYPE (NODATA).
 	reply, err := buildAnswerInto(req, addr, 60, dst)
 	if err != nil {
 		s.errCount.Add(1)

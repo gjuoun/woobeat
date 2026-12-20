@@ -631,7 +631,6 @@ func TestTransportDoTRedialsClosedConnection(t *testing.T) {
 				binary.BigEndian.PutUint16(lb[:], uint16(len(reply)))
 				_, _ = tc.Write(lb[:])
 				_, _ = tc.Write(reply)
-				// Return immediately: the peer closes this connection after one reply.
 			}(conn)
 		}
 	}()

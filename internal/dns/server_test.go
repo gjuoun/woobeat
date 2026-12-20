@@ -123,7 +123,7 @@ func testEngine(t *testing.T, tunnelUp, directUp string) (*config.Config, *rules
 	if err != nil {
 		t.Fatalf("ParseYAML: %v", err)
 	}
-	cfg.DNS.Listen.Port = 0 // ephemeral port for hermetic tests
+	cfg.DNS.Listen.Port = 0
 	eng, err := rules.Compile(cfg)
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
@@ -216,7 +216,6 @@ func TestSplitDNSCallbackBeforeReply(t *testing.T) {
 	var callbackDone atomic.Int64
 	var observedDec atomic.Int32
 	obs := IPObserverFunc(func(domain string, ruleIdx int, dec rules.Decision, ips []netip.Addr, ttl time.Duration) {
-		// Deliberate small delay proves the server blocks reply until callback finishes.
 		time.Sleep(15 * time.Millisecond)
 		if domain == "api.tunnel.example" && len(ips) == 1 && ips[0].String() == "10.191.0.99" && ttl == 30*time.Second {
 			observedDec.Store(int32(dec) + 1)
@@ -230,7 +229,6 @@ func TestSplitDNSCallbackBeforeReply(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// Concurrent queries under -race.
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
@@ -241,7 +239,6 @@ func TestSplitDNSCallbackBeforeReply(t *testing.T) {
 				t.Errorf("unexpected reply: %v %v", ips, rcode)
 				return
 			}
-			// Must ALREADY be >= 1 the instant the client receives the reply!
 			if callbackDone.Load() == 0 {
 				t.Errorf("client received DNS reply BEFORE observer callback completed!")
 			}
@@ -281,7 +278,6 @@ func TestServerLocalRecordsIPv6(t *testing.T) {
 		t.Fatalf("local alice.woobeat AAAA = (%v, %v), want fd00::5 NOERROR", ips, rcode)
 	}
 
-	// IPv6-only local record must yield NODATA (empty NOERROR) for A.
 	ips, rcode = sendUDPQueryType(t, srv.ListenAddr(), "alice.woobeat", dnsmessage.TypeA, 0x5102)
 	if rcode != dnsmessage.RCodeSuccess || len(ips) != 0 {
 		t.Fatalf("local alice.woobeat A = (%v, %v), want empty NOERROR", ips, rcode)
@@ -387,11 +383,6 @@ func TestServerObserverCarriesIPv6Answer(t *testing.T) {
 	}
 }
 
-// TestServerObserverRuleIdx verifies decideRoute's single MatchDomainRule
-// pass hands the observer the matched rule index: rule 0 (tunnel) and
-// rule 1 (direct) from testEngine's two-rule config, and -1 with the
-// fallback decision (Direct here: no default tunnel, direct upstream set)
-// for an unmatched domain.
 func TestServerObserverRuleIdx(t *testing.T) {
 	tunUp := startFakeUpstream(t, map[string]netip.Addr{
 		"api.tunnel.example": netip.MustParseAddr("10.191.0.10"),
@@ -433,8 +424,6 @@ func TestServerObserverRuleIdx(t *testing.T) {
 		if rcode != dnsmessage.RCodeSuccess || len(ips) != 1 {
 			t.Fatalf("%s = (%v, %v), want 1 answer NOERROR", w.domain, ips, rcode)
 		}
-		// Observer runs synchronously before the reply, so the call is
-		// already queued by the time sendUDPQuery returns.
 		select {
 		case call := <-calls:
 			if call.domain != w.domain || call.ruleIdx != w.ruleIdx || call.dec != w.dec {

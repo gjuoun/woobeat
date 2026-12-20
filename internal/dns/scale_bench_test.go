@@ -7,15 +7,6 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// In-memory scale microbenchmarks for DNS hot paths (M3-W1 lane S; perf §4.3).
-// dns_bench_test.go already covers the socket paths end to end
-// (BenchmarkDNSServerUDPCacheHit / ...LocalAuthoritative /
-// BenchmarkDNSAuthoritativeUDPHit over loopback UDP). These complements
-// measure the pure in-memory paths without any listener: ParseQuery and
-// ExtractAnswerIPs wire parsing, the split-DNS cache-hit lookup, and the
-// authoritative local-zone lookup. Servers are constructed as bare structs
-// (zero-value mutexes/atomics are valid; no sockets are opened).
-
 var benchDNSSink int
 
 func BenchmarkParseQuery(b *testing.B) {
@@ -51,9 +42,6 @@ func BenchmarkExtractAnswerIPs(b *testing.B) {
 	}
 }
 
-// BenchmarkSplitServerCacheHit measures the split-DNS fast path in memory:
-// ParseQuery + local-zone check (no suffix configured) + cacheLookupInto on a
-// warmed entry, via Server.tryFastQuery with a reused queryScratch.
 func BenchmarkSplitServerCacheHit(b *testing.B) {
 	srv := &Server{cache: make(map[cacheKey]*cacheEntry)}
 	reply := benchResponsePacket(b, 0x1234, "api.tunnel.example.", "10.191.0.77", 60)
@@ -74,10 +62,6 @@ func BenchmarkSplitServerCacheHit(b *testing.B) {
 	}
 }
 
-// BenchmarkAuthoritativeLocalLookup measures the authoritative server's
-// in-memory local-zone hit: ParseQuery + zone map lookup + answer build via
-// AuthoritativeServer.handleQueryBuf. No allowed-sources restriction and no
-// upstreams are configured, so a zone hit never touches the network.
 func BenchmarkAuthoritativeLocalLookup(b *testing.B) {
 	srv := &AuthoritativeServer{
 		suffix:  normalizeSuffix("woobeat"),
