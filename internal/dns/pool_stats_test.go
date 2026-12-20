@@ -26,18 +26,26 @@ type keepAliveUpstream struct {
 	queries int
 }
 
+func listenUDPTCP(t *testing.T) (net.PacketConn, net.Listener) {
+	t.Helper()
+	for range 10 {
+		udpConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen udp: %v", err)
+		}
+		tcpLn, err := net.Listen("tcp4", udpConn.LocalAddr().String())
+		if err == nil {
+			return udpConn, tcpLn
+		}
+		_ = udpConn.Close()
+	}
+	t.Fatalf("listen udp+tcp pair: addr taken on every attempt")
+	return nil, nil
+}
+
 func startKeepAliveUpstream(t *testing.T, ip netip.Addr) *keepAliveUpstream {
 	t.Helper()
-	udpConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen keepalive upstream udp: %v", err)
-	}
-	addr := udpConn.LocalAddr().String()
-	tcpLn, err := net.Listen("tcp4", addr)
-	if err != nil {
-		_ = udpConn.Close()
-		t.Fatalf("listen keepalive upstream tcp %s: %v", addr, err)
-	}
+	udpConn, tcpLn := listenUDPTCP(t)
 	u := &keepAliveUpstream{udp: udpConn, tcp: tcpLn, ip: ip}
 	go u.serveUDP()
 	go u.serveTCP()
