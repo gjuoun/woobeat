@@ -310,8 +310,8 @@ func TestDNSCacheEvictsExpiredFirst(t *testing.T) {
 	srv.cacheMu.Lock()
 	n := len(srv.cache)
 	srv.cacheMu.Unlock()
-	if n != half+1 {
-		t.Errorf("cache size after overflow = %d, want %d", n, half+1)
+	if n != maxCacheEntries {
+		t.Errorf("cache size after overflow = %d, want %d", n, maxCacheEntries)
 	}
 	if _, ok := srv.cacheLookup("old0.example", dnsmessage.TypeA, 0x0002); ok {
 		t.Errorf("expired old0.example still present")
@@ -444,5 +444,95 @@ func TestDNSCacheQTypeIsolation(t *testing.T) {
 	}
 	if st := srv.Stats(); st.CacheHits != 2 {
 		t.Errorf("CacheHits = %d, want 2", st.CacheHits)
+	}
+}
+
+func TestDNSCacheEvictionOrder(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1700000000, 0)}
+	srv := &Server{nowFn: clock.Now}
+	reply := []byte("0123456789abcdef")
+	keyFor := func(i int) cacheKey {
+		return cacheKey{qname: fmt.Sprintf("k-%d.example", i), qtype: dnsmessage.TypeA}
+	}
+	for i := 0; i < maxCacheEntries; i++ {
+		srv.cacheStoreKey(keyFor(i), reply, 3600)
+	}
+	if _, ok := srv.cacheLookup(keyFor(0).qname, keyFor(0).qtype, 1); !ok {
+		t.Fatalf("oldest entry lookup miss")
+	}
+	srv.cacheStoreKey(keyFor(maxCacheEntries), reply, 3600)
+	if _, ok := srv.cache[keyFor(0)]; !ok {
+		t.Fatalf("touched entry evicted")
+	}
+	if _, ok := srv.cache[keyFor(1)]; ok {
+		t.Fatalf("untouched least-recently-used entry retained")
+	}
+	if _, ok := srv.cache[keyFor(maxCacheEntries)]; !ok {
+		t.Fatalf("new entry missing")
+	}
+	if _, ok := srv.cacheLookup(keyFor(2).qname, keyFor(2).qtype, 1); !ok {
+		t.Fatalf("entry 2 lookup miss")
+	}
+	srv.cacheStoreKey(keyFor(maxCacheEntries+1), reply, 3600)
+	if _, ok := srv.cache[keyFor(2)]; !ok {
+		t.Fatalf("entry touched by hit evicted")
+	}
+	if _, ok := srv.cache[keyFor(3)]; ok {
+		t.Fatalf("entry 3 retained after hit refreshed entry 2")
+	}
+	updated := []byte("updated-payload!")
+	srv.cacheStoreKey(keyFor(4), updated, 3600)
+	srv.cacheStoreKey(keyFor(maxCacheEntries+2), reply, 3600)
+	if got := string(srv.cache[keyFor(4)].reply); got != string(updated) {
+		t.Fatalf("overwritten entry reply = %q", got)
+	}
+	if _, ok := srv.cache[keyFor(5)]; ok {
+		t.Fatalf("entry 5 retained after overwrite refreshed entry 4")
+	}
+	if n := len(srv.cache); n != maxCacheEntries {
+		t.Fatalf("cache size = %d, want %d", n, maxCacheEntries)
+	}
+}
+
+func TestDNSCacheEvictionExpiry(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1700000000, 0)}
+	srv := &Server{nowFn: clock.Now}
+	reply := []byte("0123456789abcdef")
+	keyFor := func(prefix string, i int) cacheKey {
+		return cacheKey{qname: fmt.Sprintf("%s-%d.example", prefix, i), qtype: dnsmessage.TypeA}
+	}
+	for i := 0; i < maxCacheEntries; i++ {
+		srv.cacheStoreKey(keyFor("exp", i), reply, 10)
+	}
+	clock.Advance(11 * time.Second)
+	if _, ok := srv.cacheLookup(keyFor("exp", 0).qname, keyFor("exp", 0).qtype, 1); ok {
+		t.Fatalf("expired entry served")
+	}
+	if _, ok := srv.cache[keyFor("exp", 0)]; ok {
+		t.Fatalf("expired entry not deleted on lookup")
+	}
+	if n := len(srv.cache); n != maxCacheEntries-1 {
+		t.Fatalf("cache size after expired lookup = %d, want %d", n, maxCacheEntries-1)
+	}
+	srv.cacheStoreKey(keyFor("new", 0), reply, 3600)
+	if n := len(srv.cache); n != maxCacheEntries {
+		t.Fatalf("cache size after store = %d, want %d", n, maxCacheEntries)
+	}
+	expiredBack := keyFor("exp", 1)
+	srv.cacheStoreKey(keyFor("new", 1), reply, 3600)
+	if _, ok := srv.cache[expiredBack]; ok {
+		t.Fatalf("expired back entry not cleaned on overflow")
+	}
+	if n := len(srv.cache); n != maxCacheEntries {
+		t.Fatalf("cache size after overflow = %d, want %d", n, maxCacheEntries)
+	}
+	if _, ok := srv.cacheLookup(keyFor("new", 0).qname, keyFor("new", 0).qtype, 1); !ok {
+		t.Fatalf("fresh entry lookup miss")
+	}
+	if _, ok := srv.cacheLookup(keyFor("exp", maxCacheEntries-1).qname, keyFor("exp", maxCacheEntries-1).qtype, 1); ok {
+		t.Fatalf("expired entry served")
+	}
+	if srv.cacheLRU == nil || srv.cacheLRU.Len() != len(srv.cache) {
+		t.Fatalf("lru length mismatch")
 	}
 }

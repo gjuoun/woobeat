@@ -25,11 +25,17 @@ type AuthoritativeOptions struct {
 }
 
 type AuthoritativeStats struct {
-	Hits      uint64
-	Forwarded uint64
-	NXDomain  uint64
-	Rejected  uint64
-	Errors    uint64
+	Hits                  uint64
+	Forwarded             uint64
+	NXDomain              uint64
+	Rejected              uint64
+	Errors                uint64
+	PoolGetHit            uint64
+	PoolGetMiss           uint64
+	PoolReuseRetry        uint64
+	PoolReuseRetryTimeout uint64
+	PoolPut               uint64
+	PoolPutOverflow       uint64
 }
 
 type AuthoritativeServer struct {
@@ -188,11 +194,17 @@ func (s *AuthoritativeServer) ListenAddr() string {
 
 func (s *AuthoritativeServer) Stats() AuthoritativeStats {
 	return AuthoritativeStats{
-		Hits:      s.hits.Load(),
-		Forwarded: s.forwarded.Load(),
-		NXDomain:  s.nxdomain.Load(),
-		Rejected:  s.rejected.Load(),
-		Errors:    s.errCount.Load(),
+		Hits:                  s.hits.Load(),
+		Forwarded:             s.forwarded.Load(),
+		NXDomain:              s.nxdomain.Load(),
+		Rejected:              s.rejected.Load(),
+		Errors:                s.errCount.Load(),
+		PoolGetHit:            s.plainPool.getHit.Load(),
+		PoolGetMiss:           s.plainPool.getMiss.Load(),
+		PoolReuseRetry:        s.plainPool.reuseRetry.Load(),
+		PoolReuseRetryTimeout: s.plainPool.reuseTimeout.Load(),
+		PoolPut:               s.plainPool.putCount.Load(),
+		PoolPutOverflow:       s.plainPool.putOverflow.Load(),
 	}
 }
 

@@ -1,0 +1,20 @@
+07:15:33 building candidate from /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t6-tcpmiss
+07:15:34 binaries: cand=0fcf59e21dd73dcb9d930a334c3e1012c6528044c85c9e1b44796a46e3f32eda base=8e4f44d6d7f580b708da4116a3bcfc3e7ba0e475e29682050a69d28071d07228
+07:15:44 cell udp-hit-r0 round 1 order: dns-base dns-cand aa-dns-base 
+07:16:31 cell udp-hit-r0 round 2 order: dns-cand aa-dns-base dns-base 
+07:17:18 cell udp-hit-r0 round 3 order: aa-dns-base dns-base dns-cand 
+07:18:08 cell udp-miss-r0 round 1 order: dns-base dns-cand aa-dns-base 
+07:18:57 cell udp-miss-r0 round 2 order: dns-cand aa-dns-base dns-base 
+07:19:48 cell udp-miss-r0 round 3 order: aa-dns-base dns-base dns-cand 
+07:20:36 cell tcp-hit-r0 round 1 order: dns-base dns-cand aa-dns-base 
+07:21:31 cell tcp-hit-r0 round 2 order: dns-cand aa-dns-base dns-base 
+07:22:19 cell tcp-hit-r0 round 3 order: aa-dns-base dns-base dns-cand 
+07:23:06 cell tcp-miss-r0 round 1 order: dns-base dns-cand aa-dns-base 
+07:23:52 cell tcp-miss-r0 round 2 order: dns-cand aa-dns-base dns-base 
+07:24:39 cell tcp-miss-r0 round 3 order: aa-dns-base dns-base dns-cand 
+07:25:26 summarizing -> /Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t6-tcpmiss/experiments/perf-race-2026-12-16/L4-dns/20261220T071532Z-Juns-MacBook-Pro-2/summary.json
+summarize: overall=INCONCLUSIVE gates=12 cells=0 pprof_files=0
+07:25:27 done: run_dir=/Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t6-tcpmiss/experiments/perf-race-2026-12-16/L4-dns/20261220T071532Z-Juns-MacBook-Pro-2 verdict_rc=1
+=== cleanup (rc=1) ===
+CLEANUP=ok container removed
+loadavg_post={ 7.02 7.26 6.61 }

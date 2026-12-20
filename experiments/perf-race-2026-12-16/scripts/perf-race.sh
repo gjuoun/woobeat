@@ -28,6 +28,8 @@
 #   --dns-saturate       add <proto>-miss-r<N>-sat saturation cells (default off)
 #   --dns-workers N      dnsload client workers (default 1)
 #   --dns-tcp-keepalive  reuse client TCP connections where supported (default off)
+#   --dns-stub-single    DNS stub answers one TCP query per connection (default off)
+#   --dns-stub-restart   restart the DNS stub before each leg (default off)
 #   --peers 1,10,100     server-coord peer counts
 #   --native-fwmark HEX  fwmark applied to the native kernel leg (default 0x51820)
 #   --pprof              enable pprof+stats attribution capture (default off; never gate evidence)
@@ -51,6 +53,7 @@ LANE="" SUITE="" REPO="" BASE_DIR="" BASE_BIN="" BASE_ROLE="" EVIDENCE_ROOT="$EV
 MTUS="1420,8920" STREAMS="p1,p4" RULES="0,10,100" LEGS_ARG=""
 UDP_SIZES="" UDP_RATE_M=500 CACHE_MODES="on" PROTOS="udp,tcp" PEERS="1,10,100"
 DNS_QPS=${DNS_QPS:-1500} DNS_SATURATE=0 DNS_WORKERS=1 DNS_TCP_KEEPALIVE=0
+DNS_STUB_SINGLE=0 DNS_STUB_RESTART=0
 NATIVE_FWMARK=0x51820 CHECK_ENV=0
 
 IMG=ubuntu:24.04
@@ -92,6 +95,8 @@ while [ $# -gt 0 ]; do
     --dns-saturate) DNS_SATURATE=1; shift ;;
     --dns-workers) DNS_WORKERS=$2; shift 2 ;;
     --dns-tcp-keepalive) DNS_TCP_KEEPALIVE=1; shift ;;
+    --dns-stub-single) DNS_STUB_SINGLE=1; shift ;;
+    --dns-stub-restart) DNS_STUB_RESTART=1; shift ;;
     --peers) PEERS=$2; shift 2 ;;
     --native-fwmark) NATIVE_FWMARK=$2; shift 2 ;;
     --pprof) PPROF_ENABLED=1; shift ;;
@@ -266,6 +271,8 @@ HOST_LOAD_PRE=$(loadavg)
   echo "dns_saturate=$DNS_SATURATE"
   echo "dns_workers=$DNS_WORKERS"
   echo "dns_tcp_keepalive=$DNS_TCP_KEEPALIVE"
+  echo "dns_stub_single=$DNS_STUB_SINGLE"
+  echo "dns_stub_restart=$DNS_STUB_RESTART"
   echo "iperf_runs=$IPERF_RUNS"
   echo "iperf_secs=$IPERF_SECS"
   echo "warmup_s=$WARMUP_SECS"

@@ -1,0 +1,1874 @@
+{
+  "run_id": "20261220T062425Z-Juns-MacBook-Pro-2",
+  "lane": "L4",
+  "suite": "dns",
+  "env": {
+    "run_id": "20261220T062425Z-Juns-MacBook-Pro-2",
+    "lane": "L4",
+    "suite": "dns",
+    "started": "2026-12-20T06:24:25Z",
+    "host": "Darwin Juns-MacBook-Pro-2.local 25.5.0 Darwin Kernel Version 25.5.0: Tue Jun  9 22:28:24 PDT 2026; root:xnu-12377.121.10~1/RELEASE_ARM64_T6020 arm64",
+    "host_cpu": "Apple M2 Pro",
+    "host_nproc": "10",
+    "go": "go version go1.27.1 darwin/arm64",
+    "docker_client": "29.8.2",
+    "docker_server": "29.8.2",
+    "image": "ubuntu:24.04",
+    "image_digest": "ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391",
+    "loadavg_pre": "{ 1.50 2.60 3.03 }",
+    "repo": "/Users/junguo/.layerfs/home/sandbox/host/workspaces/m5-t6-tcpmiss",
+    "cand_sha": "unrecorded",
+    "base_dir": "/tmp/jun/m5-t1-grid/base-pre-m4",
+    "base_sha": "unrecorded",
+    "base_mode": "explicit-dir",
+    "native_fwmark": "0x51820",
+    "mtus": "1420,8920",
+    "streams": "p1,p4",
+    "reverse_cells": "0",
+    "udp_jumbo": "0",
+    "pprof": "0",
+    "pprof_addr": "127.0.0.1:6060",
+    "pprof_secs": "10",
+    "rules": "0,10,100",
+    "dns_qps": "1500",
+    "dns_saturate": "0",
+    "dns_workers": "1",
+    "dns_tcp_keepalive": "1",
+    "dns_stub_single": "0",
+    "dns_stub_restart": "0",
+    "iperf_runs": "3",
+    "iperf_secs": "10",
+    "warmup_s": "5",
+    "cooldown_s": "2",
+    "ping_count": "200",
+    "PHYSICAL-NIC": "blocked",
+    "PACKET-64K": "blocked",
+    "DARWIN-REAL-UTUN": "blocked",
+    "SLAB-RX": "blocked",
+    "DNS-COUNTERPART": "undefined",
+    "container_kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+    "clk_tck": "100",
+    "nproc_container": "10",
+    "iperf3": "iperf 3.16 (cJSON 1.7.15)",
+    "wg": "wireguard-tools v1.0.20210914 - https://git.zx2c4.com/wireguard-tools/",
+    "ip": "ip utility, iproute2-6.1.0, libbpf 1.3.0",
+    "nft": "nftables v1.0.9 (Old Doc Yak #3)",
+    "cpu_scope.self_cgroup": "0::/",
+    "cpu_scope.cpu_stat_exists": "yes",
+    "cpu_scope.cgroup_mode": "cgroup2fs",
+    "leftovers_pre": "clean"
+  },
+  "cells": {},
+  "dns_cells": {
+    "tcp-hit-r0": {
+      "aa-dns-base": {
+        "r1": {
+          "sent": 14978,
+          "answered": 14978,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1497.8,
+          "p50_ms": 0.059,
+          "p95_ms": 0.173,
+          "p99_ms": 0.3,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14983,
+          "answered": 14983,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.3,
+          "p50_ms": 0.06,
+          "p95_ms": 0.18,
+          "p99_ms": 0.309,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 15000,
+          "answered": 15000,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1500.0,
+          "p50_ms": 0.06,
+          "p95_ms": 0.177,
+          "p99_ms": 0.305,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "sent": 14997,
+          "answered": 14997,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.7,
+          "p50_ms": 0.059,
+          "p95_ms": 0.174,
+          "p99_ms": 0.29,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14996,
+          "answered": 14996,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.6,
+          "p50_ms": 0.057,
+          "p95_ms": 0.172,
+          "p99_ms": 0.285,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14993,
+          "answered": 14993,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.3,
+          "p50_ms": 0.06,
+          "p95_ms": 0.174,
+          "p99_ms": 0.287,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "sent": 14998,
+          "answered": 14998,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.8,
+          "p50_ms": 0.059,
+          "p95_ms": 0.174,
+          "p99_ms": 0.295,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14999,
+          "answered": 14999,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.9,
+          "p50_ms": 0.059,
+          "p95_ms": 0.171,
+          "p99_ms": 0.298,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14982,
+          "answered": 14982,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.2,
+          "p50_ms": 0.058,
+          "p95_ms": 0.175,
+          "p99_ms": 0.293,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      }
+    },
+    "tcp-hit-r10": {
+      "aa-dns-base": {
+        "r1": {
+          "sent": 15000,
+          "answered": 15000,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1500.0,
+          "p50_ms": 0.056,
+          "p95_ms": 0.171,
+          "p99_ms": 0.282,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14982,
+          "answered": 14982,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.2,
+          "p50_ms": 0.058,
+          "p95_ms": 0.167,
+          "p99_ms": 0.288,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14992,
+          "answered": 14992,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.2,
+          "p50_ms": 0.058,
+          "p95_ms": 0.176,
+          "p99_ms": 0.299,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "sent": 14977,
+          "answered": 14977,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1497.7,
+          "p50_ms": 0.058,
+          "p95_ms": 0.178,
+          "p99_ms": 0.301,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14984,
+          "answered": 14984,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.4,
+          "p50_ms": 0.057,
+          "p95_ms": 0.174,
+          "p99_ms": 0.304,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14973,
+          "answered": 14973,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1497.3,
+          "p50_ms": 0.059,
+          "p95_ms": 0.176,
+          "p99_ms": 0.311,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "sent": 14998,
+          "answered": 14998,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.8,
+          "p50_ms": 0.059,
+          "p95_ms": 0.174,
+          "p99_ms": 0.291,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14966,
+          "answered": 14966,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1496.6,
+          "p50_ms": 0.058,
+          "p95_ms": 0.172,
+          "p99_ms": 0.275,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 15000,
+          "answered": 15000,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1500.0,
+          "p50_ms": 0.061,
+          "p95_ms": 0.173,
+          "p99_ms": 0.286,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      }
+    },
+    "tcp-hit-r100": {
+      "aa-dns-base": {
+        "r1": {
+          "sent": 14997,
+          "answered": 14997,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.7,
+          "p50_ms": 0.059,
+          "p95_ms": 0.179,
+          "p99_ms": 0.29,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14988,
+          "answered": 14988,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.8,
+          "p50_ms": 0.06,
+          "p95_ms": 0.17,
+          "p99_ms": 0.288,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14969,
+          "answered": 14969,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1496.9,
+          "p50_ms": 0.057,
+          "p95_ms": 0.175,
+          "p99_ms": 0.3,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "sent": 14998,
+          "answered": 14998,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.8,
+          "p50_ms": 0.055,
+          "p95_ms": 0.173,
+          "p99_ms": 0.289,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14990,
+          "answered": 14990,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.0,
+          "p50_ms": 0.059,
+          "p95_ms": 0.173,
+          "p99_ms": 0.28,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14993,
+          "answered": 14993,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.3,
+          "p50_ms": 0.059,
+          "p95_ms": 0.168,
+          "p99_ms": 0.279,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "sent": 14984,
+          "answered": 14984,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.4,
+          "p50_ms": 0.06,
+          "p95_ms": 0.177,
+          "p99_ms": 0.3,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14992,
+          "answered": 14992,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.2,
+          "p50_ms": 0.055,
+          "p95_ms": 0.176,
+          "p99_ms": 0.295,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14974,
+          "answered": 14974,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1497.4,
+          "p50_ms": 0.059,
+          "p95_ms": 0.17,
+          "p99_ms": 0.279,
+          "mode": "on",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      }
+    },
+    "tcp-miss-r0": {
+      "aa-dns-base": {
+        "r1": {
+          "sent": 14995,
+          "answered": 14995,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.5,
+          "p50_ms": 0.216,
+          "p95_ms": 0.387,
+          "p99_ms": 0.648,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14999,
+          "answered": 14999,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.9,
+          "p50_ms": 0.228,
+          "p95_ms": 0.393,
+          "p99_ms": 0.652,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14998,
+          "answered": 14998,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.8,
+          "p50_ms": 0.214,
+          "p95_ms": 0.396,
+          "p99_ms": 0.727,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "sent": 14990,
+          "answered": 14990,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.0,
+          "p50_ms": 0.215,
+          "p95_ms": 0.403,
+          "p99_ms": 0.704,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14999,
+          "answered": 14999,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.9,
+          "p50_ms": 0.222,
+          "p95_ms": 0.387,
+          "p99_ms": 0.677,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 15000,
+          "answered": 15000,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1500.0,
+          "p50_ms": 0.213,
+          "p95_ms": 0.393,
+          "p99_ms": 0.758,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "sent": 14986,
+          "answered": 14986,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.6,
+          "p50_ms": 0.11,
+          "p95_ms": 0.311,
+          "p99_ms": 0.601,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14986,
+          "answered": 14986,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1498.6,
+          "p50_ms": 0.117,
+          "p95_ms": 0.312,
+          "p99_ms": 0.502,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14977,
+          "answered": 14977,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1497.7,
+          "p50_ms": 0.102,
+          "p95_ms": 0.318,
+          "p99_ms": 0.767,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      }
+    },
+    "tcp-miss-r10": {
+      "aa-dns-base": {
+        "r1": {
+          "sent": 14996,
+          "answered": 14996,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.6,
+          "p50_ms": 0.215,
+          "p95_ms": 0.457,
+          "p99_ms": 1.498,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14996,
+          "answered": 14996,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.6,
+          "p50_ms": 0.25,
+          "p95_ms": 0.363,
+          "p99_ms": 1.485,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14992,
+          "answered": 14992,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.2,
+          "p50_ms": 0.242,
+          "p95_ms": 0.364,
+          "p99_ms": 1.43,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "sent": 14998,
+          "answered": 14998,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.8,
+          "p50_ms": 0.241,
+          "p95_ms": 0.421,
+          "p99_ms": 1.443,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 14977,
+          "answered": 14977,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1497.7,
+          "p50_ms": 0.249,
+          "p95_ms": 0.379,
+          "p99_ms": 1.373,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14997,
+          "answered": 14997,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.7,
+          "p50_ms": 0.253,
+          "p95_ms": 0.456,
+          "p99_ms": 1.527,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "sent": 14999,
+          "answered": 14999,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.9,
+          "p50_ms": 0.194,
+          "p95_ms": 0.423,
+          "p99_ms": 1.852,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 15000,
+          "answered": 15000,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1500.0,
+          "p50_ms": 0.21,
+          "p95_ms": 0.38,
+          "p99_ms": 1.732,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 14994,
+          "answered": 14994,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1499.4,
+          "p50_ms": 0.215,
+          "p95_ms": 0.383,
+          "p99_ms": 1.817,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      }
+    },
+    "tcp-miss-r100": {
+      "aa-dns-base": {
+        "r1": {
+          "sent": 12409,
+          "answered": 12409,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1240.9,
+          "p50_ms": 0.263,
+          "p95_ms": 2.057,
+          "p99_ms": 9.343,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 12055,
+          "answered": 12055,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1205.5,
+          "p50_ms": 0.26,
+          "p95_ms": 2.172,
+          "p99_ms": 9.573,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 12437,
+          "answered": 12437,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1243.7,
+          "p50_ms": 0.251,
+          "p95_ms": 1.713,
+          "p99_ms": 11.28,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "sent": 12015,
+          "answered": 12015,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1201.5,
+          "p50_ms": 0.23,
+          "p95_ms": 2.83,
+          "p99_ms": 11.177,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 13271,
+          "answered": 13271,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1327.1,
+          "p50_ms": 0.251,
+          "p95_ms": 1.691,
+          "p99_ms": 9.28,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 12459,
+          "answered": 12459,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1245.9,
+          "p50_ms": 0.237,
+          "p95_ms": 2.063,
+          "p99_ms": 10.532,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "sent": 13247,
+          "answered": 13247,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1324.7,
+          "p50_ms": 0.168,
+          "p95_ms": 2.054,
+          "p99_ms": 10.515,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r2": {
+          "sent": 13520,
+          "answered": 13520,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1352.0,
+          "p50_ms": 0.168,
+          "p95_ms": 1.943,
+          "p99_ms": 10.713,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        },
+        "r3": {
+          "sent": 13079,
+          "answered": 13079,
+          "errors": 0,
+          "timeouts": 0,
+          "qps": 1307.9,
+          "p50_ms": 0.171,
+          "p95_ms": 1.946,
+          "p99_ms": 11.699,
+          "mode": "off",
+          "proto": "tcp",
+          "workers": 1,
+          "saturate": false,
+          "offered_qps": 1500.0,
+          "tcp_keepalive": true
+        }
+      }
+    }
+  },
+  "dns_sources": {
+    "tcp-hit-r0": {
+      "aa-dns-base": {
+        "r1": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      }
+    },
+    "tcp-hit-r10": {
+      "aa-dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      }
+    },
+    "tcp-hit-r100": {
+      "aa-dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 2,
+              "tcp": 1,
+              "udp": 1
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 1,
+              "tcp": 1,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      }
+    },
+    "tcp-miss-r0": {
+      "aa-dns-base": {
+        "r1": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14995,
+              "tcp": 14995,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14999,
+              "tcp": 14999,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14998,
+              "tcp": 14998,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14990,
+              "tcp": 14990,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14999,
+              "tcp": 14999,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 15000,
+              "tcp": 15000,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14986,
+              "tcp": 14986,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14986,
+              "tcp": 14986,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "192.168.99.1": {
+              "queries": 14977,
+              "tcp": 14977,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      }
+    },
+    "tcp-miss-r10": {
+      "aa-dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14996,
+              "tcp": 14996,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14996,
+              "tcp": 14996,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14992,
+              "tcp": 14992,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14998,
+              "tcp": 14998,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14977,
+              "tcp": 14977,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14997,
+              "tcp": 14997,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14999,
+              "tcp": 14999,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 15000,
+              "tcp": 15000,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 14994,
+              "tcp": 14994,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      }
+    },
+    "tcp-miss-r100": {
+      "aa-dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 12409,
+              "tcp": 12409,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 12055,
+              "tcp": 12055,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 12437,
+              "tcp": 12437,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-base": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 12015,
+              "tcp": 12015,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 13271,
+              "tcp": 13271,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 12459,
+              "tcp": 12459,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      },
+      "dns-cand": {
+        "r1": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 13247,
+              "tcp": 13247,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r2": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 13520,
+              "tcp": 13520,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        },
+        "r3": {
+          "by_src": {
+            "10.191.0.2": {
+              "queries": 13079,
+              "tcp": 13079,
+              "udp": 0
+            }
+          },
+          "tcp_connections": 1
+        }
+      }
+    }
+  },
+  "nft_counts": {},
+  "gates": [
+    {
+      "gate": "G-AA[tcp-hit-r0]",
+      "verdict": "INFO",
+      "detail": {
+        "floor_pct": 1.0,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-QPS[tcp-hit-r0]",
+      "verdict": "CAPPED",
+      "detail": {
+        "median_delta_pct": 0.01,
+        "floor_pct": 1.0,
+        "p95_regress_pct": 0.0,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "L4-LATENCY[tcp-hit-r0]",
+      "verdict": "CAPPED",
+      "detail": {
+        "p50_regress_pct": 0.0,
+        "p95_regress_pct": 0.0,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "G-AA[tcp-hit-r10]",
+      "verdict": "INFO",
+      "detail": {
+        "floor_pct": 1.0,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-QPS[tcp-hit-r10]",
+      "verdict": "CAPPED",
+      "detail": {
+        "median_delta_pct": 0.14,
+        "floor_pct": 1.0,
+        "p95_regress_pct": -1.7,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "L4-LATENCY[tcp-hit-r10]",
+      "verdict": "CAPPED",
+      "detail": {
+        "p50_regress_pct": 1.75,
+        "p95_regress_pct": -1.7,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "G-AA[tcp-hit-r100]",
+      "verdict": "INFO",
+      "detail": {
+        "floor_pct": 1.0,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-QPS[tcp-hit-r100]",
+      "verdict": "CAPPED",
+      "detail": {
+        "median_delta_pct": -0.09,
+        "floor_pct": 1.0,
+        "p95_regress_pct": 1.73,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "L4-LATENCY[tcp-hit-r100]",
+      "verdict": "CAPPED",
+      "detail": {
+        "p50_regress_pct": 0.0,
+        "p95_regress_pct": 1.73,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "G-AA[tcp-miss-r0]",
+      "verdict": "INFO",
+      "detail": {
+        "floor_pct": 1.0,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-QPS[tcp-miss-r0]",
+      "verdict": "CAPPED",
+      "detail": {
+        "median_delta_pct": -0.09,
+        "floor_pct": 1.0,
+        "p95_regress_pct": -19.38,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "L4-LATENCY[tcp-miss-r0]",
+      "verdict": "PASS",
+      "detail": {
+        "p50_regress_pct": -48.84,
+        "p95_regress_pct": -19.38,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "G-AA[tcp-miss-r10]",
+      "verdict": "INFO",
+      "detail": {
+        "floor_pct": 1.0,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-QPS[tcp-miss-r10]",
+      "verdict": "CAPPED",
+      "detail": {
+        "median_delta_pct": 0.01,
+        "floor_pct": 1.0,
+        "p95_regress_pct": 0.26,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load",
+        "note": "INCONCLUSIVE (not saturated)"
+      }
+    },
+    {
+      "gate": "L4-LATENCY[tcp-miss-r10]",
+      "verdict": "PASS",
+      "detail": {
+        "p50_regress_pct": -15.66,
+        "p95_regress_pct": 0.26,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": true,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "G-AA[tcp-miss-r100]",
+      "verdict": "INFO",
+      "detail": {
+        "floor_pct": 3.28,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-QPS[tcp-miss-r100]",
+      "verdict": "INCONCLUSIVE",
+      "detail": {
+        "median_delta_pct": 4.98,
+        "floor_pct": 3.28,
+        "p95_regress_pct": -5.67,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": false,
+        "aa_mode": "offered-load"
+      }
+    },
+    {
+      "gate": "L4-LATENCY[tcp-miss-r100]",
+      "verdict": "PASS",
+      "detail": {
+        "p50_regress_pct": -27.85,
+        "p95_regress_pct": -5.67,
+        "offered_qps": {
+          "dns-base": 1500.0,
+          "dns-cand": 1500.0
+        },
+        "capped": false,
+        "aa_mode": "offered-load"
+      }
+    }
+  ],
+  "overall": "INCONCLUSIVE",
+  "ref_473": {
+    "value_mib_s": 473.27,
+    "status": "REFERENCE_ONLY",
+    "note": "1.5x round-2 1420 baseline; never a gate. Same-round native below it marks CEILING_LIMITED."
+  },
+  "diagnostic": false,
+  "gate_mode": "product-gate",
+  "diagnostic_note": null,
+  "diagnostic_cells": [],
+  "pprof": {
+    "enabled": false,
+    "addr": "127.0.0.1:6060",
+    "dir": "pprof",
+    "files": []
+  },
+  "stats_counters": {},
+  "attribution": [],
+  "native_fwmark": "0x51820",
+  "fwmark_evidence_files": [
+    "fwmark-tcp-hit-r0-aa-dns-base-r1.txt",
+    "fwmark-tcp-hit-r0-aa-dns-base-r2.txt",
+    "fwmark-tcp-hit-r0-aa-dns-base-r3.txt",
+    "fwmark-tcp-hit-r0-dns-base-r1.txt",
+    "fwmark-tcp-hit-r0-dns-base-r2.txt",
+    "fwmark-tcp-hit-r0-dns-base-r3.txt",
+    "fwmark-tcp-hit-r0-dns-cand-r1.txt",
+    "fwmark-tcp-hit-r0-dns-cand-r2.txt",
+    "fwmark-tcp-hit-r0-dns-cand-r3.txt",
+    "fwmark-tcp-hit-r10-aa-dns-base-r1.txt",
+    "fwmark-tcp-hit-r10-aa-dns-base-r2.txt",
+    "fwmark-tcp-hit-r10-aa-dns-base-r3.txt",
+    "fwmark-tcp-hit-r10-dns-base-r1.txt",
+    "fwmark-tcp-hit-r10-dns-base-r2.txt",
+    "fwmark-tcp-hit-r10-dns-base-r3.txt",
+    "fwmark-tcp-hit-r10-dns-cand-r1.txt",
+    "fwmark-tcp-hit-r10-dns-cand-r2.txt",
+    "fwmark-tcp-hit-r10-dns-cand-r3.txt",
+    "fwmark-tcp-hit-r100-aa-dns-base-r1.txt",
+    "fwmark-tcp-hit-r100-aa-dns-base-r2.txt",
+    "fwmark-tcp-hit-r100-aa-dns-base-r3.txt",
+    "fwmark-tcp-hit-r100-dns-base-r1.txt",
+    "fwmark-tcp-hit-r100-dns-base-r2.txt",
+    "fwmark-tcp-hit-r100-dns-base-r3.txt",
+    "fwmark-tcp-hit-r100-dns-cand-r1.txt",
+    "fwmark-tcp-hit-r100-dns-cand-r2.txt",
+    "fwmark-tcp-hit-r100-dns-cand-r3.txt",
+    "fwmark-tcp-miss-r0-aa-dns-base-r1.txt",
+    "fwmark-tcp-miss-r0-aa-dns-base-r2.txt",
+    "fwmark-tcp-miss-r0-aa-dns-base-r3.txt",
+    "fwmark-tcp-miss-r0-dns-base-r1.txt",
+    "fwmark-tcp-miss-r0-dns-base-r2.txt",
+    "fwmark-tcp-miss-r0-dns-base-r3.txt",
+    "fwmark-tcp-miss-r0-dns-cand-r1.txt",
+    "fwmark-tcp-miss-r0-dns-cand-r2.txt",
+    "fwmark-tcp-miss-r0-dns-cand-r3.txt",
+    "fwmark-tcp-miss-r10-aa-dns-base-r1.txt",
+    "fwmark-tcp-miss-r10-aa-dns-base-r2.txt",
+    "fwmark-tcp-miss-r10-aa-dns-base-r3.txt",
+    "fwmark-tcp-miss-r10-dns-base-r1.txt",
+    "fwmark-tcp-miss-r10-dns-base-r2.txt",
+    "fwmark-tcp-miss-r10-dns-base-r3.txt",
+    "fwmark-tcp-miss-r10-dns-cand-r1.txt",
+    "fwmark-tcp-miss-r10-dns-cand-r2.txt",
+    "fwmark-tcp-miss-r10-dns-cand-r3.txt",
+    "fwmark-tcp-miss-r100-aa-dns-base-r1.txt",
+    "fwmark-tcp-miss-r100-aa-dns-base-r2.txt",
+    "fwmark-tcp-miss-r100-aa-dns-base-r3.txt",
+    "fwmark-tcp-miss-r100-dns-base-r1.txt",
+    "fwmark-tcp-miss-r100-dns-base-r2.txt",
+    "fwmark-tcp-miss-r100-dns-base-r3.txt",
+    "fwmark-tcp-miss-r100-dns-cand-r1.txt",
+    "fwmark-tcp-miss-r100-dns-cand-r2.txt",
+    "fwmark-tcp-miss-r100-dns-cand-r3.txt"
+  ]
+}

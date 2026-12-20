@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"container/list"
 	"encoding/binary"
 	"net/netip"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+type cacheList = list.List
+
 const maxCacheEntries = 4096
 
 type cacheKey struct {
@@ -18,9 +21,11 @@ type cacheKey struct {
 }
 
 type cacheEntry struct {
+	key       cacheKey
 	reply     []byte
 	expiresAt time.Time
 	lastUsed  atomic.Uint64
+	elem      *list.Element
 }
 
 func (s *Server) serverNow() time.Time {
@@ -64,17 +69,32 @@ func (s *Server) cacheLookupKey(key cacheKey, id uint16, dst []byte) ([]byte, bo
 		s.cacheMu.RUnlock()
 		return nil, false
 	}
-	now := s.serverNow()
-	if !now.Before(entry.expiresAt) {
+	if !s.serverNow().Before(entry.expiresAt) {
 		s.cacheMu.RUnlock()
-		s.cacheMu.Lock()
-		if cur, ok := s.cache[key]; ok && !s.serverNow().Before(cur.expiresAt) {
-			delete(s.cache, key)
-		}
-		s.cacheMu.Unlock()
+		s.cacheDropExpired(key)
 		return nil, false
 	}
 	entry.lastUsed.Store(s.cacheSeq.Add(1))
+	reply := copyCacheReply(entry, id, dst)
+	s.cacheMu.RUnlock()
+	s.cacheTouch(entry)
+	return reply, true
+}
+
+func (s *Server) cacheDropExpired(key cacheKey) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	cur, ok := s.cache[key]
+	if !ok || s.serverNow().Before(cur.expiresAt) {
+		return
+	}
+	delete(s.cache, key)
+	if cur.elem != nil && s.cacheLRU != nil {
+		s.cacheLRU.Remove(cur.elem)
+	}
+}
+
+func copyCacheReply(entry *cacheEntry, id uint16, dst []byte) []byte {
 	var reply []byte
 	if dst != nil && cap(dst) >= len(entry.reply) {
 		reply = dst[:len(entry.reply)]
@@ -85,8 +105,16 @@ func (s *Server) cacheLookupKey(key cacheKey, id uint16, dst []byte) ([]byte, bo
 	if len(reply) >= 2 {
 		binary.BigEndian.PutUint16(reply[:2], id)
 	}
-	s.cacheMu.RUnlock()
-	return reply, true
+	return reply
+}
+
+func (s *Server) cacheTouch(entry *cacheEntry) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	if s.cacheLRU == nil || entry.elem == nil || s.cacheLRU.Front() == entry.elem {
+		return
+	}
+	s.cacheLRU.MoveToFront(entry.elem)
 }
 
 func (s *Server) cacheStoreReply(qname string, qtype dnsmessage.Type, reply []byte, ttlSec uint32) {
@@ -105,7 +133,7 @@ func (s *Server) cacheStoreKey(key cacheKey, reply []byte, ttlSec uint32) {
 	copy(stored, reply)
 	now := s.serverNow()
 	expiresAt := now.Add(time.Duration(ttlSec) * time.Second)
-	entry := &cacheEntry{reply: stored, expiresAt: expiresAt}
+	entry := &cacheEntry{key: key, reply: stored, expiresAt: expiresAt}
 	entry.lastUsed.Store(s.cacheSeq.Add(1))
 
 	s.cacheMu.Lock()
@@ -113,41 +141,29 @@ func (s *Server) cacheStoreKey(key cacheKey, reply []byte, ttlSec uint32) {
 	if s.cache == nil {
 		s.cache = make(map[cacheKey]*cacheEntry)
 	}
-	if _, exists := s.cache[key]; exists {
+	if s.cacheLRU == nil {
+		s.cacheLRU = list.New()
+	}
+	if existing, exists := s.cache[key]; exists {
+		if existing.elem != nil {
+			s.cacheLRU.Remove(existing.elem)
+		}
 		s.cache[key] = entry
+		entry.elem = s.cacheLRU.PushFront(entry)
 		return
 	}
-	if len(s.cache) >= maxCacheEntries {
-		s.evictCacheLocked(now)
+	for len(s.cache) >= maxCacheEntries {
+		back := s.cacheLRU.Back()
+		if back == nil {
+			break
+		}
+		s.cacheLRU.Remove(back)
+		if evicted, ok := back.Value.(*cacheEntry); ok {
+			delete(s.cache, evicted.key)
+		}
 	}
 	s.cache[key] = entry
-}
-
-func (s *Server) evictCacheLocked(now time.Time) {
-	for k, e := range s.cache {
-		if !now.Before(e.expiresAt) {
-			delete(s.cache, k)
-		}
-	}
-	if len(s.cache) < maxCacheEntries {
-		return
-	}
-	var (
-		victim cacheKey
-		minSeq uint64
-		found  bool
-	)
-	for k, e := range s.cache {
-		seq := e.lastUsed.Load()
-		if !found || seq < minSeq {
-			found = true
-			minSeq = seq
-			victim = k
-		}
-	}
-	if found {
-		delete(s.cache, victim)
-	}
+	entry.elem = s.cacheLRU.PushFront(entry)
 }
 
 func (s *Server) maybeCacheReply(qname string, qtype dnsmessage.Type, reply []byte) {
