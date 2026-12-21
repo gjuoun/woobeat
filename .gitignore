@@ -12,4 +12,10 @@ configs/*.yml
 
 # multi-process lock created while a local perf-race bench run is active
 experiments/perf-race-2026-12-16/.perf-race.lock
-node_modules/
+
+# local client test workspace (untracked)
+/client-test/
+/server-test/
+
+# nexus tutorial test kit (untracked): binaries, real configs with secrets, script
+/nexus-test/

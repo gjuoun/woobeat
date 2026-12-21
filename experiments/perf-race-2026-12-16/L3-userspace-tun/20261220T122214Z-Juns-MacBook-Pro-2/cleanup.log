@@ -1,5 +1,0 @@
-=== cleanup (rc=0) ===
-netem_cleanup=none
-netem_final_qdisc=qdisc noqueue 0: root refcnt 2  
-CLEANUP=ok container removed
-loadavg_post={ 7.18 8.19 8.24 }
