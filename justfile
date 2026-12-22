@@ -19,10 +19,14 @@ vet:
     GOOS=darwin GOARCH=amd64 go vet ./...
     GOOS=windows GOARCH=amd64 go vet ./...
 
-# Format Go sources under cmd/, internal/ and experiments/
+# Format Go sources under cmd/ and internal/
 fmt:
-    golangci-lint fmt cmd internal experiments
+    golangci-lint fmt cmd internal
 
 # Lint with golangci-lint (must be installed; see .golangci.yml)
 lint:
     golangci-lint run
+
+# Build static release binaries into dist/
+dist:
+    bash scripts/build-release.sh
