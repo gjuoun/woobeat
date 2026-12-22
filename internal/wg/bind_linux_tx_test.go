@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 )
@@ -123,7 +124,11 @@ func TestUDPGSOEnvDisablesTXOffloadAndSends(t *testing.T) {
 			if err := cli.Send([][]byte{p1, p2}, ep); err != nil {
 				t.Fatalf("Send with WOOBEAT_UDP_GSO=0: %v", err)
 			}
-			if got := <-gotCh; got != 2 {
+			got, ok := recvWithin(gotCh, 5*time.Second)
+			if !ok {
+				t.Fatal("server receive timed out after 5s")
+			}
+			if got != 2 {
 				t.Fatalf("server received %d, want 2", got)
 			}
 		})

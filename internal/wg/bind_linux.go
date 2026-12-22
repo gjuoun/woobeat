@@ -327,14 +327,18 @@ func (b *linuxBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 again:
 	port := int(uport)
 	var v4conn, v6conn *net.UDPConn
+	var v4port, v6port int
 	var err error
 
-	v4conn, port, err = b.listenNet("udp4", port, groEnabled)
+	v4conn, v4port, err = b.listenNet("udp4", port, groEnabled)
 	if err != nil && !errors.Is(err, syscall.EAFNOSUPPORT) {
 		return nil, 0, err
 	}
+	if v4conn != nil {
+		port = v4port
+	}
 
-	v6conn, port, err = b.listenNet("udp6", port, groEnabled)
+	v6conn, v6port, err = b.listenNet("udp6", port, groEnabled)
 	if uport == 0 && errors.Is(err, syscall.EADDRINUSE) && tries < 100 {
 		if v4conn != nil {
 			v4conn.Close()
@@ -347,6 +351,9 @@ again:
 			v4conn.Close()
 		}
 		return nil, 0, err
+	}
+	if v6conn != nil {
+		port = v6port
 	}
 
 	var fns []conn.ReceiveFunc
