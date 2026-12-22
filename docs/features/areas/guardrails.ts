@@ -10,9 +10,15 @@ export const nodes: MapNodes = {
 	}),
 	fmt: feature({
 		status: "live",
-		does: "golangci-lint fmt is the format authority for cmd, internal and experiments",
+		does: "golangci-lint fmt is the format authority for cmd and internal",
 		ui: ".golangci.yml",
-		expect: "golangci-lint fmt --diff cmd internal experiments → exit 0",
+		expect: "golangci-lint fmt --diff cmd internal → exit 0",
+	}),
+	dist: feature({
+		status: "live",
+		does: "scripts/build-release.sh builds static CGO_ENABLED=0 portable labctl binaries for linux and darwin with SHA256SUMS",
+		ui: "scripts/build-release.sh",
+		expect: "bash scripts/build-release.sh --out-dir /tmp/woobeat-dist-check && test -f /tmp/woobeat-dist-check/SHA256SUMS → exit 0",
 	}),
 	nocomments: feature({
 		status: "live",
