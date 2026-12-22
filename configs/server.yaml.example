@@ -11,7 +11,7 @@ interface:
   addresses: [10.191.0.1/24] # the server's own tunnel address; clients reach DNS and the egress path here
   private-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= # placeholder 32-byte base64 key — replace with a real secret (file stays 0600)
   listen-port: 51820 # required in server mode: peers are passive and dial in to this fixed UDP port; 0 (kernel-chosen) would leave clients with no known port to reach
-  carrier: kernel # only kernel is supported for a server (Linux); darwin server mode is unsupported and never falls back to userspace
+  carrier: kernel # explicit carrier required in server mode on Linux: "kernel" (default VPS fast path) or "userspace" (hosts without CONFIG_WIREGUARD, requires /dev/net/tun); "auto" is rejected and darwin server mode is unsupported
   mtu: 1420 # tunnel MTU (default 1420; range 1280-9000)
 
 server:

@@ -4,9 +4,15 @@ import type { MapNodes } from "../dsl.ts";
 export const nodes: MapNodes = {
 	srv: feature({
 		status: "live",
-		does: "labctl srv runs the egress server — Linux-only (darwin refuses explicitly; non-root exits 77): WireGuard server, NAT/NFT policy, authoritative DNS and relay pairs",
+		does: "labctl srv runs the egress server — Linux-only (kernel or userspace carrier; darwin refuses explicitly; non-root exits 77): WireGuard server, upfront preflight, NAT/NFT policy, authoritative DNS and relay pairs",
 		ui: "cmd/labctl/server.go",
 		expect: "labctl srv -c configs/server.yaml.example (non-root) → needs-sudo line, exit 77",
+	}),
+	preflight: feature({
+		status: "live",
+		does: "Linux server preflight checks ip, nft, and /dev/net/tun (for userspace carrier) before touching kernel state",
+		ui: "internal/wg/preflight_linux.go",
+		expect: "GOOS=linux go vet ./internal/wg → exit 0",
 	}),
 	"egress-nat": feature({
 		status: "live",
