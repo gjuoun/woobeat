@@ -5,15 +5,15 @@ import (
 	"os"
 )
 
-const usage = `labctl: experimental WireGuard backend (up|down|srv|serve|status)
+const usage = `wooctl: experimental WireGuard backend (up|down|srv|serve|status)
 
-  labctl up    -c <file.yaml> bring the tunnel up (needs sudo) and stay in the foreground
-  labctl down                 tear down the tunnel recorded in the state file
-  labctl reset [--dry-run] [--service NAME] emergency cleanup with or without state (needs sudo unless --dry-run)
-  labctl srv   -c <file.yaml> bring up the server egress tunnel (Linux egress server, needs sudo)
-  labctl serve [-addr ADDR]   run the local control API (default 127.0.0.1:9127)
-  labctl status               show tunnel status from the client/server state files
-  labctl version              print build metadata (also -v, --version)
+  wooctl up    -c <file.yaml> bring the tunnel up (needs sudo) and stay in the foreground
+  wooctl down                 tear down the tunnel recorded in the state file
+  wooctl reset [--dry-run] [--service NAME] emergency cleanup with or without state (needs sudo unless --dry-run)
+  wooctl srv   -c <file.yaml> bring up the server egress tunnel (Linux egress server, needs sudo)
+  wooctl serve [-addr ADDR]   run the local control API (default 127.0.0.1:9127)
+  wooctl status               show tunnel status from the client/server state files
+  wooctl version              print build metadata (also -v, --version)
 
 configs are YAML only (.yaml/.yml): interface.private-key and peers[].preshared-key
 accept !command secrets (sh -c, fixed 30s timeout), and allowed-ips accepts host
@@ -28,7 +28,7 @@ func main() {
 
 func run(args []string) int {
 	if _, err := startPProfFromEnv(); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: %s: %v\n", envPProfAddr, err)
+		fmt.Fprintf(os.Stderr, "wooctl: %s: %v\n", envPProfAddr, err)
 		return 2
 	}
 	if len(args) == 0 {
@@ -59,7 +59,7 @@ func dispatch(args []string) int {
 		fmt.Print(usage)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "labctl: %q is not a subcommand\n\n", args[0])
+		fmt.Fprintf(os.Stderr, "wooctl: %q is not a subcommand\n\n", args[0])
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
