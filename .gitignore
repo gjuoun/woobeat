@@ -8,6 +8,7 @@ configs/*.yml
 # local build artifacts
 /labctl
 /bin/
+/dist/
 *.test
 
 # multi-process lock created while a local perf-race bench run is active

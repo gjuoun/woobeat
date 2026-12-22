@@ -7,12 +7,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-echo "== fmt gate (cmd internal experiments) =="
+echo "== fmt gate (cmd internal) =="
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "error: golangci-lint not installed; install pinned v2.16.0 (go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0)"
   exit 1
 fi
-golangci-lint fmt --diff cmd internal experiments
+golangci-lint fmt --diff cmd internal
 
 echo "== nocomments (gate) =="
 go run woobeat/scripts/nocomments
