@@ -19,7 +19,7 @@ func cmdReset(args []string) int {
 	}
 	state, hasState, warning := loadResetState()
 	if warning != "" {
-		fmt.Fprintf(os.Stderr, "labctl: reset: warning: %s\n", warning)
+		fmt.Fprintf(os.Stderr, "wooctl: reset: warning: %s\n", warning)
 	}
 	if resetNeedsRoot(dryRun) {
 		return exitNeedsRoot
@@ -27,11 +27,11 @@ func cmdReset(args []string) int {
 	maybeSignalReset(dryRun, hasState, state)
 	err := wg.Reset(state, hasState, wg.ResetOptions{DryRun: dryRun, Service: service}, wg.ResetDeps{StatePath: resetStatePath, Audit: os.Stdout})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: reset: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: reset: %v\n", err)
 		return 1
 	}
 	if dryRun {
-		fmt.Fprintln(os.Stdout, "labctl: reset: dry-run complete (no changes made)")
+		fmt.Fprintln(os.Stdout, "wooctl: reset: dry-run complete (no changes made)")
 	}
 	return 0
 }
@@ -45,7 +45,7 @@ func parseResetArgs(args []string) (bool, string, bool) {
 		return false, "", false
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "labctl: reset takes no positional arguments, got %v\n", fs.Args())
+		fmt.Fprintf(os.Stderr, "wooctl: reset takes no positional arguments, got %v\n", fs.Args())
 		return false, "", false
 	}
 	return *dryRun, *service, true
@@ -55,7 +55,7 @@ func resetNeedsRoot(dryRun bool) bool {
 	if dryRun || os.Geteuid() == 0 {
 		return false
 	}
-	fmt.Fprintf(os.Stderr, "labctl: reset needs root: cleanup is privileged.\n")
+	fmt.Fprintf(os.Stderr, "wooctl: reset needs root: cleanup is privileged.\n")
 	fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s reset\n", os.Args[0])
 	return true
 }
