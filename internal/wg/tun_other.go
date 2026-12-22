@@ -10,7 +10,7 @@ import (
 	"woobeat/internal/config"
 )
 
-var ErrUnsupported = errors.New("labctl: TUN bring-up is implemented for macOS and Linux only in this round")
+var ErrUnsupported = errors.New("wooctl: TUN bring-up is implemented for macOS and Linux only in this round")
 
 var ErrNeedsRoot = ErrUnsupported
 
