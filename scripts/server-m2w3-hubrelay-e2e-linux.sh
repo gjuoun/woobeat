@@ -26,7 +26,7 @@
 #
 # Topology (fresh privileged ubuntu:24.04 container per phase):
 #   root    : client alice / HTTP operator / ping probes        192.168.99.1/24 veth0
-#   wgsrv   : labctl srv (kernel WireGuard + nft + TLS coord)   192.168.99.2/24 veth-srv
+#   wgsrv   : wooctl srv (kernel WireGuard + nft + TLS coord)   192.168.99.2/24 veth-srv
 #   clientb : client bob                                        192.168.98.2/24 veth-cb
 #   clientc : client carol                                      192.168.97.2/24 veth-cc
 # Pool 10.191.0.0/29: srv .1, alice .2, bob .3, carol .4. Clients: coordinator mode,
@@ -39,7 +39,7 @@ CT=${CT:-woobeat-m2w3-e2e}
 IMG=ubuntu:24.04
 WORK=${WORK:-/tmp/jun/server-m2w3-e2e}
 LOG=$WORK/server-m2w3-hubrelay-e2e-linux.log
-BIN=$WORK/labctl-linux-arm64
+BIN=$WORK/wooctl-linux-arm64
 GOARCH=${GOARCH:-arm64}
 POOL=10.191.0.0/29
 SRV_TUN=10.191.0.1
@@ -106,8 +106,8 @@ log "runtime=$RT_NAME version=$RT_VERSION repo=$REPO arch=$GOARCH"
 cleanup() { "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-(cd "$REPO" && GOOS=linux GOARCH="$GOARCH" go build -o "$BIN" ./cmd/labctl) \
-  || blocked "go build labctl failed"
+(cd "$REPO" && GOOS=linux GOARCH="$GOARCH" go build -o "$BIN" ./cmd/wooctl) \
+  || blocked "go build wooctl failed"
 
 write_container_helpers() {
   dcsh "cat > /root/e2e/wbhttp.py <<'PYEOF'
@@ -178,8 +178,8 @@ provision_container() {
   log "container_wg=$(dcsh 'wg --version 2>&1 | head -1')"
   log "container_nft=$(dcsh 'nft --version 2>&1 | head -1')"
   dcsh 'mkdir -p /root/e2e'
-  "$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/labctl" >/dev/null
-  dcsh 'chmod +x /root/e2e/labctl'
+  "$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/wooctl" >/dev/null
+  dcsh 'chmod +x /root/e2e/wooctl'
   write_container_helpers
 }
 
@@ -268,16 +268,16 @@ wait_for_log() {
 
 start_srv() {
   local cfg=$1 logf=$2
-  "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/labctl srv -c '$cfg' > '$logf' 2>&1"
+  "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/wooctl srv -c '$cfg' > '$logf' 2>&1"
   SRV_LOG=$logf
 }
 
 start_client() {
   local ns=$1 cfg=$2 logf=$3 pidf=$4
   if [ "$ns" = root ]; then
-    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec /root/e2e/labctl up -c '$cfg' > '$logf' 2>&1"
+    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec /root/e2e/wooctl up -c '$cfg' > '$logf' 2>&1"
   else
-    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec ip netns exec $ns /root/e2e/labctl up -c '$cfg' > '$logf' 2>&1"
+    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec ip netns exec $ns /root/e2e/wooctl up -c '$cfg' > '$logf' 2>&1"
   fi
 }
 
@@ -512,7 +512,7 @@ start_srv_and_wait() {
   log "=== $cfg (no key material) ==="
   dcsh "grep -v private-key '$cfg'" | tee -a "$LOG" || true
   start_srv "$cfg" "$logf"
-  wait_for_log "$logf" 'labctl: interface woobeat-srv up' "$tag" \
+  wait_for_log "$logf" 'wooctl: interface woobeat-srv up' "$tag" \
     || fail "$tag: server did not come up"
   log "=== $logf ==="
   dc cat "$logf" | tee -a "$LOG"
@@ -550,7 +550,7 @@ start_clients_up() {
     start_client "$ns" "/root/e2e/cfg-$n.yaml" "/root/e2e/cli_$n.log" "/root/e2e/cli_$n.pid"
   done
   for n in "$@"; do
-    wait_for_log "/root/e2e/cli_$n.log" 'labctl: interface woobeat up' "cli_$n" || fail "client $n did not come up"
+    wait_for_log "/root/e2e/cli_$n.log" 'wooctl: interface woobeat up' "cli_$n" || fail "client $n did not come up"
     STARTED_CLIENTS="$STARTED_CLIENTS $n"
   done
   for n in "$@"; do
@@ -570,13 +570,13 @@ teardown_phase() {
   done
   stop_pid server /root/e2e/srv.pid
   for n in $STARTED_CLIENTS; do
-    dcsh "grep -q 'labctl: interface woobeat down' /root/e2e/cli_$n.log" || fail "teardown $tag: client $n missing down line"
+    dcsh "grep -q 'wooctl: interface woobeat down' /root/e2e/cli_$n.log" || fail "teardown $tag: client $n missing down line"
     log "=== cli_$n.log tail (teardown $tag) ==="
     dcsh "tail -n 6 /root/e2e/cli_$n.log" | tee -a "$LOG" || true
   done
   log "=== $SRV_LOG (teardown $tag) ==="
   dc cat "$SRV_LOG" | tee -a "$LOG"
-  dcsh "grep -q 'labctl: interface woobeat-srv down' '$SRV_LOG'" || fail "teardown $tag: server missing down line"
+  dcsh "grep -q 'wooctl: interface woobeat-srv down' '$SRV_LOG'" || fail "teardown $tag: server missing down line"
   if dcsh 'ip link show woobeat' >/dev/null 2>&1; then fail "teardown $tag: woobeat link still exists in root netns"; fi
   if dcsh 'ip -n clientb link show woobeat' >/dev/null 2>&1; then fail "teardown $tag: woobeat link still exists in clientb"; fi
   if dcsh 'ip -n clientc link show woobeat' >/dev/null 2>&1; then fail "teardown $tag: woobeat link still exists in clientc"; fi
@@ -588,7 +588,7 @@ teardown_phase() {
   if dcsh 'test -e /tmp/woobeat-state.json || test -e /tmp/woobeat-server-state.json'; then
     fail "teardown $tag: state file still exists after teardown"
   fi
-  if dcsh 'pgrep -x labctl >/dev/null'; then fail "teardown $tag: labctl process still running after teardown"; fi
+  if dcsh 'pgrep -x wooctl >/dev/null'; then fail "teardown $tag: wooctl process still running after teardown"; fi
   log "teardown_checks[$tag]=links_absent nft_absent state_absent procs_absent"
 }
 
@@ -754,7 +754,7 @@ phase_restart_off() {
   # Restart the server WITHOUT relay-pairs: same key, interface, address, port,
   # pool, bootstrap tokens and state-file. Clients are not restarted.
   stop_pid server /root/e2e/srv.pid
-  dcsh "grep -q 'labctl: interface woobeat-srv down' /root/e2e/srv.log" || fail "restart-off: first server stop missing down line"
+  dcsh "grep -q 'wooctl: interface woobeat-srv down' /root/e2e/srv.log" || fail "restart-off: first server stop missing down line"
   if dcsh 'ip netns exec wgsrv nft list table inet woobeat_srv' >/dev/null 2>&1; then
     fail "restart-off: nft table inet woobeat_srv still present after server stop"
   fi
