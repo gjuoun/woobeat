@@ -450,3 +450,63 @@ func TestCleanupClientLeftoversIPv6Routes(t *testing.T) {
 		t.Errorf("commands = %v, want %v", rec.cmds, want)
 	}
 }
+
+func TestCleanupServerLeftoversUserspace(t *testing.T) {
+	rec := newRecorder()
+	orig := 0
+	var restoredIP, restoredIPv6 *int
+	var deleted string
+	state := State{
+		Kind:            "server",
+		Carrier:         "userspace",
+		Interface:       serverInterfaceName,
+		NATTable:        ServerNFTTableName,
+		IPForwardOrig:   &orig,
+		IPv6ForwardOrig: &orig,
+	}
+	err := cleanupServerLeftovers(rec.runner(), state,
+		func(value int) error { restoredIP = &value; return nil },
+		func(value int) error { restoredIPv6 = &value; return nil },
+		func(name string) error { deleted = name; return nil })
+	if err != nil {
+		t.Fatalf("cleanupServerLeftovers: %v", err)
+	}
+	want := [][]string{{"nft", "delete", "table", "inet", "woobeat_srv"}}
+	if !reflect.DeepEqual(rec.cmds, want) {
+		t.Errorf("commands = %v, want %v", rec.cmds, want)
+	}
+	if restoredIP == nil || *restoredIP != 0 {
+		t.Errorf("restored ip_forward = %v, want 0", restoredIP)
+	}
+	if restoredIPv6 == nil || *restoredIPv6 != 0 {
+		t.Errorf("restored ipv6_forward = %v, want 0", restoredIPv6)
+	}
+	if deleted != serverInterfaceName {
+		t.Errorf("deleted interface = %q, want %s", deleted, serverInterfaceName)
+	}
+}
+
+func TestCleanupServerLeftoversUserspaceToleratesGone(t *testing.T) {
+	rec := newRecorder()
+	orig := 0
+	var deleted string
+	state := State{
+		Kind:          "server",
+		Carrier:       "userspace",
+		Interface:     serverInterfaceName,
+		IPForwardOrig: &orig,
+	}
+	err := cleanupServerLeftovers(rec.runner(), state,
+		func(int) error { return nil },
+		nil,
+		func(name string) error {
+			deleted = name
+			return errors.New("cannot find device woobeat-srv")
+		})
+	if err != nil {
+		t.Fatalf("cleanupServerLeftovers: %v, want already-gone tolerance", err)
+	}
+	if deleted != serverInterfaceName {
+		t.Errorf("deleted interface = %q, want %s", deleted, serverInterfaceName)
+	}
+}

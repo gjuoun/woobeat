@@ -102,6 +102,15 @@ peers:
 	}
 }
 
+func TestCmdSrvCarrierLine(t *testing.T) {
+	if got := srvCarrierLine("userspace", "eth0", "woobeat"); got != "labctl: carrier userspace (egress eth0, dns-suffix woobeat)" {
+		t.Errorf("srvCarrierLine(userspace) = %q", got)
+	}
+	if got := srvCarrierLine("kernel", "eth1", "corp.example"); got != "labctl: carrier kernel (egress eth1, dns-suffix corp.example)" {
+		t.Errorf("srvCarrierLine(kernel) = %q", got)
+	}
+}
+
 func TestCmdSrvServerConfigNeedsRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root bypasses the needs-root contract")

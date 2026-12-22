@@ -16,6 +16,7 @@ import (
 
 	"woobeat/internal/config"
 	"woobeat/internal/dns"
+	"woobeat/internal/wg/routes"
 )
 
 const (
@@ -27,8 +28,10 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	if err := validateServerMode(conf); err != nil {
 		return nil, err
 	}
-	if conf.Carrier != config.CarrierKernel {
-		return nil, fmt.Errorf("%w: server mode requires carrier kernel (got %q)", ErrUnsupportedCarrier, conf.Carrier)
+	switch conf.Carrier {
+	case config.CarrierKernel, config.CarrierUserspace:
+	default:
+		return nil, fmt.Errorf("%w: server mode requires carrier kernel or userspace (got %q)", ErrUnsupportedCarrier, conf.Carrier)
 	}
 	if conf.Server == nil {
 		return nil, fmt.Errorf("server mode: missing server settings")
@@ -43,14 +46,27 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 		return nil, ErrNeedsRoot
 	}
 
-	kc, err := openKernelCarrier(serverInterfaceName, conf, 0, audit)
-	if err != nil {
-		return nil, err
+	var c Carrier
+	switch conf.Carrier {
+	case config.CarrierKernel:
+		kc, err := openKernelCarrier(serverInterfaceName, conf, 0, audit)
+		if err != nil {
+			return nil, err
+		}
+		c = kc
+	case config.CarrierUserspace:
+		uc, err := openUserspaceLinuxNamed(serverInterfaceName, conf, routes.NewRunner(audit))
+		if err != nil {
+			return nil, err
+		}
+		c = uc
+	default:
+		return nil, fmt.Errorf("%w: server mode requires carrier kernel or userspace (got %q)", ErrUnsupportedCarrier, conf.Carrier)
 	}
 	t := &ServerTunnel{
-		iface:      kc.Name(),
+		iface:      c.Name(),
 		conf:       conf,
-		carrier:    kc,
+		carrier:    c,
 		peersList:  append([]config.Peer(nil), conf.Peers...),
 		egress:     conf.Server.Egress,
 		listenPort: int(conf.ListenPort),
@@ -58,11 +74,11 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 
 	cur, err := readIPForward()
 	if err != nil {
-		_ = kc.Close()
+		_ = c.Close()
 		return nil, err
 	}
 	if cur != 0 && cur != 1 {
-		_ = kc.Close()
+		_ = c.Close()
 		return nil, fmt.Errorf("unexpected %s value %d (want 0 or 1)", ipForwardPath, cur)
 	}
 	writeVal, record := decideIPForward(cur)
@@ -71,7 +87,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 			fmt.Fprintf(audit, "sysctl: %s %d -> %d\n", ipForwardPath, cur, *writeVal)
 		}
 		if err := writeIPForward(*writeVal); err != nil {
-			_ = kc.Close()
+			_ = c.Close()
 			return nil, err
 		}
 	}
@@ -81,13 +97,13 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	if confHasIPv6Address(conf) {
 		cur6, err := readIPv6Forward()
 		if err != nil {
-			return nil, errors.Join(err, restoreIPForward(record), kc.Close())
+			return nil, errors.Join(err, restoreIPForward(record), c.Close())
 		}
 		if cur6 != 0 && cur6 != 1 {
 			return nil, errors.Join(
 				fmt.Errorf("unexpected %s value %d (want 0 or 1)", ipv6ForwardPath, cur6),
 				restoreIPForward(record),
-				kc.Close(),
+				c.Close(),
 			)
 		}
 		write6, rec6 := decideIPv6Forward(cur6)
@@ -96,7 +112,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 				fmt.Fprintf(audit, "sysctl: %s %d -> %d\n", ipv6ForwardPath, cur6, *write6)
 			}
 			if err := writeIPv6Forward(*write6); err != nil {
-				return nil, errors.Join(err, restoreIPForward(record), kc.Close())
+				return nil, errors.Join(err, restoreIPForward(record), c.Close())
 			}
 		}
 		recordIPv6 = rec6
@@ -105,7 +121,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 
 	model := collectServerNFTModel(conf, conf.Peers)
 	if err := applyServerNFTForModel(model, audit); err != nil {
-		return nil, errors.Join(err, restoreIPForward(record), restoreIPv6Forward(recordIPv6), kc.Close())
+		return nil, errors.Join(err, restoreIPForward(record), restoreIPv6Forward(recordIPv6), c.Close())
 	}
 	t.appliedNFTSig = serverNftSignatureForModel(model)
 
@@ -121,7 +137,7 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 		return nil, errors.Join(
 			fmt.Errorf("start authoritative dns on %s: %w", listen, err),
 			deleteServerNFTTable(),
-			kc.Close(),
+			c.Close(),
 			restoreIPForward(record),
 			restoreIPv6Forward(recordIPv6),
 		)

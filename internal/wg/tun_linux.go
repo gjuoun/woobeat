@@ -197,9 +197,13 @@ func excludeLocalPrefixes(in []netip.Prefix, locals []netip.Prefix) []netip.Pref
 }
 
 func openUserspaceLinux(conf *config.Config, runner *routes.Runner) (*userspaceCarrier, error) {
-	tdev, err := tun.CreateTUN(tunName, conf.MTU.Int())
+	return openUserspaceLinuxNamed(tunName, conf, runner)
+}
+
+func openUserspaceLinuxNamed(ifname string, conf *config.Config, runner *routes.Runner) (*userspaceCarrier, error) {
+	tdev, err := tun.CreateTUN(ifname, conf.MTU.Int())
 	if err != nil {
-		return nil, fmt.Errorf("create tun %q: %w", tunName, err)
+		return nil, fmt.Errorf("create tun %q: %w", ifname, err)
 	}
 	tdev = wrapCoalescingTUNForced(tdev, linuxCoalesceBatchSize(), 0)
 	name, err := tdev.Name()

@@ -15,7 +15,7 @@ import (
 	"woobeat/internal/dns"
 )
 
-var ErrUnsupportedServer = errors.New("server mode needs Linux + kernel carrier only")
+var ErrUnsupportedServer = errors.New("server mode needs Linux (kernel or userspace carrier)")
 
 const ServerNFTTableName = "woobeat_srv"
 
