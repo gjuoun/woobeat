@@ -95,7 +95,7 @@ func TestRunVersionUsage(t *testing.T) {
 		t.Fatalf("run(help) exit = %d, want 0", code)
 	}
 	for _, want := range []string{
-		"labctl version",
+		"wooctl version",
 		"(Linux egress server, needs sudo)",
 	} {
 		if !strings.Contains(out, want) {
