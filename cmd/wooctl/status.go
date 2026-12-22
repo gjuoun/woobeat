@@ -30,7 +30,7 @@ func cmdStatus(args []string) int {
 		sections = append(sections, statusSectionFor("server", st))
 	}
 	if len(sections) == 0 {
-		fmt.Fprintf(os.Stderr, "labctl: status: no state found (client %s, server %s)\n", wg.StatePath, wg.ServerStatePath)
+		fmt.Fprintf(os.Stderr, "wooctl: status: no state found (client %s, server %s)\n", wg.StatePath, wg.ServerStatePath)
 		return 1
 	}
 	fmt.Print(formatStatus(sections, time.Now(), pidAlive))
