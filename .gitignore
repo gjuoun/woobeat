@@ -6,9 +6,10 @@ configs/*.yml
 .env
 
 # local build artifacts
-/labctl
+/wooctl
 /bin/
 /dist/
+/node_modules/
 *.test
 
 # multi-process lock created while a local perf-race bench run is active
