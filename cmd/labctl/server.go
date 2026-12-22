@@ -181,9 +181,8 @@ func cmdSrv(args []string) int {
 	if conf.Server != nil {
 		egress, dnsSuffix = conf.Server.Egress, conf.Server.DNSSuffix
 	}
-	fmt.Printf("labctl: carrier kernel (egress %s, dns-suffix %s)\n", egress, dnsSuffix)
-
 	state := tunnel.State(*confPath)
+	fmt.Println(srvCarrierLine(state.Carrier, egress, dnsSuffix))
 	if err := wg.SaveServerState(state); err != nil {
 		fmt.Fprintf(os.Stderr, "labctl: warning: %v (labctl down will not find this tunnel)\n", err)
 	}
@@ -230,6 +229,10 @@ func cmdSrv(args []string) int {
 }
 
 const serverObservedEndpointInterval = 30 * time.Second
+
+func srvCarrierLine(carrier, egress, dnsSuffix string) string {
+	return fmt.Sprintf("labctl: carrier %s (egress %s, dns-suffix %s)", carrier, egress, dnsSuffix)
+}
 
 func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) {
 	st, err := tunnel.Status()

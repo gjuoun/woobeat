@@ -101,6 +101,37 @@ func TestFormatStatusUnknowns(t *testing.T) {
 	}
 }
 
+func TestFormatStatusServerUserspaceSection(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	st := wg.State{
+		Kind:       "server",
+		Carrier:    "userspace",
+		Interface:  "woobeat-srv",
+		ListenPort: 51820,
+		PID:        123,
+	}
+	sec := statusSectionFor("server", st)
+	if sec.PeerErr != nil {
+		t.Fatalf("statusSectionFor(userspace) PeerErr = %v, want nil (no wgctrl)", sec.PeerErr)
+	}
+	out := formatStatus([]statusSection{sec}, now, func(pid int) bool { return pid == 123 })
+	for _, want := range []string{
+		"server:",
+		"mode: server",
+		"interface: woobeat-srv",
+		"carrier: userspace",
+		"listen-port: 51820",
+		"handshake: unavailable (userspace)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "peers: unavailable") {
+		t.Errorf("output has wgctrl peers error for userspace server:\n%s", out)
+	}
+}
+
 func TestFormatStatusNoSections(t *testing.T) {
 	if out := formatStatus(nil, time.Now(), nil); out != "" {
 		t.Errorf("formatStatus(nil) = %q, want empty", out)

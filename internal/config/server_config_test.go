@@ -139,6 +139,41 @@ func TestParseYAMLClientPeerNameOptionalButValidated(t *testing.T) {
 	}
 }
 
+func TestParseYAMLServerCarrier(t *testing.T) {
+	cases := []struct {
+		name        string
+		carrierLine string
+		want        Carrier
+		wantErr     bool
+	}{
+		{name: "kernel", carrierLine: "  carrier: kernel\n", want: CarrierKernel},
+		{name: "userspace", carrierLine: "  carrier: userspace\n", want: CarrierUserspace},
+		{name: "auto", carrierLine: "  carrier: auto\n", wantErr: true},
+		{name: "omitted", carrierLine: "", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := baseServerYAML("mode: server\n", tc.carrierLine, defaultServerSection(), defaultServerPeers())
+			cfg, err := ParseYAML(strings.NewReader(src))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ParseYAML succeeded, want ErrInvalidCarrier")
+				}
+				if !errors.Is(err, ErrInvalidCarrier) {
+					t.Fatalf("err = %v, want errors.Is(err, ErrInvalidCarrier)", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseYAML: %v", err)
+			}
+			if cfg.Carrier != tc.want {
+				t.Errorf("Carrier = %q, want %q", cfg.Carrier, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseYAMLServerRejects(t *testing.T) {
 	cases := []struct {
 		name     string

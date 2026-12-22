@@ -951,3 +951,91 @@ func BenchmarkLegacyServerNftScriptForPeers100(b *testing.B) {
 		_ = legacyServerNftScriptForPeers(conf, peers)
 	}
 }
+
+type serverUserspaceStateCarrier struct {
+	status CarrierStatus
+	err    error
+}
+
+func (c *serverUserspaceStateCarrier) Name() string { return c.status.Interface }
+func (c *serverUserspaceStateCarrier) Kind() config.Carrier {
+	return config.CarrierUserspace
+}
+
+func (c *serverUserspaceStateCarrier) Status() (CarrierStatus, error) {
+	return c.status, c.err
+}
+func (c *serverUserspaceStateCarrier) UpdatePeers([]config.Peer) error { return nil }
+func (c *serverUserspaceStateCarrier) Close() error                    { return nil }
+
+func TestUAPIFromConfigServerEndpointlessPeers(t *testing.T) {
+	conf := serverTestConfig(t, "eth0", "10.191.0.2/32", "10.191.0.3/32")
+	conf.Carrier = config.CarrierUserspace
+	uapi := UAPIFromConfig(conf)
+	if !strings.Contains(uapi, "listen_port=51820\n") {
+		t.Fatalf("UAPIFromConfig missing listen_port=51820:\n%s", uapi)
+	}
+	if strings.Contains(uapi, "endpoint=") {
+		t.Fatalf("UAPIFromConfig emitted endpoint for passive server peers:\n%s", uapi)
+	}
+	if got := strings.Count(uapi, "replace_allowed_ips=true\n"); got != len(conf.Peers) {
+		t.Fatalf("UAPIFromConfig replace_allowed_ips count = %d, want %d:\n%s", got, len(conf.Peers), uapi)
+	}
+
+	tdev := newFakeTUN(serverInterfaceName, conf.MTU.Int())
+	d, err := New(conf, tdev)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer d.Close()
+	raw, err := d.IpcGet()
+	if err != nil {
+		t.Fatalf("IpcGet: %v", err)
+	}
+	if !strings.Contains(raw, "listen_port=51820\n") {
+		t.Errorf("IpcGet missing listen_port=51820:\n%s", raw)
+	}
+	if strings.Contains(raw, "endpoint=") {
+		t.Errorf("IpcGet has endpoint for passive server peers:\n%s", raw)
+	}
+	if got := strings.Count(raw, "public_key="); got != len(conf.Peers) {
+		t.Errorf("IpcGet public_key count = %d, want %d:\n%s", got, len(conf.Peers), raw)
+	}
+	for _, p := range conf.Peers {
+		for _, prefix := range p.AllowedIPs.Prefixes() {
+			if !strings.Contains(raw, "allowed_ip="+prefix.String()+"\n") {
+				t.Errorf("IpcGet missing allowed_ip=%s:\n%s", prefix, raw)
+			}
+		}
+	}
+}
+
+func TestServerUserspaceStateAndStatus(t *testing.T) {
+	conf := serverTestConfig(t, "eth0", "10.191.0.2/32")
+	conf.Carrier = config.CarrierUserspace
+	want := CarrierStatus{Interface: serverInterfaceName, Carrier: config.CarrierUserspace, ListenPort: 51820}
+	tun := &ServerTunnel{
+		iface:      serverInterfaceName,
+		conf:       conf,
+		carrier:    &serverUserspaceStateCarrier{status: want},
+		egress:     "eth0",
+		listenPort: 51820,
+	}
+	st := tun.State("/tmp/server.yaml")
+	if st.Carrier != "userspace" {
+		t.Errorf("State().Carrier = %q, want userspace", st.Carrier)
+	}
+	if st.Interface != serverInterfaceName {
+		t.Errorf("State().Interface = %q, want %s", st.Interface, serverInterfaceName)
+	}
+	if st.ListenPort != 51820 {
+		t.Errorf("State().ListenPort = %d, want 51820", st.ListenPort)
+	}
+	status, err := tun.Status()
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if status.Carrier != config.CarrierUserspace || status.Interface != serverInterfaceName || status.ListenPort != 51820 {
+		t.Errorf("Status() = %+v, want userspace %s listen 51820", status, serverInterfaceName)
+	}
+}

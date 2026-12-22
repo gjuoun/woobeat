@@ -267,8 +267,8 @@ func validateYAMLMode(cfg *Config, haveRules bool) error {
 	if cfg.ListenPort == 0 {
 		return fmt.Errorf("interface.listen-port: %w: required in server mode (must be a fixed non-zero port)", ErrInvalidPort)
 	}
-	if cfg.Carrier != CarrierKernel {
-		return fmt.Errorf("interface.carrier: %w: server mode requires explicit carrier: kernel (got %q)", ErrInvalidCarrier, cfg.Carrier)
+	if cfg.Carrier != CarrierKernel && cfg.Carrier != CarrierUserspace {
+		return fmt.Errorf("interface.carrier: %w: server mode requires explicit carrier: kernel or userspace (got %q)", ErrInvalidCarrier, cfg.Carrier)
 	}
 	if haveRules {
 		return fmt.Errorf("rules: %w: not allowed in server mode", ErrInvalidRule)
