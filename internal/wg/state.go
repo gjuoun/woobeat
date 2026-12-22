@@ -31,6 +31,9 @@ type State struct {
 	RouteLocalnetOrig *int      `json:"route_localnet_orig,omitempty"`
 	NATTable          string    `json:"nat_table,omitempty"`
 	ListenPort        int       `json:"listen_port,omitempty"`
+	DarwinDNSService  string    `json:"darwin_dns_service,omitempty"`
+	DarwinOrigDNS     []string  `json:"darwin_dns_orig_dns,omitempty"`
+	DarwinDNSManaged  bool      `json:"darwin_dns_managed,omitempty"`
 }
 
 func SaveState(s State) error {
