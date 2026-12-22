@@ -286,7 +286,7 @@ func (r *linuxLeaseReceiver) recv() (conn.ReceiveLease, error) {
 				ep := &arena[viewIdx]
 				ep.AddrPort = addrPort
 				getSrcFromControl(m.OOB[:m.NN], ep)
-				lease.views = append(lease.views, conn.ReceiveView{Packet: payload[start:end], Endpoint: ep})
+				lease.views = append(lease.views, conn.ReceiveView{Packet: payload[start:end:end], Endpoint: ep})
 				viewIdx++
 				start = end
 			}

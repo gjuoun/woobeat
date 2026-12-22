@@ -14,6 +14,18 @@ export const nodes: MapNodes = {
 		ui: "cmd/labctl/down.go",
 		expect: "go test ./cmd/labctl -run TestCmdDownNoStateIsIdempotent → ok; labctl down with no state → \"already cleaned\", exit 0",
 	}),
+	reset: feature({
+		status: "live",
+		does: "labctl reset performs stateless emergency client recovery (DNS, routes, nft tables, link, state) with --dry-run and --service support",
+		ui: "cmd/labctl/reset.go",
+		expect: "go test ./cmd/labctl -run TestCmdReset → ok; labctl reset --dry-run → exit 0 without mutating host state",
+	}),
+	version: feature({
+		status: "live",
+		does: "labctl version (-v/--version) prints injectable build metadata (version, commit, built, go, os/arch)",
+		ui: "cmd/labctl/version.go",
+		expect: "go test ./cmd/labctl -run TestVersion → ok; go run ./cmd/labctl version → exit 0",
+	}),
 	status: feature({
 		status: "live",
 		does: "labctl status prints tunnel sections, peers and handshake ages from saved state and the live device",

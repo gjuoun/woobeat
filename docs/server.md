@@ -4,7 +4,7 @@
 
 ## Deployment shape
 
-- **Host:** a Linux host (bare metal, VM or root-capable container) with the kernel WireGuard carrier, the `nft` binary, and a writable `/proc/sys/net/ipv4/ip_forward`. Bring-up requires root; a non-root run prints the sudo command and exits `77`, same as client mode.
+- **Host:** a Linux host (bare metal, VM or root-capable container) with either the kernel WireGuard carrier (`carrier: kernel`) or `/dev/net/tun` for the userspace wireguard-go carrier (`carrier: userspace`), plus the `ip` (`iproute2`) and `nft` (`nftables`) binaries and a writable `/proc/sys/net/ipv4/ip_forward`. Bring-up runs an upfront preflight check before touching kernel state and requires root; a non-root run prints the sudo command and exits `77`, same as client mode.
 - **Process:** foreground. `sudo ./labctl srv -c configs/server.yaml` holds the tunnel, the authoritative DNS listener and (optionally) the coordinator until Ctrl-C / SIGTERM, which reverses bring-up in full.
 - **Config:** `configs/server.yaml.example` copied to a `0600` real file. `interface.listen-port` is required and fixed - peers are passive and dial in, so an ephemeral port `0` would be unreachable.
 - **State:** `/tmp/woobeat-server-state.json` (`kind: server`) records the interface, egress, listen port, the original `ip_forward` value (only when bring-up changed it: original `0` rewritten to `1` and recorded as `ip_forward_orig: 0`; an original `1` is left alone and nothing is recorded, so teardown never undoes a switch somebody else enabled), the original IPv6 forwarding value (`ipv6_forward_orig`, recorded only when the config has IPv6 tunnel addresses and bring-up changed it the same way), and the NAT table name, so `labctl down` can clean leftovers after a crashed `srv` process.
@@ -16,7 +16,7 @@
 | Config selector | `mode` omitted or `client` | top-level `mode: server` (required) |
 | Role | active initiator: dials out to its peers | passive egress node: peers dial in, server never dials out |
 | Platforms | darwin + Linux | **Linux only** |
-| Carrier | darwin: userspace wireguard-go only (explicit `carrier: kernel` is rejected); Linux: `auto`/`kernel`/`userspace` | `carrier: kernel` only |
+| Carrier | darwin: userspace wireguard-go only (explicit `carrier: kernel` is rejected); Linux: `auto`/`kernel`/`userspace` | explicit `carrier: kernel` or `carrier: userspace` (`auto` is rejected) |
 | Config sections | `dns:` / `rules:` are client-only | `server:` section (`egress`, `upstream-dns`, `dns-suffix`); top-level `dns:`/`rules:` are rejected |
 | Peers | may carry dialled `endpoint`s | no `endpoint`; `name` plus exactly one `allowed-ips` `/32` (the peer's tunnel IP) |
 | Routes / forwarding | installs route entries for tunnel CIDRs via its own interface | installs no client routes; forwards peer traffic out `server.egress` |
@@ -27,7 +27,7 @@
 
 Underlying bring-up is `internal/wg/server_linux.go`; a failure at any step rolls the earlier steps back.
 
-1. **Kernel carrier** interface `woobeat-srv` with the server address and static peers (or the coordinator snapshot) applied.
+1. **Carrier bring-up** (`kernel` via netlink or `userspace` via `/dev/net/tun` + wireguard-go) creates interface `woobeat-srv` with the server address and static peers (or the coordinator snapshot) applied.
 2. **ip_forward** - reads `/proc/sys/net/ipv4/ip_forward`: value `0` writes `1` and records the original `0` in state; value `1` leaves it alone and records nothing (teardown must not undo a switch somebody else enabled); any other value is an error with the interface rolled back.
 3. **IPv6 forwarding** - only when `interface.addresses` contains an IPv6 address: reads `/proc/sys/net/ipv6/conf/all/forwarding` with the same semantics as `ip_forward` (`0` writes `1` and records the original `0` as `ipv6_forward_orig` in state; `1` leaves it alone and records nothing; any other value is an error and bring-up rolls back, including the `ip_forward` change). Configs without an IPv6 tunnel address never touch this sysctl.
 4. **nftables** - one dedicated table `table inet woobeat_srv`, deleted as a unit at teardown: `input` accepts UDP/TCP port 53 arriving on the tunnel interface (authoritative DNS ingress); `forward` drops between peer tunnel addresses (peer isolation: a peer can resolve `<other>.woobeat` but packets to it are dropped) then accepts tunnel-interface to egress forwarding; `postrouting` masquerades out `server.egress`, so replies return to the server host rather than to unroutable tunnel addresses.
@@ -56,3 +56,38 @@ server mode needs Linux + kernel carrier only: server bring-up is Linux-only (ke
 ```
 
 No interface, route or forwarding state is created, and there is no silent fallback to a userspace "server" that would accept handshakes but could not forward traffic. (A non-root darwin `srv` run reports the usual sudo guidance and exits `77` before reaching this check.)
+
+## Userspace server on hosts without kernel WireGuard
+
+Linux VMs and cloud-computer guests built without `CONFIG_WIREGUARD` (no kernel WireGuard module, e.g. custom kibovm kernels) can still run `labctl srv` by setting `interface.carrier: userspace` in `server.yaml`.
+
+### Prerequisites probe
+
+```bash
+ls -l /dev/net/tun                         # must exist and be accessible
+sudo command -v ip nft                     # iproute2 + nftables required
+cat /proc/sys/net/ipv4/ip_forward          # must be readable/writable (0 or 1)
+```
+
+`labctl srv` checks `ip`, `nft`, and `/dev/net/tun` upfront before modifying any kernel state.
+
+### Portable static binary usage
+
+Build self-contained `CGO_ENABLED=0` binaries (no Go toolchain or glibc version dependency on the target host):
+
+```bash
+just dist                                  # builds linux/amd64, linux/arm64, darwin/arm64, darwin/amd64 (+ universal on macOS) + SHA256SUMS into dist/
+```
+
+Copy `dist/labctl-linux-amd64` (or `linux-arm64`) and a `0600` `server.yaml` onto the target host and run:
+
+```bash
+./labctl-linux-amd64 version
+sudo ./labctl-linux-amd64 srv -c server.yaml
+```
+
+### Caveats & teardown
+
+- **Throughput:** userspace wireguard-go has lower peak throughput and higher CPU overhead than kernel WireGuard. Use `carrier: kernel` on VPS/bare-metal hosts where the kernel module is available; use `carrier: userspace` on module-less kernels.
+- **No systemd:** on init-less guests, run in foreground or under `setsid`/`tmux` and stop with `SIGINT`/`SIGTERM` or `sudo ./labctl down`. Clean teardown deletes `woobeat-srv`, removes `table inet woobeat_srv`, restores `ip_forward` if changed, and removes `/tmp/woobeat-server-state.json`.
+- **Client emergency recovery (`labctl reset`):** if a client's DNS or routes are left behind after a crash or missing state file, preview with `./labctl reset --dry-run` and recover with `sudo ./labctl reset` (accepts `--service <name>` on macOS).

@@ -47,9 +47,12 @@ func cmdDown(args []string) int {
 	}
 
 	if clientFound {
-		if err := wg.CleanupLeftovers(clientState, os.Stdout); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
-			status = 1
+		_, stateStillPresent := os.Stat(wg.StatePath)
+		if !clientSignaled || stateStillPresent == nil {
+			if err := wg.CleanupLeftovers(clientState, os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+				status = 1
+			}
 		}
 		if err := wg.RemoveState(); err != nil {
 			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
@@ -62,9 +65,12 @@ func cmdDown(args []string) int {
 		}
 	}
 	if serverFound {
-		if err := wg.CleanupLeftovers(serverState, os.Stdout); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
-			status = 1
+		_, stateStillPresent := os.Stat(wg.ServerStatePath)
+		if !serverSignaled || stateStillPresent == nil {
+			if err := wg.CleanupLeftovers(serverState, os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+				status = 1
+			}
 		}
 		if err := wg.RemoveServerState(); err != nil {
 			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)

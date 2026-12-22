@@ -86,6 +86,9 @@ func TestLinuxLeaseReceiverSplitsGROWithoutCopy(t *testing.T) {
 		if !bytes.Equal(v.Packet, want[i]) {
 			t.Fatalf("view %d = %x, want %x", i, v.Packet, want[i])
 		}
+		if cap(v.Packet) != len(v.Packet) {
+			t.Fatalf("view %d cap = %d, want %d", i, cap(v.Packet), len(v.Packet))
+		}
 		ep, ok := v.Endpoint.(*linuxEndpoint)
 		if !ok || ep.String() != "192.0.2.10:51820" {
 			t.Fatalf("view %d endpoint = %#v", i, v.Endpoint)
@@ -96,6 +99,10 @@ func TestLinuxLeaseReceiverSplitsGROWithoutCopy(t *testing.T) {
 	p2 := unsafe.SliceData(views[2].Packet)
 	if uintptr(unsafe.Pointer(p1))-uintptr(unsafe.Pointer(p0)) != 4 || uintptr(unsafe.Pointer(p2))-uintptr(unsafe.Pointer(p0)) != 8 {
 		t.Fatalf("views are not contiguous aliases: %p %p %p", p0, p1, p2)
+	}
+	_ = append(views[0].Packet, 0x00, 0x00, 0x00, 0x00)
+	if !bytes.Equal(views[1].Packet, want[1]) {
+		t.Fatalf("appending to view 0 corrupted view 1: got %x, want %x", views[1].Packet, want[1])
 	}
 	if got := overflow.total.Load(); got != 3 {
 		t.Fatalf("overflow total = %d, want 3", got)
