@@ -12,14 +12,14 @@ why it exists, a verified repository precedent and the anti-pattern to avoid.
 
 ### 1. Composition root and constructor wiring
 
-- **Rule** — `cmd/labctl` wires concrete dependencies by hand through constructors; internal packages take dependencies as constructor arguments and small interfaces, never through package globals or a service locator. The coordinator (`internal/coord`) is composed only in `cmd`; the `cmd-direct-set` and `coord-is-leaf` rules in `.golangci.yml` enforce the command-layer composition boundary.
+- **Rule** — `cmd/wooctl` wires concrete dependencies by hand through constructors; internal packages take dependencies as constructor arguments and small interfaces, never through package globals or a service locator. The coordinator (`internal/coord`) is composed only in `cmd`; the `cmd-direct-set` and `coord-is-leaf` rules in `.golangci.yml` enforce the command-layer composition boundary.
 - **Why** — Explicit construction keeps startup order visible in one place, makes tests construct only what they use, and keeps leaf packages free of import cycles.
-- **Precedent** — `cmd/labctl/up.go` creates `coord.NewClient` and brings up the device via `wg.BringUp`; `cmd/labctl/server.go` constructs `coord.NewRegistry`, `coord.NewHandler` and `coord.NewCoordServer`, and starts the server tunnel via `wg.BringUpServer`; `internal/wg/device.go` defines `wg.New` for the device constructor; `cmd/labctl/serve.go` creates `api.NewServer`.
+- **Precedent** — `cmd/wooctl/up.go` creates `coord.NewClient` and brings up the device via `wg.BringUp`; `cmd/wooctl/server.go` constructs `coord.NewRegistry`, `coord.NewHandler` and `coord.NewCoordServer`, and starts the server tunnel via `wg.BringUpServer`; `internal/wg/device.go` defines `wg.New` for the device constructor; `cmd/wooctl/serve.go` creates `api.NewServer`.
 - **Anti-pattern** — Package-level singletons, an `init()` that reaches into another package, or `internal/coord` constructing its own consumers instead of receiving them from `cmd`.
 
 ### 2. Errors
 
-- **Rule** — Define sentinel errors named `ErrX` (errname) in the package that owns the failure domain, wrap causes with `%w`, and inspect them with `errors.Is`/`errors.As`. Use lowercase error strings without terminal punctuation (revive `error-strings`, staticcheck ST1005). Do not `panic`, `log.Fatal*` or `os.Exit` in production code outside `cmd/labctl/main.go` (forbidigo; tests excepted). Log or return at boundaries; never silently discard errors (`errcheck` with `check-blank` and `check-type-assertions`).
+- **Rule** — Define sentinel errors named `ErrX` (errname) in the package that owns the failure domain, wrap causes with `%w`, and inspect them with `errors.Is`/`errors.As`. Use lowercase error strings without terminal punctuation (revive `error-strings`, staticcheck ST1005). Do not `panic`, `log.Fatal*` or `os.Exit` in production code outside `cmd/wooctl/main.go` (forbidigo; tests excepted). Log or return at boundaries; never silently discard errors (`errcheck` with `check-blank` and `check-type-assertions`).
 - **Why** — Sentinel errors preserve a typed channel without a framework; `%w` keeps the chain inspectable, and explicit checks prevent string matching and dropped cleanup failures.
 - **Precedent** — `internal/config/types.go` defines `ErrInvalidMTU`, `ErrInvalidPort`, `ErrInvalidEndpoint`, `ErrInvalidName` and related sentinels, wrapping them with `fmt.Errorf("%w: ...")`; `internal/config/types_test.go` checks them with `errors.Is`; `internal/wg/routes/routes_ip.go`, `internal/wg/server.go` and `internal/wg/server_linux.go` join independent failures with `errors.Join`.
 - **Anti-pattern** — Returning formatted strings with no sentinel, matching error text with `strings.Contains`, `panic` on bad input, or `_ = err` / ignored type assertions to silence `errcheck`.
@@ -33,9 +33,9 @@ why it exists, a verified repository precedent and the anti-pattern to avoid.
 
 ### 4. Context first, no context.TODO
 
-- **Rule** — `ctx context.Context` is the first parameter of any function that does I/O, waits or calls another context-aware dependency (revive `context-as-argument`). Never use `context.TODO()` (forbidigo); `context.Background()` is allowed only at entry and composition points such as `cmd/labctl` and top-level package entry points that have no caller-supplied context.
+- **Rule** — `ctx context.Context` is the first parameter of any function that does I/O, waits or calls another context-aware dependency (revive `context-as-argument`). Never use `context.TODO()` (forbidigo); `context.Background()` is allowed only at entry and composition points such as `cmd/wooctl` and top-level package entry points that have no caller-supplied context.
 - **Why** — Passing context explicitly makes cancellation and deadlines flow through control-plane calls, while the narrow `Background` exception keeps process entry points explicit instead of hiding a TODO.
-- **Precedent** — `internal/coord/client.go` takes `ctx context.Context` first in `Register`, `Fetch`, `ReportEndpoints` and `Poll`, and `sleepContext(ctx context.Context, ...)` selects on `ctx.Done()`; `cmd/labctl/up.go` creates `context.WithCancel(context.Background())` at the command boundary.
+- **Precedent** — `internal/coord/client.go` takes `ctx context.Context` first in `Register`, `Fetch`, `ReportEndpoints` and `Poll`, and `sleepContext(ctx context.Context, ...)` selects on `ctx.Done()`; `cmd/wooctl/up.go` creates `context.WithCancel(context.Background())` at the command boundary.
 - **Anti-pattern** — Storing contexts in structs, passing `nil` contexts, using `context.TODO()` as a placeholder, or calling `context.Background()` where a caller-supplied context already exists.
 
 ### 5. Concurrency and fan-out
@@ -145,7 +145,7 @@ CI (`.github/workflows/ci.yml`) runs `test` (`go test ./... -count=1`), the `vet
 
 ## Layer graph
 
-The measured first-party DAG is the six internal edges below plus the four-package direct set composed by `cmd/labctl`. Reproduce the raw list with `go list -f '{{.ImportPath}}|{{join .Imports ","}}' ./cmd/... ./internal/...`, then filter imports to `woobeat/internal`:
+The measured first-party DAG is the six internal edges below plus the four-package direct set composed by `cmd/wooctl`. Reproduce the raw list with `go list -f '{{.ImportPath}}|{{join .Imports ","}}' ./cmd/... ./internal/...`, then filter imports to `woobeat/internal`:
 
 | From | To |
 |---|---|
@@ -156,7 +156,7 @@ The measured first-party DAG is the six internal edges below plus the four-packa
 | `wg` | `dns` |
 | `wg` | `rules` |
 
-- **Command-layer direct set** — `cmd/labctl` → `{api, config, coord, wg}` (4 direct internal imports; `dns` and `rules` are reached through `wg`).
+- **Command-layer direct set** — `cmd/wooctl` → `{api, config, coord, wg}` (4 direct internal imports; `dns` and `rules` are reached through `wg`).
 - **Leaves** — `config`, `coord` and `api` import no first-party package.
 - **Depguard rules (8)** — `internal-no-cmd`, `config-is-leaf`, `coord-is-leaf`, `api-is-leaf`, `rules-layer`, `dns-layer`, `wg-layer`, `cmd-direct-set`. A new import edge needs a `depguard` change in the same PR, reviewed before the code edge lands (see pattern 10).
 
