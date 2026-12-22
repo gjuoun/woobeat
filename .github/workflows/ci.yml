@@ -66,9 +66,9 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: bash scripts/build-release.sh --targets linux/amd64,linux/arm64,darwin/amd64,darwin/arm64
-      - run: file dist/labctl-linux-amd64 dist/labctl-linux-arm64
-      - run: file dist/labctl-linux-amd64 | grep -q 'statically linked' && file dist/labctl-linux-arm64 | grep -q 'statically linked'
-      - run: dist/labctl-linux-amd64 version
+      - run: file dist/wooctl-linux-amd64 dist/wooctl-linux-arm64
+      - run: file dist/wooctl-linux-amd64 | grep -q 'statically linked' && file dist/wooctl-linux-arm64 | grep -q 'statically linked'
+      - run: dist/wooctl-linux-amd64 version
 
   features:
     if: github.event_name != 'schedule'
