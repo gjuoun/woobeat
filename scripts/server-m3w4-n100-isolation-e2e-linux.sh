@@ -3,10 +3,10 @@
 # with the named-set server nft rendering (W4 lane A).
 #
 # One disposable Linux container (ubuntu:24.04, kernel WireGuard):
-#   root    : client alice (labctl up, kernel carrier) + probes
-#   wgsrv   : labctl srv (kernel carrier, egress veth-srv), 100 peers
+#   root    : client alice (wooctl up, kernel carrier) + probes
+#   wgsrv   : wooctl srv (kernel carrier, egress veth-srv), 100 peers
 #             (alice, bob, 98 dummy peers)
-#   clientb : client bob (labctl up in netns)
+#   clientb : client bob (wooctl up in netns)
 #
 # Checks:
 #   1. server comes up with 100 peers (named-set nft table loads)
@@ -23,7 +23,7 @@ CT=${CT:-woobeat-m3w4-e2e}
 IMG=ubuntu:24.04
 WORK=${WORK:-/tmp/jun/server-m3w4-e2e}
 LOG=$WORK/server-m3w4-e2e-linux.log
-BIN=$WORK/labctl-linux-arm64
+BIN=$WORK/wooctl-linux-arm64
 NPEERS=100
 SRV_TUN=10.191.0.1
 AIP=10.191.0.2
@@ -59,8 +59,8 @@ log "runtime=$RT_NAME version=$RT_VERSION repo=$REPO"
 cleanup() { "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/labctl) \
-  || blocked "go build labctl failed"
+(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/wooctl) \
+  || blocked "go build wooctl failed"
 
 "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true
 "$DOCKER_BIN" run -d --name "$CT" --cap-add NET_ADMIN --cap-add SYS_ADMIN \
@@ -72,8 +72,8 @@ dcsh 'ip link add wgprobe type wireguard && ip link del wgprobe' >/dev/null 2>&1
   || blocked "kernel wireguard module unavailable"
 log "container_kernel=$(dc uname -a)"
 dcsh 'mkdir -p /root/e2e'
-"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/labctl" >/dev/null
-dcsh 'chmod +x /root/e2e/labctl'
+"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/wooctl" >/dev/null
+dcsh 'chmod +x /root/e2e/wooctl'
 
 dcshi 'sh -s' <<'EOS'
 set -e
@@ -175,7 +175,7 @@ EOS
 dcsh 'ip netns exec clientb ping -c 1 -W 2 192.168.99.2 >/dev/null 2>&1' \
   || fail "clientb cannot reach server underlay 192.168.99.2"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'ip netns exec wgsrv /root/e2e/labctl srv -c /root/e2e/srv.yaml > /root/e2e/srv.log 2>&1'
+"$DOCKER_BIN" exec -d "$CT" sh -c 'ip netns exec wgsrv /root/e2e/wooctl srv -c /root/e2e/srv.yaml > /root/e2e/srv.log 2>&1'
 for _ in $(seq 1 100); do
   dcsh 'ip -n wgsrv link show woobeat-srv >/dev/null 2>&1' && break
   sleep 0.2
@@ -183,8 +183,8 @@ done
 dcsh 'ip -n wgsrv link show woobeat-srv >/dev/null 2>&1' || { dc cat /root/e2e/srv.log 2>/dev/null | tee -a "$LOG"; fail "server woobeat-srv interface did not come up"; }
 log "server_up=ok iface=woobeat-srv"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c '/root/e2e/labctl up -c /root/e2e/cli.yaml > /root/e2e/cli.log 2>&1'
-"$DOCKER_BIN" exec -d "$CT" sh -c 'ip netns exec clientb /root/e2e/labctl up -c /root/e2e/bob.yaml > /root/e2e/bob.log 2>&1'
+"$DOCKER_BIN" exec -d "$CT" sh -c '/root/e2e/wooctl up -c /root/e2e/cli.yaml > /root/e2e/cli.log 2>&1'
+"$DOCKER_BIN" exec -d "$CT" sh -c 'ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/bob.yaml > /root/e2e/bob.log 2>&1'
 
 wait_hs() { # $1=label -> waits for >=2 fresh handshakes on the server iface
   local label=$1 n
