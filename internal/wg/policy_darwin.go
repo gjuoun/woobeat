@@ -5,6 +5,7 @@ package wg
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"sync"
 	"time"
@@ -16,13 +17,17 @@ import (
 )
 
 type darwinPolicy struct {
-	iface   string
-	engine  *rules.Engine
-	dnsSrv  *dns.Server
-	runner  *routes.Runner
-	audit   io.Writer
-	mu      sync.Mutex
-	dynHost map[netip.Prefix]struct{}
+	iface      string
+	engine     *rules.Engine
+	dnsSrv     *dns.Server
+	runner     *routes.Runner
+	output     outputRunner
+	audit      io.Writer
+	mu         sync.Mutex
+	dynHost    map[netip.Prefix]struct{}
+	dnsService string
+	dnsOrig    []string
+	dnsManaged bool
 }
 
 func startDarwinPolicy(iface string, conf *config.Config, runner *routes.Runner, audit io.Writer) (*darwinPolicy, error) {
@@ -38,6 +43,7 @@ func startDarwinPolicy(iface string, conf *config.Config, runner *routes.Runner,
 		iface:   iface,
 		engine:  eng,
 		runner:  runner,
+		output:  execOutput,
 		audit:   audit,
 		dynHost: make(map[netip.Prefix]struct{}),
 	}
@@ -55,6 +61,11 @@ func startDarwinPolicy(iface string, conf *config.Config, runner *routes.Runner,
 		dp.dnsSrv = srv
 		if audit != nil {
 			fmt.Fprintf(audit, "dns: listening on %s (darwin dynamic /32 and /128 routes)\n", srv.ListenAddr())
+		}
+		if err := dp.applySystemDNS(srv.ListenAddr()); err != nil {
+			_ = srv.Close()
+			dp.dnsSrv = nil
+			return nil, err
 		}
 	}
 	return dp, nil
@@ -89,6 +100,12 @@ func (dp *darwinPolicy) Close() error {
 		}
 		dp.dnsSrv = nil
 	}
+	if dp.dnsManaged {
+		if err := restoreDarwinDNS(dp.dnsService, dp.dnsOrig, true, dp.runner); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		dp.dnsManaged = false
+	}
 	dp.mu.Lock()
 	defer dp.mu.Unlock()
 	for p := range dp.dynHost {
@@ -98,4 +115,39 @@ func (dp *darwinPolicy) Close() error {
 	}
 	dp.dynHost = nil
 	return firstErr
+}
+
+func darwinLocalDNSIP(listenAddr string) string {
+	host, _, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return "127.0.0.1"
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.IsValid() || addr.IsUnspecified() {
+		return "127.0.0.1"
+	}
+	return addr.Unmap().String()
+}
+
+func (dp *darwinPolicy) applySystemDNS(listenAddr string) error {
+	out := dp.output
+	if out == nil {
+		out = execOutput
+	}
+	service, err := detectDarwinService(out, "")
+	if err != nil {
+		return err
+	}
+	raw, err := out("networksetup", "-getdnsservers", service)
+	if err != nil {
+		return fmt.Errorf("read darwin dns servers: %w", err)
+	}
+	orig := parseDarwinDNS(raw)
+	if err := applyDarwinDNS(service, darwinLocalDNSIP(listenAddr), orig, dp.runner); err != nil {
+		return err
+	}
+	dp.dnsService = service
+	dp.dnsOrig = orig
+	dp.dnsManaged = true
+	return nil
 }

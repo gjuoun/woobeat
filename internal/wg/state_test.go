@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
@@ -508,5 +509,41 @@ func TestCleanupServerLeftoversUserspaceToleratesGone(t *testing.T) {
 	}
 	if deleted != serverInterfaceName {
 		t.Errorf("deleted interface = %q, want %s", deleted, serverInterfaceName)
+	}
+}
+
+func TestStateDarwinDNSRoundTrip(t *testing.T) {
+	cases := []State{
+		{DarwinDNSService: "Wi-Fi", DarwinDNSManaged: true},
+		{DarwinDNSService: "Wi-Fi", DarwinOrigDNS: []string{"8.8.8.8", "1.1.1.1"}, DarwinDNSManaged: true},
+		{},
+	}
+	for i, want := range cases {
+		path := t.TempDir() + "/state.json"
+		if err := saveStateTo(path, want); err != nil {
+			t.Fatalf("case %d save: %v", i, err)
+		}
+		got, err := loadStateFrom(path)
+		if err != nil {
+			t.Fatalf("case %d load: %v", i, err)
+		}
+		if got.DarwinDNSService != want.DarwinDNSService || got.DarwinDNSManaged != want.DarwinDNSManaged || !reflect.DeepEqual(got.DarwinOrigDNS, want.DarwinOrigDNS) {
+			t.Errorf("case %d = %+v, want %+v", i, got, want)
+		}
+	}
+}
+
+func TestStateDarwinDNSLegacyJSON(t *testing.T) {
+	path := t.TempDir() + "/state.json"
+	legacy := []byte("{\"interface\":\"utun4\",\"address\":\"10.191.0.2/24\",\"routes\":[],\"config\":\"c.yaml\",\"pid\":42,\"started_at\":\"2026-01-01T00:00:00Z\"}\n")
+	if err := os.WriteFile(path, legacy, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got, err := loadStateFrom(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.DarwinDNSManaged || got.DarwinDNSService != "" || len(got.DarwinOrigDNS) != 0 {
+		t.Errorf("legacy = %+v, want unmanaged", got)
 	}
 }

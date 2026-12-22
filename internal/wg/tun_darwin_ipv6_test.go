@@ -165,3 +165,56 @@ func TestDarwinLocalPrefixExclusionCoversBothFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestDarwinLocalSubnetRoutes(t *testing.T) {
+	addrs, err := config.NewAddressList([]netip.Prefix{
+		netip.MustParsePrefix("10.191.0.2/24"),
+		netip.MustParsePrefix("fd00::2/64"),
+		netip.MustParsePrefix("192.168.5.2/32"),
+		netip.MustParsePrefix("fd00::9/128"),
+	})
+	if err != nil {
+		t.Fatalf("NewAddressList: %v", err)
+	}
+	rec := newRecorder()
+	got, err := installDarwinLocalSubnetRoutes(rec.runner(), "utun4", addrs, nil, nil)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	wantRoutes := []netip.Prefix{netip.MustParsePrefix("10.191.0.0/24"), netip.MustParsePrefix("fd00::/64")}
+	if !reflect.DeepEqual(got, wantRoutes) {
+		t.Errorf("routes = %v, want %v", got, wantRoutes)
+	}
+	wantCmds := [][]string{
+		{"route", "-n", "add", "-net", "10.191.0.0", "-netmask", "255.255.255.0", "-interface", "utun4"},
+		{"route", "-n", "add", "-inet6", "-net", "fd00::/64", "-interface", "utun4"},
+	}
+	if !reflect.DeepEqual(rec.cmds, wantCmds) {
+		t.Errorf("cmds = %v, want %v", rec.cmds, wantCmds)
+	}
+	recDup := newRecorder()
+	gotDup, err := installDarwinLocalSubnetRoutes(recDup.runner(), "utun4", addrs, wantRoutes, nil)
+	if err != nil {
+		t.Fatalf("install dup: %v", err)
+	}
+	if len(gotDup) != 0 || len(recDup.cmds) != 0 {
+		t.Errorf("dup install = %v cmds %v, want none", gotDup, recDup.cmds)
+	}
+	recExists := newRecorder()
+	recExists.err = errRouteExistsForTest()
+	gotExists, err := installDarwinLocalSubnetRoutes(recExists.runner(), "utun4", addrs, nil, nil)
+	if err != nil {
+		t.Fatalf("install exists: %v", err)
+	}
+	if !reflect.DeepEqual(gotExists, wantRoutes) {
+		t.Errorf("exists routes = %v, want %v (still tracked)", gotExists, wantRoutes)
+	}
+}
+
+func errRouteExistsForTest() error {
+	return &routeExistsError{}
+}
+
+type routeExistsError struct{}
+
+func (e *routeExistsError) Error() string { return "route: File exists" }

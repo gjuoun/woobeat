@@ -64,6 +64,13 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 		tdev.Close()
 		return nil, err
 	}
+	subnetRoutes, err := installDarwinLocalSubnetRoutes(t.runner, name, conf.Addresses, t.routes, audit)
+	t.routes = append(t.routes, subnetRoutes...)
+	if err != nil {
+		_ = t.Close()
+		tdev.Close()
+		return nil, err
+	}
 
 	dev, err := New(conf, tdev)
 	if err != nil {
@@ -73,8 +80,15 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 	t.carrier = newUserspaceCarrier(name, tdev, dev)
 
 	locals := conf.Addresses.Prefixes()
+	seenRoutes := make(map[netip.Prefix]struct{}, len(t.routes))
+	for _, r := range t.routes {
+		seenRoutes[r] = struct{}{}
+	}
 	for _, prefix := range AllowedIPs(conf) {
 		p := prefix.Masked()
+		if _, dup := seenRoutes[p]; dup {
+			continue
+		}
 		if prefixWithinAny(p, locals) {
 			continue
 		}
@@ -87,6 +101,7 @@ func BringUp(conf *config.Config, audit io.Writer) (*Tunnel, error) {
 				fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
 			}
 		}
+		seenRoutes[p] = struct{}{}
 		t.routes = append(t.routes, p)
 	}
 
@@ -112,6 +127,34 @@ func configureDarwinAddresses(runner *routes.Runner, iface string, addrs config.
 		}
 	}
 	return nil
+}
+
+func installDarwinLocalSubnetRoutes(runner *routes.Runner, iface string, addrs config.PrefixList, existing []netip.Prefix, audit io.Writer) ([]netip.Prefix, error) {
+	seen := make(map[netip.Prefix]struct{}, len(existing))
+	for _, p := range existing {
+		seen[p.Masked()] = struct{}{}
+	}
+	var installed []netip.Prefix
+	for _, addr := range addrs.Prefixes() {
+		if !addr.IsValid() || addr.Bits() >= addr.Addr().BitLen() {
+			continue
+		}
+		p := addr.Masked()
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		if err := runner.AddRoute(iface, p); err != nil {
+			if !routes.IsRouteExists(err) {
+				return installed, err
+			}
+			if audit != nil {
+				fmt.Fprintf(audit, "route %s already present, keeping it\n", p)
+			}
+		}
+		seen[p] = struct{}{}
+		installed = append(installed, p)
+	}
+	return installed, nil
 }
 
 func (t *Tunnel) Interface() string { return t.iface }
@@ -215,7 +258,7 @@ func (t *Tunnel) State(configPath string) State {
 	for _, p := range t.routes {
 		routes = append(routes, p.String())
 	}
-	return State{
+	st := State{
 		Interface: t.iface,
 		Address:   t.conf.Addresses[0].String(),
 		Carrier:   string(t.Carrier()),
@@ -224,6 +267,12 @@ func (t *Tunnel) State(configPath string) State {
 		PID:       os.Getpid(),
 		StartedAt: time.Now().UTC(),
 	}
+	if t.policy != nil {
+		st.DarwinDNSService = t.policy.dnsService
+		st.DarwinOrigDNS = append([]string(nil), t.policy.dnsOrig...)
+		st.DarwinDNSManaged = t.policy.dnsManaged
+	}
+	return st
 }
 
 func (t *Tunnel) Close() error {
@@ -271,11 +320,19 @@ func excludeLocalPrefixes(in []netip.Prefix, locals []netip.Prefix) []netip.Pref
 }
 
 func CleanupLeftovers(state State, audit io.Writer) error {
+	return cleanupDarwinLeftovers(state, audit, routes.NewRunner(audit), execOutput)
+}
+
+func cleanupDarwinLeftovers(state State, _ io.Writer, runner *routes.Runner, out outputRunner) error {
 	if state.Kind == "server" {
 		return fmt.Errorf("%w: server teardown is Linux-only", ErrUnsupportedServer)
 	}
-	runner := routes.NewRunner(audit)
 	var firstErr error
+	if state.DarwinDNSManaged {
+		if err := restoreDarwinDNSFromState(state, runner, out); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	for _, route := range state.Routes {
 		prefix, err := netip.ParsePrefix(route)
 		if err != nil {
@@ -289,4 +346,16 @@ func CleanupLeftovers(state State, audit io.Writer) error {
 		}
 	}
 	return firstErr
+}
+
+func restoreDarwinDNSFromState(state State, runner *routes.Runner, out outputRunner) error {
+	service := state.DarwinDNSService
+	if service == "" {
+		detected, err := detectDarwinService(out, "")
+		if err != nil {
+			return err
+		}
+		service = detected
+	}
+	return restoreDarwinDNS(service, state.DarwinOrigDNS, true, runner)
 }

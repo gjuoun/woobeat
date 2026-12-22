@@ -45,6 +45,9 @@ func BringUpServer(conf *config.Config, audit io.Writer) (*ServerTunnel, error) 
 	if os.Geteuid() != 0 {
 		return nil, ErrNeedsRoot
 	}
+	if err := checkServerPreflight(conf, preflightLookPath, preflightStatPath, preflightOpenTun); err != nil {
+		return nil, err
+	}
 
 	var c Carrier
 	switch conf.Carrier {
