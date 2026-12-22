@@ -116,7 +116,7 @@ woobeat 的 split DNS 转发器做的就是第一件事：按规则把查询送�
 
 | 故事元素 | 对应的真实机制 |
 |---|---|
-| 渡口系统 | woobeat 客户端（labctl）：不是协议本身，而是“谁能去哪、走哪条路、怎么记账”的控制面 |
+| 渡口系统 | woobeat 客户端（wooctl）：不是协议本身，而是“谁能去哪、走哪条路、怎么记账”的控制面 |
 | 渡夫的三条规矩 | WireGuard 不可绕成本：① TUN 读一次拷贝；② sendmsg 写回一次拷贝；③ 每包一次 AEAD。kernel carrier 把三条全放在内核，所以零拷贝；用户态拆到进程外，可编程但慢 |
 | 地址牌（CIDR） | AllowedIPs 路由：纯 L3 按目的 IP 选路，快，但只能按地址 |
 | 登记册（cgroupv2）+ 记号放行 | app 识别与快速路径：Linux 把进程放进 cgroup，nft 按 cgroup 匹配；ct mark 相当于第一件核对后打记号，后面的包直接放行，不再逐件登记 |
