@@ -1,7 +1,7 @@
 # Coordinator (intranet only)
 
 The coordinator is an optional control plane hosted beside the egress node by
-`labctl srv`. It replaces hand-copied peer entries with one-time registration and a
+`wooctl srv`. It replaces hand-copied peer entries with one-time registration and a
 short-poll snapshot. The data plane is unchanged: clients still run stock WireGuard,
 and the server still forwards and isolates peers the same way.
 
@@ -14,7 +14,7 @@ fallback to a wildcard listener. See the hard binding rules below.
 ```text
 intranet only (TLS, pinned certificate)                  public WireGuard UDP
 +----------------+  POST /v1/register (bootstrap token, once)  +--------------------+
-| labctl up      | -------------------------------------------> | labctl srv         |
+| wooctl up      | -------------------------------------------> | wooctl srv         |
 |  (client node) |  GET /v1/snapshot (node token, ETag, 10s)     |  coord.listen :8443|
 |  node.token    | <------------------------------------------- |  coord.state-file  |
 |  cache-file    |  200 snapshot or 304 Not Modified             |  kernel/WG :51820  |
@@ -72,7 +72,7 @@ These rules are hard requirements, not deployment advice:
 
 The coordinator serves a self-signed certificate; there is no CA enrollment step.
 
-1. At startup `labctl srv` prints the certificate fingerprint as
+1. At startup `wooctl srv` prints the certificate fingerprint as
    `cert-sha256: <64 lowercase hex digits>` (SHA-256 of the DER-encoded SubjectPublicKeyInfo (SPKI) of the certificate, not of the whole certificate DER).
 2. Put that exact value in the client's `coordinator.tls-fingerprint`. The client
    accepts the TLS connection only when the presented certificate matches this pin;
@@ -83,7 +83,7 @@ The coordinator serves a self-signed certificate; there is no CA enrollment step
    trusting the new certificate.
 
 The all-zero 64-hex value in `configs/coordinator.yaml.example` is a placeholder and
-must be replaced with the value `labctl srv` prints.
+must be replaced with the value `wooctl srv` prints.
 
 ## Server configuration
 
@@ -111,7 +111,7 @@ Fields:
   to the binding rules above. This is the TLS control endpoint, not the WireGuard UDP
   port.
 - `coord.bootstrap-tokens-file` — path to the pre-provisioned bootstrap tokens, one
-  token per line. The file must be mode `0600`: `labctl srv` refuses to read a
+  token per line. The file must be mode `0600`: `wooctl srv` refuses to read a
   group/other-readable token file (fix with `chmod 600`). Every token works once
   and is invalidated after use.
 - `coord.state-file` — persistence file for consumed bootstrap token hashes, issued
@@ -155,7 +155,7 @@ The `coordinator` section has eight fields:
 - `coordinator.name` — stable node name. It becomes the peer name on the server and
   the DNS name `<name>.<server.dns-suffix>`; keep it unique and do not change it after
   registration.
-- `coordinator.tls-fingerprint` — the `cert-sha256` value printed by `labctl srv`
+- `coordinator.tls-fingerprint` — the `cert-sha256` value printed by `wooctl srv`
   (64 lowercase hex digits), used for certificate pinning as described above.
 - `coordinator.bootstrap-token-file` — path to the single-use bootstrap token
   provisioned by the admin (mode `0600`, enforced on read: the client refuses a
@@ -285,7 +285,7 @@ forward chain. It is the path traffic takes when no direct peer is in use
 operator listed. By default nothing changes: with no `relay-pairs`, the
 generated rules and the isolation behaviour are exactly as before.
 
-> 契约要点：服务端 `server.coord.relay-pairs` 是无序节点名对白名单列表（YAML: - [alice, bob]），默认空=关；仅服务端 nft forward 链生效，不下发快照、客户端零改动；改配置需重启 labctl srv；节点名当前无活跃 peer 时该对不生成规则（fail-closed 保持隔离）；删除节点后同名重注册继承白名单（节点名继承；名字即授权，解绑需改配置重启）；relay 流量不经 egress masquerade（源地址保持隧道地址）；警告：`server.egress` 不得配成 `woobeat-srv`（会误改 relay 源地址）；审计计数器注释 `woobeat-relay:<family>:<from>-><to>` 可在 nft list 中按方向读取，nft 重载后计数归零。
+> 契约要点：服务端 `server.coord.relay-pairs` 是无序节点名对白名单列表（YAML: - [alice, bob]），默认空=关；仅服务端 nft forward 链生效，不下发快照、客户端零改动；改配置需重启 wooctl srv；节点名当前无活跃 peer 时该对不生成规则（fail-closed 保持隔离）；删除节点后同名重注册继承白名单（节点名继承；名字即授权，解绑需改配置重启）；relay 流量不经 egress masquerade（源地址保持隧道地址）；警告：`server.egress` 不得配成 `woobeat-srv`（会误改 relay 源地址）；审计计数器注释 `woobeat-relay:<family>:<from>-><to>` 可在 nft list 中按方向读取，nft 重载后计数归零。
 
 ```yaml
 server:
@@ -303,7 +303,7 @@ server:
   addressed to the peer via the server peer (pool route) is simply
   forwarded by the server instead of dropped.
 - **Restart to apply.** Changing `relay-pairs` requires restarting
-  `labctl srv` (改配置需重启 labctl srv; 重启生效) — there is no config hot
+  `wooctl srv` (改配置需重启 wooctl srv; 重启生效) — there is no config hot
   reload. Node registration/deletion still reconciles the generated rules
   against the current active peers via the normal snapshot-update path.
 - **Fail-closed for inactive names.** If a node name currently has no
@@ -313,7 +313,7 @@ server:
   only: after a node is deleted, a same-name re-registration inherits the
   whitelist (删除节点后同名重注册继承白名单；名字即授权). Deleting the node
   alone does not revoke the name — to unbind it, remove the pair from the
-  config and restart `labctl srv` (解绑需改配置重启).
+  config and restart `wooctl srv` (解绑需改配置重启).
 - **No egress masquerade.** Relay packets stay on the tunnel interface
   (`woobeat-srv` in, `woobeat-srv` out) and never hit the egress
   masquerade, so the source address remains the sender's tunnel address
@@ -369,10 +369,10 @@ This is the operator-side counterpart to registration: clients join with
 `POST /v1/register` (`Protocol endpoints` above) and leave either by explicit
 deletion here or by never returning — there is no self-deregister endpoint.
 
-## Local status: `labctl status`
+## Local status: `wooctl status`
 
-`labctl status` reports the tunnel recorded in the local state file (`labctl up`
-writes `/tmp/woobeat-state.json`; `labctl srv` writes the server state) without
+`wooctl status` reports the tunnel recorded in the local state file (`wooctl up`
+writes `/tmp/woobeat-state.json`; `wooctl srv` writes the server state) without
 contacting the coordinator or the `serve` listener. It prints the mode, interface,
 carrier, pid and listen port from state, plus per-peer WireGuard state where the
 carrier exposes it:
@@ -383,7 +383,7 @@ carrier exposes it:
   the handshake field is printed as `unavailable` instead of a fabricated value.
 
 This complements the Admin API above: `GET /v1/nodes` answers "who is registered,
-according to the coordinator", while `labctl status` answers "what is running on
+according to the coordinator", while `wooctl status` answers "what is running on
 this host, according to local state" — including while the coordinator is
 unreachable. See `docs/control-api.md` for the full status output description.
 
