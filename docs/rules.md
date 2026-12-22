@@ -1,6 +1,6 @@
 # Multi-dimensional routing rules
 
-How `labctl` decides whether traffic traverses the WireGuard tunnel or stays direct across
+How `wooctl` decides whether traffic traverses the WireGuard tunnel or stays direct across
 `domain`, `app`, `destination-cidr`, `port`, and `protocol`, how Linux enforces rules in
 the kernel fast path with zero userspace data-plane copies, and where macOS boundaries stand.
 
@@ -45,7 +45,7 @@ Data-plane traffic never copies into userspace (`wireguard.ko` via `wgctrl` + `n
     records into the IPv6 set (both with TTL timeout) **before** sending the DNS reply to the client,
     eliminating first-packet races.
   - **App rules**: Step 1 container capability probing confirmed `cgroupv2` (`nft socket cgroupv2 level 1`)
-    is available (`ebpf` `BPF_PROG_TYPE_CGROUP_SOCK` rejected with `errno=22`). `labctl` creates
+    is available (`ebpf` `BPF_PROG_TYPE_CGROUP_SOCK` rejected with `errno=22`). `wooctl` creates
     `/sys/fs/cgroup/woobeat-app-<app>` for each referenced process name and runs a lightweight `/proc`
     watcher (plus direct cgroup placement via `cgroup.procs` / systemd slices).
   - **DNS leak prevention (`dns.redirect: true`)**: a `nat output` (`dstnat`) chain redirects all
@@ -54,7 +54,7 @@ Data-plane traffic never copies into userspace (`wireguard.ko` via `wgctrl` + `n
   - **Postrouting SNAT safety net**: only rewrites source IP when policy re-routing moves a flow
     across interfaces (`woobeat` vs physical NIC), preserving pure L3 end-to-end TCP semantics
     (no userspace TCP termination).
-- **Teardown**: `Close()` (and `labctl down` leftovers cleanup) atomically deletes
+- **Teardown**: `Close()` (and `wooctl down` leftovers cleanup) atomically deletes
   `table inet woobeat`, all `pref 5180..5185` `ip rule` entries, `table 51820`, app cgroup
   directories, the local DNS listener, and the `woobeat` netlink interface.
 
@@ -68,7 +68,7 @@ Data-plane traffic never copies into userspace (`wireguard.ko` via `wgctrl` + `n
   with developer entitlements; `lsof`/`pf` userland polling suffers short-connection races and leaks.
   Running a config containing `app:` rules on darwin fails loudly with
   `app rules are unsupported on darwin without Network Extension` rather than silently leaking direct.
-- **Domain rules**: when `dns:` is configured on darwin (without `app:` rules), `labctl` starts the
+- **Domain rules**: when `dns:` is configured on darwin (without `app:` rules), `wooctl` starts the
   split-DNS forwarder and installs dynamic `/32` host routes for tunnel-matched answers, cleaned up on `Close()`.
 
 ## Known protocol limits & privacy policy
