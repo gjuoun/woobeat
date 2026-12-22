@@ -2,7 +2,7 @@
 # server-b2-userspace-direct-e2e-linux.sh - Wave5 E2 userspace-client direct LAN peer
 # acceptance in one disposable Linux container with four netns (server stays kernel):
 #   root netns : client A (alice, coordinator client, local split DNS)
-#   wgsrv      : labctl srv (coordinator + WireGuard egress node)
+#   wgsrv      : wooctl srv (coordinator + WireGuard egress node)
 #   clientb    : client B (bob, coordinator client)
 #   upstream   : HTTP echo target 198.18.77.10:8080 behind wgsrv's veth-srv egress
 set -euo pipefail
@@ -13,7 +13,7 @@ CT=woobeat-server-b2-userspace-e2e
 IMG=ubuntu:24.04
 WORK=${WORK:-/tmp/jun/server-b2-userspace-e2e}
 LOG=$WORK/server-b2-userspace-e2e-linux.log
-BIN=$WORK/labctl-linux-arm64
+BIN=$WORK/wooctl-linux-arm64
 A_PORT=51831
 B_PORT=51832
 
@@ -69,9 +69,9 @@ trap cleanup EXIT
 # Clear any stale same-name container before starting the single instance.
 "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true
 
-# 1. Build linux/arm64 labctl from the mounted repo.
-(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/labctl) \
-  || fail "go build labctl failed"
+# 1. Build linux/arm64 wooctl from the mounted repo.
+(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/wooctl) \
+  || fail "go build wooctl failed"
 
 # 2. Provision disposable container.
 RUN_ARGS=(run -d --name "$CT" --privileged --cap-add NET_ADMIN --cap-add SYS_ADMIN
@@ -117,8 +117,8 @@ log "container_dig=$(dcsh 'dig -v 2>&1 | head -1')"
 log "container_python=$(dcsh 'python3 --version 2>&1')"
 
 dcsh 'mkdir -p /root/e2e'
-"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/labctl" >/dev/null
-dcsh 'chmod +x /root/e2e/labctl'
+"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/wooctl" >/dev/null
+dcsh 'chmod +x /root/e2e/wooctl'
 dcsh 'umask 077
 wg genkey > /root/e2e/srv.key;  wg pubkey < /root/e2e/srv.key  > /root/e2e/srv.pub
 wg genkey > /root/e2e/cliA.key; wg pubkey < /root/e2e/cliA.key > /root/e2e/cliA.pub
@@ -399,8 +399,8 @@ stop_by_pidfile() {
 }
 
 # Assertion 1 (direct): start srv, then A, then B; both advertise and opt in to direct peers.
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/labctl srv -c /root/e2e/cfg-server.yaml > /root/e2e/srv.log 2>&1'
-wait_for_log /root/e2e/srv.log 'labctl: interface woobeat-srv up' srv \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/wooctl srv -c /root/e2e/cfg-server.yaml > /root/e2e/srv.log 2>&1'
+wait_for_log /root/e2e/srv.log 'wooctl: interface woobeat-srv up' srv \
   || fail "server did not come up"
 log "=== srv.log (first start) ==="
 dc cat /root/e2e/srv.log | tee -a "$LOG"
@@ -418,8 +418,8 @@ dcsh "grep -v private-key /root/e2e/cfg-bob.yaml" | tee -a "$LOG"
 log "=== cfg-server.yaml (no key material) ==="
 dcsh "grep -v private-key /root/e2e/cfg-server.yaml" | tee -a "$LOG"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/labctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA.log 2>&1'
-wait_for_log /root/e2e/cliA.log 'labctl: interface woobeat up' cliA \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/wooctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA.log 2>&1'
+wait_for_log /root/e2e/cliA.log 'wooctl: interface woobeat up' cliA \
   || fail "client A did not come up"
 log "=== cliA.log ==="
 dc cat /root/e2e/cliA.log | tee -a "$LOG"
@@ -428,7 +428,7 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 dcsh 'ping -c 1 -W 1 10.191.0.1 >/dev/null 2>&1' || fail "client A cannot reach server tunnel IP after bringup"
-dcsh 'grep -q "labctl: carrier userspace" /root/e2e/cliA.log' || fail "client A did not report carrier userspace"
+dcsh 'grep -q "wooctl: carrier userspace" /root/e2e/cliA.log' || fail "client A did not report carrier userspace"
 for _ in $(seq 1 40); do
   if dcsh 'test -s /tmp/woobeat-state.json && grep -q "\"carrier\": \"userspace\"" /tmp/woobeat-state.json'; then
     break
@@ -437,17 +437,17 @@ for _ in $(seq 1 40); do
 done
 dcsh 'test -s /tmp/woobeat-state.json && grep -q "\"carrier\": \"userspace\"" /tmp/woobeat-state.json' \
   || fail "client A state file missing userspace carrier: [$(dcsh 'cat /tmp/woobeat-state.json 2>&1 || true')]"
-STATUS_OUT=$(dc /root/e2e/labctl status 2>&1 || true)
-log "=== labctl status (root netns, userspace client A) ==="
+STATUS_OUT=$(dc /root/e2e/wooctl status 2>&1 || true)
+log "=== wooctl status (root netns, userspace client A) ==="
 printf '%s\n' "$STATUS_OUT" | tee -a "$LOG"
 printf '%s\n' "$STATUS_OUT" | grep -qF 'handshake: unavailable (userspace)' \
-  || fail "labctl status missing 'handshake: unavailable (userspace)' line: [$STATUS_OUT]"
+  || fail "wooctl status missing 'handshake: unavailable (userspace)' line: [$STATUS_OUT]"
 printf '%s\n' "$STATUS_OUT" | grep -qF 'carrier: userspace' \
-  || fail "labctl status missing 'carrier: userspace' line: [$STATUS_OUT]"
+  || fail "wooctl status missing 'carrier: userspace' line: [$STATUS_OUT]"
 log "assert_status_userspace=ok"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/labctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB.log 2>&1'
-wait_for_log /root/e2e/cliB.log 'labctl: interface woobeat up' cliB \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB.log 2>&1'
+wait_for_log /root/e2e/cliB.log 'wooctl: interface woobeat up' cliB \
   || fail "client B did not come up"
 log "=== cliB.log ==="
 dc cat /root/e2e/cliB.log | tee -a "$LOG"
@@ -457,7 +457,7 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 [ "$B_PING_SRV" -eq 1 ] || fail "client B ping to 10.191.0.1 failed after bringup"
-dcsh 'grep -q "labctl: carrier userspace" /root/e2e/cliB.log' || fail "client B did not report carrier userspace"
+dcsh 'grep -q "wooctl: carrier userspace" /root/e2e/cliB.log' || fail "client B did not report carrier userspace"
 
 A_UDP=$(a_udp_socket)
 B_UDP=$(b_udp_socket)
@@ -613,8 +613,8 @@ stop_by_pidfile clientB /root/e2e/cliB.pid cliB-direct-off
 write_client_cfg bob cliB.key tokB nodeB.token cacheB-off.json "" "$FP" true "$B_PORT" false
 log "=== cfg-bob.yaml (direct-peers false, no key material) ==="
 dcsh "grep -v private-key /root/e2e/cfg-bob.yaml" | tee -a "$LOG"
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/labctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB-off.log 2>&1'
-wait_for_log /root/e2e/cliB-off.log 'labctl: interface woobeat up' cliB-off \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB-off.log 2>&1'
+wait_for_log /root/e2e/cliB-off.log 'wooctl: interface woobeat up' cliB-off \
   || fail "client B (direct-peers false) did not come up"
 log "=== cliB-off.log ==="
 dc cat /root/e2e/cliB-off.log | tee -a "$LOG"
@@ -624,7 +624,7 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 [ "$B_PING_SRV2" -eq 1 ] || fail "client B (direct-peers false) ping to 10.191.0.1 failed"
-dcsh 'grep -q "labctl: carrier userspace" /root/e2e/cliB-off.log' || fail "client B (direct-peers false) did not report carrier userspace"
+dcsh 'grep -q "wooctl: carrier userspace" /root/e2e/cliB-off.log' || fail "client B (direct-peers false) did not report carrier userspace"
 log "=== B userspace link/udp (direct-peers false) ==="
 B_UDP_RESTART=$(b_udp_socket)
 log "b_link=[$(b_link_brief)] b_udp=[$B_UDP_RESTART]"
@@ -680,9 +680,9 @@ dc cat /root/e2e/cliA.log | tee -a "$LOG"
 log "=== srv.log (teardown) ==="
 dc cat /root/e2e/srv.log | tee -a "$LOG"
 
-dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliB-off.log' || fail "clientB (direct-peers false) missing down line"
-dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliA.log' || fail "clientA missing down line"
-dcsh 'grep -q "labctl: interface woobeat-srv down" /root/e2e/srv.log' || fail "server missing down line"
+dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliB-off.log' || fail "clientB (direct-peers false) missing down line"
+dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliA.log' || fail "clientA missing down line"
+dcsh 'grep -q "wooctl: interface woobeat-srv down" /root/e2e/srv.log' || fail "server missing down line"
 
 if dc ip link show woobeat >/dev/null 2>&1; then fail "woobeat link still exists in root netns"; fi
 if dcsh 'ip -n clientb link show woobeat' >/dev/null 2>&1; then fail "woobeat link still exists in clientb netns"; fi
@@ -693,7 +693,7 @@ if dcsh 'test -e /tmp/woobeat-state.json || test -e /tmp/woobeat-server-state.js
   dcsh 'ls -l /tmp/woobeat-state.json /tmp/woobeat-server-state.json 2>/dev/null || true' | tee -a "$LOG"
   fail "state file still exists after teardown"
 fi
-if dcsh 'pgrep -x labctl >/dev/null'; then fail "labctl process still running after teardown"; fi
+if dcsh 'pgrep -x wooctl >/dev/null'; then fail "wooctl process still running after teardown"; fi
 log "teardown_checks=links_absent nft_absent state_absent procs_absent"
 
 log "server-b2-userspace-e2e: PASS direct=ok fallback=ok switch-off=ok isolation=ok teardown=clean"
