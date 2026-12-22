@@ -1,26 +1,26 @@
 # Observability: opt-in pprof and measurement counters
 
-`labctl` can expose a local-only debug surface for performance attribution
+`wooctl` can expose a local-only debug surface for performance attribution
 (M3-W1). It is **off by default with zero behavior change**. It is a
 measurement aid only: **not a stable API, not a product gate**, and not part
 of any wire/config compatibility contract.
 
 ## Enabling
 
-Set `WOOBEAT_PPROF_ADDR` before invoking `labctl`:
+Set `WOOBEAT_PPROF_ADDR` before invoking `wooctl`:
 
 ```sh
-WOOBEAT_PPROF_ADDR=127.0.0.1:6060 sudo -E ./labctl up -c configs/client.yaml
+WOOBEAT_PPROF_ADDR=127.0.0.1:6060 sudo -E ./wooctl up -c configs/client.yaml
 # IPv6 loopback
-WOOBEAT_PPROF_ADDR='[::1]:6060' sudo -E ./labctl up -c configs/client.yaml
+WOOBEAT_PPROF_ADDR='[::1]:6060' sudo -E ./wooctl up -c configs/client.yaml
 ```
 
 - Unset or empty: no listener, no server goroutine, no log line (default).
 - Non-empty: must be a literal loopback IP with a port (`127.0.0.0/8` or
   `::1`). Hostnames (`localhost`), wildcard addresses (`0.0.0.0`, `::`,
   `:6060`) and LAN addresses are rejected before any subcommand runs:
-  `labctl` prints an error to stderr and exits with status `2`.
-- When enabled, `labctl` prints exactly one line to stderr with the bound
+  `wooctl` prints an error to stderr and exits with status `2`.
+- When enabled, `wooctl` prints exactly one line to stderr with the bound
   address.
 - The server lives for the process lifetime; there is no graceful shutdown.
 - The environment variable is read before subcommand dispatch (`up`, `srv`,
