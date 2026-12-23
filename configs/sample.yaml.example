@@ -1,4 +1,4 @@
-# Sample labctl client configuration (YAML is the only supported format).
+# Sample wooctl client configuration (YAML is the only supported format).
 # Copy to configs/lab.yaml — that path is gitignored — then fill in real keys.
 # The keys below are disposable placeholders from `openssl rand -base64 32`,
 # never a real identity.

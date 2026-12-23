@@ -38,12 +38,12 @@ func resolveResetDarwinService(state State, hasState bool, opts ResetOptions, de
 	}
 	service, err := detectDarwinService(deps.Output, "")
 	if err != nil {
-		warnReset(deps.Audit, "labctl reset: warning: could not detect darwin dns service: %v; skipping dns restore\n", err)
+		warnReset(deps.Audit, "wooctl reset: warning: could not detect darwin dns service: %v; skipping dns restore\n", err)
 		if opts.DryRun {
-			warnReset(deps.Audit, "labctl reset: warning: using placeholder service <detected-service> for dry-run\n")
+			warnReset(deps.Audit, "wooctl reset: warning: using placeholder service <detected-service> for dry-run\n")
 			return "<detected-service>", nil
 		}
-		warnReset(deps.Audit, "labctl reset: warning: skipping dns restore\n")
+		warnReset(deps.Audit, "wooctl reset: warning: skipping dns restore\n")
 		return "", err
 	}
 	return service, nil
@@ -77,11 +77,11 @@ func resetDarwinRoutes(state State, deps ResetDeps) error {
 func resetDarwinDefaultRouteWarning(deps ResetDeps) error {
 	out, err := deps.Output("route", "-n", "get", "default")
 	if err != nil {
-		warnReset(deps.Audit, "labctl reset: warning: no default route found (route -n get default failed: %v); check gateway manually\n", err)
+		warnReset(deps.Audit, "wooctl reset: warning: no default route found (route -n get default failed: %v); check gateway manually\n", err)
 		return nil
 	}
 	if parseDarwinDefaultInterface(out) == "" {
-		warnReset(deps.Audit, "labctl reset: warning: no default route found; check gateway manually\n")
+		warnReset(deps.Audit, "wooctl reset: warning: no default route found; check gateway manually\n")
 	}
 	return nil
 }

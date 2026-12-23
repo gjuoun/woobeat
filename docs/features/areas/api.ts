@@ -4,8 +4,8 @@ import type { MapNodes } from "../dsl.ts";
 export const nodes: MapNodes = {
 	serve: feature({
 		status: "live",
-		does: "labctl serve runs the control API server on the configured listen address",
-		ui: "cmd/labctl/serve.go",
+		does: "wooctl serve runs the control API server on the configured listen address",
+		ui: "cmd/wooctl/serve.go",
 		expect: "LAB_REPO=$PWD bash ~/.notebook/project/gjuoun/woobeat/plan/scripts/healthz-smoke.sh → healthz-smoke: PASS",
 	}),
 	healthz: feature({

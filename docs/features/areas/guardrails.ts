@@ -16,7 +16,7 @@ export const nodes: MapNodes = {
 	}),
 	dist: feature({
 		status: "live",
-		does: "scripts/build-release.sh builds static CGO_ENABLED=0 portable labctl binaries for linux and darwin with SHA256SUMS",
+		does: "scripts/build-release.sh builds static CGO_ENABLED=0 portable wooctl binaries for linux and darwin with SHA256SUMS",
 		ui: "scripts/build-release.sh",
 		expect: "bash scripts/build-release.sh --out-dir /tmp/woobeat-dist-check && test -f /tmp/woobeat-dist-check/SHA256SUMS → exit 0",
 	}),

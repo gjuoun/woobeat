@@ -12,7 +12,7 @@ usage() {
   cat <<'USAGE'
 usage: scripts/build-release.sh [--targets os/arch,...] [--version v] [--commit sha] [--out-dir dir]
 
-Builds static labctl binaries for the requested targets and writes SHA256SUMS.
+Builds static wooctl binaries for the requested targets and writes SHA256SUMS.
 Defaults: targets=linux/amd64,linux/arm64,darwin/arm64,darwin/amd64 version=dev out-dir=dist (or $OUT_DIR)
 USAGE
 }
@@ -114,12 +114,12 @@ for target in "${target_list[@]}"; do
     echo "error: invalid target (want os/arch): $target" >&2
     exit 2
   fi
-  name="labctl-${os}-${arch}"
+  name="wooctl-${os}-${arch}"
   out="${out_dir}/${name}"
   echo "building ${os}/${arch} -> ${out}"
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
     -ldflags "-s -w -X main.buildVersion=${version} -X main.buildCommit=${commit} -X main.buildDate=${build_date}" \
-    -o "$out" ./cmd/labctl
+    -o "$out" ./cmd/wooctl
   artifacts+=("$name")
   if [[ "$target" == "darwin/amd64" ]]; then
     darwin_amd64_built=true
@@ -135,10 +135,10 @@ if [[ ${#artifacts[@]} -eq 0 ]]; then
 fi
 
 if [[ "$darwin_amd64_built" == true && "$darwin_arm64_built" == true ]] && command -v lipo >/dev/null 2>&1; then
-  universal="${out_dir}/labctl-darwin-universal"
-  lipo -create "${out_dir}/labctl-darwin-arm64" "${out_dir}/labctl-darwin-amd64" -output "$universal"
+  universal="${out_dir}/wooctl-darwin-universal"
+  lipo -create "${out_dir}/wooctl-darwin-arm64" "${out_dir}/wooctl-darwin-amd64" -output "$universal"
   chmod +x "$universal"
-  artifacts+=("labctl-darwin-universal")
+  artifacts+=("wooctl-darwin-universal")
 fi
 
 (

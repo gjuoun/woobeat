@@ -79,8 +79,8 @@ func TestCmdSrvMissingConfigFile(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("cmdSrv missing file = %d, want 1 (stderr: %s)", code, stderr)
 	}
-	if !strings.Contains(stderr, "labctl: srv:") {
-		t.Errorf("stderr = %q, want labctl: srv: prefix", stderr)
+	if !strings.Contains(stderr, "wooctl: srv:") {
+		t.Errorf("stderr = %q, want wooctl: srv: prefix", stderr)
 	}
 }
 
@@ -103,10 +103,10 @@ peers:
 }
 
 func TestCmdSrvCarrierLine(t *testing.T) {
-	if got := srvCarrierLine("userspace", "eth0", "woobeat"); got != "labctl: carrier userspace (egress eth0, dns-suffix woobeat)" {
+	if got := srvCarrierLine("userspace", "eth0", "woobeat"); got != "wooctl: carrier userspace (egress eth0, dns-suffix woobeat)" {
 		t.Errorf("srvCarrierLine(userspace) = %q", got)
 	}
-	if got := srvCarrierLine("kernel", "eth1", "corp.example"); got != "labctl: carrier kernel (egress eth1, dns-suffix corp.example)" {
+	if got := srvCarrierLine("kernel", "eth1", "corp.example"); got != "wooctl: carrier kernel (egress eth1, dns-suffix corp.example)" {
 		t.Errorf("srvCarrierLine(kernel) = %q", got)
 	}
 }

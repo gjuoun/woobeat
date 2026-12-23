@@ -13,25 +13,25 @@ var downSignalTimeout = 10 * time.Second
 
 func cmdDown(args []string) int {
 	if len(args) > 0 {
-		fmt.Fprintf(os.Stderr, "labctl: down takes no arguments, got %v\n", args)
+		fmt.Fprintf(os.Stderr, "wooctl: down takes no arguments, got %v\n", args)
 		return 2
 	}
 	clientState, clientFound, err := loadDownState("client", wg.LoadState)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: down: %v\n", err)
 		return 1
 	}
 	serverState, serverFound, err := loadDownState("server", wg.LoadServerState)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: down: %v\n", err)
 		return 1
 	}
 	if !clientFound && !serverFound {
-		fmt.Fprintln(os.Stdout, "labctl: down: already cleaned (no woobeat state found)")
+		fmt.Fprintln(os.Stdout, "wooctl: down: already cleaned (no woobeat state found)")
 		return 0
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "labctl: down needs root: removing routes is privileged.")
+		fmt.Fprintln(os.Stderr, "wooctl: down needs root: removing routes is privileged.")
 		fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s down\n", os.Args[0])
 		return exitNeedsRoot
 	}
@@ -50,35 +50,35 @@ func cmdDown(args []string) int {
 		_, stateStillPresent := os.Stat(wg.StatePath)
 		if !clientSignaled || stateStillPresent == nil {
 			if err := wg.CleanupLeftovers(clientState, os.Stdout); err != nil {
-				fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: down: %v\n", err)
 				status = 1
 			}
 		}
 		if err := wg.RemoveState(); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: down: %v\n", err)
 			status = 1
 		}
 		if clientSignaled {
-			fmt.Printf("labctl: interface %s down\n", clientState.Interface)
+			fmt.Printf("wooctl: interface %s down\n", clientState.Interface)
 		} else {
-			fmt.Printf("labctl: interface %s down (leftovers cleaned)\n", clientState.Interface)
+			fmt.Printf("wooctl: interface %s down (leftovers cleaned)\n", clientState.Interface)
 		}
 	}
 	if serverFound {
 		_, stateStillPresent := os.Stat(wg.ServerStatePath)
 		if !serverSignaled || stateStillPresent == nil {
 			if err := wg.CleanupLeftovers(serverState, os.Stdout); err != nil {
-				fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: down: %v\n", err)
 				status = 1
 			}
 		}
 		if err := wg.RemoveServerState(); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: down: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: down: %v\n", err)
 			status = 1
 		} else if !serverSignaled {
-			fmt.Printf("labctl: removed server leftovers (interface %s)\n", serverState.Interface)
+			fmt.Printf("wooctl: removed server leftovers (interface %s)\n", serverState.Interface)
 		} else {
-			fmt.Printf("labctl: interface %s down\n", serverState.Interface)
+			fmt.Printf("wooctl: interface %s down\n", serverState.Interface)
 		}
 	}
 	return status
@@ -97,7 +97,7 @@ func loadDownState(kind string, load func() (wg.State, error)) (wg.State, bool, 
 
 func signalAndWait(pid int) bool {
 	if err := terminateProcess(pid); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: down: signal %d: %v\n", pid, err)
+		fmt.Fprintf(os.Stderr, "wooctl: down: signal %d: %v\n", pid, err)
 		return false
 	}
 	deadline := time.Now().Add(downSignalTimeout)
@@ -107,6 +107,6 @@ func signalAndWait(pid int) bool {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	fmt.Fprintf(os.Stderr, "labctl: down: pid %d did not exit, cleaning leftovers anyway\n", pid)
+	fmt.Fprintf(os.Stderr, "wooctl: down: pid %d did not exit, cleaning leftovers anyway\n", pid)
 	return false
 }

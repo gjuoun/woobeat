@@ -26,21 +26,21 @@ func cmdSrv(args []string) int {
 		return 2
 	}
 	if *confPath == "" {
-		fmt.Fprintln(os.Stderr, "labctl: srv needs -c <file.yaml>")
+		fmt.Fprintln(os.Stderr, "wooctl: srv needs -c <file.yaml>")
 		return 2
 	}
 	conf, err := config.LoadFile(*confPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: srv: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: srv: %v\n", err)
 		return 1
 	}
 	if !conf.IsServer() {
-		fmt.Fprintln(os.Stderr, "labctl: srv: config is not a server config (want top-level mode: server)")
+		fmt.Fprintln(os.Stderr, "wooctl: srv: config is not a server config (want top-level mode: server)")
 		return 1
 	}
 
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "labctl: srv needs root: creating a WireGuard interface, enabling forwarding and installing firewall rules are privileged operations.")
+		fmt.Fprintln(os.Stderr, "wooctl: srv needs root: creating a WireGuard interface, enabling forwarding and installing firewall rules are privileged operations.")
 		fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s srv -c %s\n", os.Args[0], *confPath)
 		return exitNeedsRoot
 	}
@@ -56,7 +56,7 @@ func cmdSrv(args []string) int {
 		coordCfg = conf.Server.Coord
 		addrs := conf.Addresses.Prefixes()
 		if len(addrs) == 0 {
-			fmt.Fprintln(os.Stderr, "labctl: srv: coordinator: config has no interface address")
+			fmt.Fprintln(os.Stderr, "wooctl: srv: coordinator: config has no interface address")
 			return 1
 		}
 		poolStr := conf.Server.Pool
@@ -65,12 +65,12 @@ func cmdSrv(args []string) int {
 		}
 		pool, err := netip.ParsePrefix(poolStr)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator pool %q: %v\n", poolStr, err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator pool %q: %v\n", poolStr, err)
 			return 1
 		}
 		publicKey, err := wg.DerivePublicKey(conf.PrivateKey)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: derive public key: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: derive public key: %v\n", err)
 			return 1
 		}
 		reg, err := coord.NewRegistry(coord.RegistryConfig{
@@ -84,16 +84,16 @@ func cmdSrv(args []string) int {
 			StatePath:       coordCfg.StateFile,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: %v\n", err)
 			return 1
 		}
 		hashes, err := loadBootstrapTokenHashes(coordCfg.BootstrapTokensFile)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: %v\n", err)
 			return 1
 		}
 		if err := reg.AddBootstrapHashes(hashes); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: %v\n", err)
 			return 1
 		}
 
@@ -104,11 +104,11 @@ func cmdSrv(args []string) int {
 			for _, p := range conf.Peers {
 				prefixes := p.AllowedIPs.Prefixes()
 				if len(prefixes) == 0 {
-					fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: peer %q has no allowed-ips\n", p.Name)
+					fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: peer %q has no allowed-ips\n", p.Name)
 					return 1
 				}
 				if err := reg.ImportNode(p.Name, p.PublicKey.String(), prefixes[0].Addr()); err != nil {
-					fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: import peer %q: %v\n", p.Name, err)
+					fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: import peer %q: %v\n", p.Name, err)
 					return 1
 				}
 			}
@@ -126,7 +126,7 @@ func cmdSrv(args []string) int {
 			fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s srv -c %s\n", os.Args[0], *confPath)
 			return exitNeedsRoot
 		}
-		fmt.Fprintf(os.Stderr, "labctl: srv: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: srv: %v\n", err)
 		return 1
 	}
 
@@ -135,20 +135,20 @@ func cmdSrv(args []string) int {
 	if registry != nil && coordCfg != nil {
 		listenIP, err := coordListenIP(coordCfg.Listen)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: %v\n", err)
 			_ = tunnel.Close()
 			return 1
 		}
 		certFile, keyFile, fingerprint, err := coord.EnsureTLSFiles(coordCfg.StateFile, listenIP)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator TLS: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator TLS: %v\n", err)
 			_ = tunnel.Close()
 			return 1
 		}
-		fmt.Printf("labctl: coordinator https://%s (cert-sha256 %s)\n", coordCfg.Listen, fingerprint)
+		fmt.Printf("wooctl: coordinator https://%s (cert-sha256 %s)\n", coordCfg.Listen, fingerprint)
 		ln, err := net.Listen("tcp", coordCfg.Listen)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: srv: coordinator listen %s: %v\n", coordCfg.Listen, err)
+			fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator listen %s: %v\n", coordCfg.Listen, err)
 			_ = tunnel.Close()
 			return 1
 		}
@@ -157,25 +157,25 @@ func cmdSrv(args []string) int {
 		if coordCfg.AdminTokenFile != "" {
 			hashes, err := loadBootstrapTokenHashes(coordCfg.AdminTokenFile)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "labctl: srv: coordinator: admin token: %v (admin endpoints disabled)\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: srv: coordinator: admin token: %v (admin endpoints disabled)\n", err)
 			} else {
 				adminTokenHashes = hashes
 			}
 		}
 		handler := coord.NewHandler(registry, coord.HandlerOptions{AdminTokenHashes: adminTokenHashes, OnChange: func(s coord.Snapshot) {
 			if err := tunnel.UpdatePeers(peersFromSnapshot(s)); err != nil {
-				fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: coordinator apply: %v\n", err)
 			}
 		}})
 		coordServer = coord.NewCoordServer(coordCfg.Listen, handler)
 		go func() {
 			if err := coordServer.ServeTLS(ln, certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				fmt.Fprintf(os.Stderr, "labctl: coordinator serve: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: coordinator serve: %v\n", err)
 			}
 		}()
 	}
 
-	fmt.Printf("labctl: interface %s up (addr %s, %d peers)\n",
+	fmt.Printf("wooctl: interface %s up (addr %s, %d peers)\n",
 		tunnel.Interface(), effectiveConf.Addresses[0], tunnel.PeerCount())
 	egress, dnsSuffix := "", ""
 	if conf.Server != nil {
@@ -184,9 +184,9 @@ func cmdSrv(args []string) int {
 	state := tunnel.State(*confPath)
 	fmt.Println(srvCarrierLine(state.Carrier, egress, dnsSuffix))
 	if err := wg.SaveServerState(state); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: warning: %v (labctl down will not find this tunnel)\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: warning: %v (wooctl down will not find this tunnel)\n", err)
 	}
-	fmt.Printf("labctl: state %s (pid %d)\n", wg.ServerStatePath, state.PID)
+	fmt.Printf("wooctl: state %s (pid %d)\n", wg.ServerStatePath, state.PID)
 
 	var observedTicker *time.Ticker
 	var observedTick <-chan time.Time
@@ -206,11 +206,11 @@ func cmdSrv(args []string) int {
 	if observedTicker != nil {
 		observedTicker.Stop()
 	}
-	fmt.Println("labctl: teardown requested")
+	fmt.Println("wooctl: teardown requested")
 	if coordServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := coordServer.Shutdown(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: coordinator shutdown: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: coordinator shutdown: %v\n", err)
 		}
 		cancel()
 		if coordListener != nil {
@@ -218,26 +218,26 @@ func cmdSrv(args []string) int {
 		}
 	}
 	if err := tunnel.Close(); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: teardown: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: teardown: %v\n", err)
 		return 1
 	}
 	if err := wg.RemoveServerState(); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: warning: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: warning: %v\n", err)
 	}
-	fmt.Printf("labctl: interface %s down\n", state.Interface)
+	fmt.Printf("wooctl: interface %s down\n", state.Interface)
 	return 0
 }
 
 const serverObservedEndpointInterval = 30 * time.Second
 
 func srvCarrierLine(carrier, egress, dnsSuffix string) string {
-	return fmt.Sprintf("labctl: carrier %s (egress %s, dns-suffix %s)", carrier, egress, dnsSuffix)
+	return fmt.Sprintf("wooctl: carrier %s (egress %s, dns-suffix %s)", carrier, egress, dnsSuffix)
 }
 
 func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) {
 	st, err := tunnel.Status()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: server observed endpoints: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: server observed endpoints: %v\n", err)
 		return
 	}
 	if len(st.Peers) == 0 {
@@ -263,10 +263,10 @@ func reportObservedEndpoints(tunnel *wg.ServerTunnel, registry *coord.Registry) 
 	}
 	_, updateErrs, err := registry.SetObservedEndpointsBatch(updates)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: server observed endpoints: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: server observed endpoints: %v\n", err)
 	}
 	for name, uerr := range updateErrs {
-		fmt.Fprintf(os.Stderr, "labctl: server observed endpoint for %s: %v\n", name, uerr)
+		fmt.Fprintf(os.Stderr, "wooctl: server observed endpoint for %s: %v\n", name, uerr)
 	}
 }
 

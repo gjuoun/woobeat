@@ -24,7 +24,7 @@ configs/*.yaml ──▶ internal/config ──▶ internal/wg.Device ──▶ 
 
                  internal/rules: tunnel CIDR set ──▶ Route | Direct (longest prefix)
 
-                 internal/api: GET /healthz  (labctl serve, no root)
+                 internal/api: GET /healthz  (wooctl serve, no root)
 ```
 
 Data flow of one packet: the kernel hands the utun a packet the OS decided to send
@@ -36,7 +36,7 @@ is untouched by construction rather than by policy code.
 
 Layout:
 
-- `cmd/labctl` — CLI: `up`, `down`, `srv`, `serve`, `status` (plus `-h`/`--help`/`help`).
+- `cmd/wooctl` — CLI: `up`, `down`, `srv`, `serve`, `status` (plus `-h`/`--help`/`help`).
 - `internal/config` — YAML parser: strict types, field-named errors, `allowed-ips` host aliases, `!command` secrets.
 - `internal/wg` — embedded device, UAPI conversion, TUN bring-up (`tun_darwin.go` with
   `ifconfig`/`route`, `tun_linux.go` with `ip`), routes, state file.
@@ -51,9 +51,9 @@ Bringing a tunnel up needs root: the `utun` device, its address and the route
 entries are all privileged.
 
 ```sh
-go build -o labctl ./cmd/labctl
-sudo ./labctl up -c configs/lab.yaml    # foreground; Ctrl-C removes routes and closes the interface
-sudo ./labctl down                      # or tear down what the state file records
+go build -o wooctl ./cmd/wooctl
+sudo ./wooctl up -c configs/lab.yaml    # foreground; Ctrl-C removes routes and closes the interface
+sudo ./wooctl down                      # or tear down what the state file records
 ```
 
 Non-root runs never fail silently: they print why and the exact command to run, then exit
@@ -73,23 +73,23 @@ Non-root runs never fail silently: they print why and the exact command to run, 
 Cross-build the Linux binary (the e2e containers are linux/arm64):
 
 ```sh
-GOOS=linux GOARCH=arm64 go build -o /tmp/labctl-linux-arm64 ./cmd/labctl
+GOOS=linux GOARCH=arm64 go build -o /tmp/wooctl-linux-arm64 ./cmd/wooctl
 ```
 
 `exit 77` is not a macOS-only contract: a non-root Linux run fails the same check (no
 `CAP_NET_ADMIN`), so it prints the sudo line and exits `77`; inside a root container the
 check simply passes.
 
-`labctl down` leftovers are implemented on Linux: `wg.CleanupLeftovers`
+`wooctl down` leftovers are implemented on Linux: `wg.CleanupLeftovers`
 (`internal/wg/tun_linux.go`) removes the nft table, ip rules, routes and link recorded in
-the state file (client and server sequences in `internal/wg/state.go`), and `cmd/labctl/down.go`
+the state file (client and server sequences in `internal/wg/state.go`), and `cmd/wooctl/down.go`
 signals a live `up`/`srv` process first, then falls back to that cleanup for a killed
 process. See `experiments/wave5-down-audit-2026-12-16.md`.
 
 The control API needs no privileges:
 
 ```sh
-./labctl serve -addr 127.0.0.1:9127
+./wooctl serve -addr 127.0.0.1:9127
 curl -s http://127.0.0.1:9127/healthz   # {"status":"ok"}
 ```
 
@@ -101,23 +101,23 @@ This brings up one client tunnel and proves that packets cross it. Steps marked 
 
 `go.mod` declares Go 1.23.1. Install that version or newer, then confirm with `go version`.
 
-### Step 2: Build labctl and read its surface
+### Step 2: Build wooctl and read its surface
 
 ```sh
-go build -o labctl ./cmd/labctl
-./labctl --help
+go build -o wooctl ./cmd/wooctl
+./wooctl --help
 ```
 
 Output captured on the build host:
 
 ```
-labctl: experimental WireGuard backend (up|down|srv|serve|status)
+wooctl: experimental WireGuard backend (up|down|srv|serve|status)
 
-  labctl up    -c <file.yaml> bring the tunnel up (needs sudo) and stay in the foreground
-  labctl down                 tear down the tunnel recorded in the state file
-  labctl srv   -c <file.yaml> bring up the server egress tunnel (Linux kernel carrier only, needs sudo)
-  labctl serve [-addr ADDR]   run the local control API (default 127.0.0.1:9127)
-  labctl status               show tunnel status from the client/server state files
+  wooctl up    -c <file.yaml> bring the tunnel up (needs sudo) and stay in the foreground
+  wooctl down                 tear down the tunnel recorded in the state file
+  wooctl srv   -c <file.yaml> bring up the server egress tunnel (Linux kernel carrier only, needs sudo)
+  wooctl serve [-addr ADDR]   run the local control API (default 127.0.0.1:9127)
+  wooctl status               show tunnel status from the client/server state files
 
 configs are YAML only (.yaml/.yml): interface.private-key and peers[].preshared-key
 accept !command secrets (sh -c, fixed 30s timeout), and allowed-ips accepts host
@@ -185,51 +185,51 @@ Replace `<base64-private-key>` with the contents of `private.key`. Replace `<bas
 - `private-key`: this machine's private key. A `!command` tag keeps it out of the file (see Config essentials).
 - `mtu`: tunnel MTU. 1420 is the default, and the range is 1280 to 9000.
 - `peers[].public-key`: the peer's public key, never your own.
-- `peers[].endpoint`: where the peer listens. The loopback address reaches the second labctl in Step 7.
+- `peers[].endpoint`: where the peer listens. The loopback address reaches the second wooctl in Step 7.
 - `peers[].allowed-ips`: destinations that enter the tunnel. Other destinations keep the default route.
 - `peers[].keepalive`: seconds between keepalives. 25 keeps NAT mappings open.
 - Omitted: `listen-port` (the kernel picks a port), `carrier` (defaults to `auto`), and `dns` (no split-DNS forwarder).
 
 ### Step 5: Bring the tunnel up (Requires sudo)
 
-Run it without root first. labctl exits with code 77, which also proves that the YAML parsed:
+Run it without root first. wooctl exits with code 77, which also proves that the YAML parsed:
 
 ```sh
-./labctl up -c configs/lab.yaml
+./wooctl up -c configs/lab.yaml
 ```
 
 Captured without root:
 
 ```
-labctl: up needs root: creating a utun interface, assigning its address and installing routes are privileged operations.
-needs sudo: run  sudo ./labctl up -c configs/lab.yaml
+wooctl: up needs root: creating a utun interface, assigning its address and installing routes are privileged operations.
+needs sudo: run  sudo ./wooctl up -c configs/lab.yaml
 ```
 
 Then run it with root:
 
 ```sh
-sudo ./labctl up -c configs/lab.yaml
+sudo ./wooctl up -c configs/lab.yaml
 ```
 
-The command stays in the foreground. Ctrl-C removes the routes and closes the interface. If the process was killed, run `sudo ./labctl down` to remove what the state file records. This build did not capture the success output, because it could not run the command with root.
+The command stays in the foreground. Ctrl-C removes the routes and closes the interface. If the process was killed, run `sudo ./wooctl down` to remove what the state file records. This build did not capture the success output, because it could not run the command with root.
 
 ### Step 6: Check the state
 
 ```sh
-./labctl status
+./wooctl status
 ```
 
 With no tunnel, status exits with code 1:
 
 ```
-labctl: status: no state found (client /tmp/woobeat-state.json, server /tmp/woobeat-server-state.json)
+wooctl: status: no state found (client /tmp/woobeat-state.json, server /tmp/woobeat-server-state.json)
 ```
 
 With the tunnel up, status prints a `client:` section. The userspace carrier, which darwin uses, prints `handshake: unavailable (userspace)`. The device exposes no handshake counters in that mode, so status does not invent a value (`docs/coord.md`, "Local status"). Confirm the tunnel with a ping in Step 7.
 
 ### Step 7: Prove traffic crosses the tunnel (Requires sudo, Linux)
 
-Start a second labctl on UDP 55120 with its own key. Run it on another machine or in a separate Linux network namespace, because two labctl processes on one host that share a tunnel subnet can conflict. `scripts/server-b2-userspace-direct-e2e-linux.sh` wires two peers this way and is the reference for the setup.
+Start a second wooctl on UDP 55120 with its own key. Run it on another machine or in a separate Linux network namespace, because two wooctl processes on one host that share a tunnel subnet can conflict. `scripts/server-b2-userspace-direct-e2e-linux.sh` wires two peers this way and is the reference for the setup.
 
 ```yaml
 interface:
@@ -241,7 +241,7 @@ peers:
     allowed-ips: [10.191.0.2/32]
 ```
 
-Here `<base64-private-key>` is the second machine's private key, and `<base64-public-key>` is the first machine's public key. The second peer has no `endpoint`, because the first client dials it. Save this as `configs/peer-b.yaml` and start it with `sudo ./labctl up -c configs/peer-b.yaml`.
+Here `<base64-private-key>` is the second machine's private key, and `<base64-public-key>` is the first machine's public key. The second peer has no `endpoint`, because the first client dials it. Save this as `configs/peer-b.yaml` and start it with `sudo ./wooctl up -c configs/peer-b.yaml`.
 
 From the first machine, ping the second peer's tunnel address:
 
@@ -258,11 +258,11 @@ route -n get 192.0.2.1       # macOS
 
 The reported interface must not be `woobeat` or `utun<N>`.
 
-**You should now have:** a built `labctl`, a keypair, a client config at `configs/lab.yaml`, a tunnel that `labctl status` reports, and ping replies from `10.191.0.1`.
+**You should now have:** a built `wooctl`, a keypair, a client config at `configs/lab.yaml`, a tunnel that `wooctl status` reports, and ping replies from `10.191.0.1`.
 
 ## Tutorial 2 — Run your own egress server (Linux)
 
-The egress server runs `labctl srv` on Linux. Peers dial in, and the server forwards their traffic out of its own interface. `labctl srv` does not run on darwin (`docs/server.md`). This tutorial uses an `ubuntu:24.04` container, the same setup the e2e scripts use.
+The egress server runs `wooctl srv` on Linux. Peers dial in, and the server forwards their traffic out of its own interface. `wooctl srv` does not run on darwin (`docs/server.md`). This tutorial uses an `ubuntu:24.04` container, the same setup the e2e scripts use.
 
 ### Step 1: Provision the host
 
@@ -282,8 +282,8 @@ docker exec woobeat-srv sh -c 'ip link add wgprobe type wireguard && ip link del
 From the repository root on your workstation, cross-build the binary and copy it in. Use `GOARCH=amd64` for an x86 host:
 
 ```sh
-GOOS=linux GOARCH=arm64 go build -o /tmp/labctl-linux-arm64 ./cmd/labctl
-docker cp /tmp/labctl-linux-arm64 woobeat-srv:/root/labctl
+GOOS=linux GOARCH=arm64 go build -o /tmp/wooctl-linux-arm64 ./cmd/wooctl
+docker cp /tmp/wooctl-linux-arm64 woobeat-srv:/root/wooctl
 ```
 
 Open a shell in the container. The container runs as root, so the remaining server commands do not need `sudo`:
@@ -337,14 +337,14 @@ Restrict the file, since it holds a private key: `chmod 600 /root/configs/server
 ### Step 3: Start the server (Requires sudo outside a root container, Linux only)
 
 ```sh
-./labctl srv -c configs/server.yaml
+./wooctl srv -c configs/server.yaml
 ```
 
 The server stays in the foreground, holding the tunnel, the DNS listener and the forwarding rules until Ctrl-C. Leave it running, and open a second shell with `docker exec -it woobeat-srv sh` for the checks below.
 
 ### Step 4: Connect a client
 
-On the client machine, save this as `configs/lab.yaml` and bring it up with `sudo ./labctl up -c configs/lab.yaml`:
+On the client machine, save this as `configs/lab.yaml` and bring it up with `sudo ./wooctl up -c configs/lab.yaml`:
 
 ```yaml
 interface:
@@ -361,7 +361,7 @@ Replace the public key with the server's `server.pub`, and replace `198.51.100.1
 
 ### Step 5: Verify (Linux only)
 
-1. `./labctl status` on the server shows `mode: server`, `carrier: kernel` and `listen-port: 51820`. A peer reads `handshake never` until its client connects.
+1. `./wooctl status` on the server shows `mode: server`, `carrier: kernel` and `listen-port: 51820`. A peer reads `handshake never` until its client connects.
 2. From the client, ask the server for its own name: `dig +short @10.191.0.1 alice.woobeat A`. Expect `10.191.0.2`.
 3. Check isolation with a second client `bob` at `10.191.0.3/32`. From alice, `dig +short @10.191.0.1 bob.woobeat A` returns `10.191.0.3`, but `ping -c 2 10.191.0.3` gets no replies. This is expected. The server drops traffic between peer addresses, so a name that resolves is not a reachable host.
 4. Check egress yourself. The e2e scripts do not assert this step. Request an HTTP endpoint you control that echoes the caller's address, with `curl -fsS --max-time 5 http://<echo-host>/`. The reply should show the server's egress address, not the tunnel address.
@@ -373,7 +373,7 @@ cat /proc/sys/net/ipv4/ip_forward       # the value it had before srv started
 test -e /tmp/woobeat-server-state.json  # exit 1: the state file was removed
 ```
 
-**You should now have:** a Linux server running `labctl srv`, a client that completes a handshake, DNS answers for `<name>.woobeat`, peer-to-peer drops, and a clean teardown.
+**You should now have:** a Linux server running `wooctl srv`, a client that completes a handshake, DNS answers for `<name>.woobeat`, peer-to-peer drops, and a clean teardown.
 
 ## Tutorial 3 — Coordinator-managed peers
 
@@ -418,17 +418,17 @@ server:
 
 - `public-endpoint` and `pool` are `server:` keys, not `coord:` keys. `public-endpoint` is the `host:port` clients dial. `pool` is the tunnel address pool. It must sit inside the tunnel subnet and exclude the server's own address.
 - `coord.listen`: an intranet IP literal and port. Wildcard, public and hostname listeners are rejected at load.
-- `bootstrap-tokens-file`: the Step 1 file. labctl refuses a file that group or others can read.
+- `bootstrap-tokens-file`: the Step 1 file. wooctl refuses a file that group or others can read.
 - `state-file`: hashes of spent tokens and name allocations, mode `0600`. Keep it across restarts, so spent tokens stay spent.
 - Off by default: `admin-token-file` (the admin API then returns 404), `relay-pairs` and `direct-peers`.
 
 ### Step 3: Start the server and copy the pin (Requires sudo, Linux only)
 
 ```sh
-sudo ./labctl srv -c configs/server.yaml
+sudo ./wooctl srv -c configs/server.yaml
 ```
 
-At startup it prints `labctl: coordinator https://<listen> (cert-sha256 <64 hex>)`. Copy the 64 hex characters. Clients pin the self-signed certificate to this SHA-256 of its public key. No CA is involved.
+At startup it prints `wooctl: coordinator https://<listen> (cert-sha256 <64 hex>)`. Copy the 64 hex characters. Clients pin the self-signed certificate to this SHA-256 of its public key. No CA is involved.
 
 ### Step 4: Configure a client
 
@@ -462,11 +462,11 @@ Leave the direct-peer switches at their default, off.
 Put the client's Step 1 token at `/etc/woobeat/bootstrap.token` (mode `0600`), then run:
 
 ```sh
-sudo ./labctl up -c configs/lab.yaml
+sudo ./wooctl up -c configs/lab.yaml
 ls -l /etc/woobeat/
 ```
 
-On the first start, labctl sends the bootstrap token once in `POST /v1/register` and writes the node token and snapshot files. After that it polls `GET /v1/snapshot` every 10 seconds with the node token. An unchanged snapshot returns `304 Not Modified`. Expect `node.token` and `snapshot.json` at mode `-rw-------`. The client never rewrites the bootstrap token file.
+On the first start, wooctl sends the bootstrap token once in `POST /v1/register` and writes the node token and snapshot files. After that it polls `GET /v1/snapshot` every 10 seconds with the node token. An unchanged snapshot returns `304 Not Modified`. Expect `node.token` and `snapshot.json` at mode `-rw-------`. The client never rewrites the bootstrap token file.
 
 ### Step 6: Know the failure modes
 
@@ -574,7 +574,7 @@ A `.conf` file exits 1 with `unsupported config format .conf: use a .yaml file`.
 ### Reading status
 
 ```sh
-./labctl status
+./wooctl status
 ```
 
 - `mode` and `interface`: the tunnel's role and device name.
@@ -586,10 +586,10 @@ A `.conf` file exits 1 with `unsupported config format .conf: use a .yaml file`.
 ### Cleanup after down
 
 ```sh
-sudo ./labctl down
+sudo ./wooctl down
 ```
 
-`down` removes the tunnel that the state file records. With no state, it prints `labctl: down: already cleaned (no woobeat state found)` and exits 0. After a killed process, it removes leftovers: the nft table, ip rules, routes and link. On Linux, confirm with `ip link show woobeat`, which should fail. For a server, the checks in Tutorial 2, Step 5 apply.
+`down` removes the tunnel that the state file records. With no state, it prints `wooctl: down: already cleaned (no woobeat state found)` and exits 0. After a killed process, it removes leftovers: the nft table, ip rules, routes and link. On Linux, confirm with `ip link show woobeat`, which should fail. For a server, the checks in Tutorial 2, Step 5 apply.
 
 ### The handshake never completes
 
@@ -601,34 +601,34 @@ Check these in order:
 - **MTU.** If small pings work and large transfers stall, lower `mtu` on both sides.
 - **Coordinator pin.** In coordinator mode, `tls-fingerprint` must equal the printed `cert-sha256`.
 
-Run `labctl status` on both sides. `handshake never` on a peer line means no handshake has completed with that peer.
+Run `wooctl status` on both sides. `handshake never` on a peer line means no handshake has completed with that peer.
 
 ### Where the logs go
 
-`up` and `srv` write to stdout and stderr, which are the terminal in the foreground. To keep a record, redirect both streams: `sudo ./labctl up -c configs/lab.yaml > labctl.log 2>&1 &`. The e2e scripts record their runs this way.
+`up` and `srv` write to stdout and stderr, which are the terminal in the foreground. To keep a record, redirect both streams: `sudo ./wooctl up -c configs/lab.yaml > wooctl.log 2>&1 &`. The e2e scripts record their runs this way.
 
 ### After a pull
 
 Tear the old process down, rebuild, and bring the tunnel up again:
 
 ```sh
-sudo ./labctl down
-go build -o labctl ./cmd/labctl
-sudo ./labctl up -c configs/lab.yaml
+sudo ./wooctl down
+go build -o wooctl ./cmd/wooctl
+sudo ./wooctl up -c configs/lab.yaml
 ```
 
 **You should now have:** a way to tell needs-sudo exits from broken configs, a status check for handshakes, and a cleanup path for both clean stops and killed processes.
 
 ## Server mode (egress node, Linux only)
 
-`labctl srv` turns a Linux host into a tunnel egress node: clients dial in
+`wooctl srv` turns a Linux host into a tunnel egress node: clients dial in
 passively, reach the internet through the host's outbound interface, and
 resolve tunnel names from the server itself. The platform contract — deployment shape, `up` vs `srv`, egress/NAT/`ip_forward` behaviour and the coordinator switch — is [docs/server.md](docs/server.md). Copy
 `configs/server.yaml.example` to `configs/server.yaml` (0600, real keys),
 then run it in the foreground. [Tutorial 2](#tutorial-2--run-your-own-egress-server-linux) builds this setup step by step:
 
 ```sh
-sudo ./labctl srv -c configs/server.yaml    # foreground; Ctrl-C tears everything down
+sudo ./wooctl srv -c configs/server.yaml    # foreground; Ctrl-C tears everything down
 ```
 
 ### How a server config differs from a client config
@@ -654,7 +654,7 @@ sudo ./labctl srv -c configs/server.yaml    # foreground; Ctrl-C tears everythin
 
 ## Coordination (intranet only)
 
-`labctl srv` can host an optional TLS coordinator that replaces hand-written peer
+`wooctl srv` can host an optional TLS coordinator that replaces hand-written peer
 lists with one-time registration and a 10s snapshot poll. It binds only to a literal
 intranet NIC address — wildcard, public and NAT-forwarded listeners are rejected.
 See [docs/coord.md](docs/coord.md) for the protocol, pinning, config fields and
@@ -662,8 +662,8 @@ migration steps. [Tutorial 3](#tutorial-3--coordinator-managed-peers) walks thro
 
 ```sh
 printf '%s\n' "$(openssl rand -hex 32)" | sudo tee /etc/woobeat/bootstrap.tokens >/dev/null && sudo chmod 0600 /etc/woobeat/bootstrap.tokens
-sudo ./labctl srv -c configs/server.yaml           # coord.listen on the intranet; prints cert-sha256
-sudo ./labctl up -c configs/coordinator.yaml       # after putting cert-sha256 in coordinator.tls-fingerprint
+sudo ./wooctl srv -c configs/server.yaml           # coord.listen on the intranet; prints cert-sha256
+sudo ./wooctl up -c configs/coordinator.yaml       # after putting cert-sha256 in coordinator.tls-fingerprint
 ```
 
 Configuration points: the server `coord:` block takes `listen`,
@@ -676,7 +676,7 @@ every 10s with ETag/`304`, and static YAML fallback applies only when the
 
 ## Config format
 
-YAML is the only config format: `labctl up -c` accepts `.yaml`/`.yml` and nothing
+YAML is the only config format: `wooctl up -c` accepts `.yaml`/`.yml` and nothing
 else — a `.conf` file is refused with `unsupported config format .conf: use a .yaml
 file`. The wg-quick compatibility that shipped first was removed outright (no
 import path, no conversion tool), so migrate by rewriting the file once.
@@ -814,7 +814,7 @@ This repository is MIT. Components it links against or shells out to keep their 
 
 | Component | License | How it is used here |
 |---|---|---|
-| wireguard-go (`golang.zx2c4.com/wireguard`, pinned `v0.0.0-20261024220952-b3bc704ef0ee`) | MIT | linked into `labctl` as the entire data plane |
+| wireguard-go (`golang.zx2c4.com/wireguard`, pinned `v0.0.0-20261024220952-b3bc704ef0ee`) | MIT | linked into `wooctl` as the entire data plane |
 | wireguard-tools (`wg`, `wg-quick`) | GPL-2.0 | `wg genkey` runs inside the throwaway e2e container, never linked; the wg-quick config format is no longer used |
 | gopkg.in/yaml.v3 (pinned `v3.0.1`) | MIT | pure-Go YAML parsing, used only in `internal/config/yaml.go` |
 | sing-box | GPL-3.0-or-later | external experiment binary in `/tmp`, never linked, never committed — used only for the carrier comparison |

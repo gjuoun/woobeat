@@ -45,7 +45,7 @@ func TestCmdResetBadArgsExit2(t *testing.T) {
 }
 
 func TestResetUsageMentionsReset(t *testing.T) {
-	if !strings.Contains(usage, "labctl reset") {
-		t.Error("usage does not mention labctl reset")
+	if !strings.Contains(usage, "wooctl reset") {
+		t.Error("usage does not mention wooctl reset")
 	}
 }

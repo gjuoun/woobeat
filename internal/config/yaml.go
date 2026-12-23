@@ -1263,7 +1263,7 @@ func parseYAMLDNS(cfg *Config, val *yaml.Node, path string) error {
 }
 
 func dnsWarning(v string) string {
-	return "ignoring dns: " + v + ": DNS is not configured by labctl, so queries may leak outside the tunnel"
+	return "ignoring dns: " + v + ": DNS is not configured by wooctl, so queries may leak outside the tunnel"
 }
 
 func yamlCIDRs(val *yaml.Node, path string) ([]netip.Prefix, error) {

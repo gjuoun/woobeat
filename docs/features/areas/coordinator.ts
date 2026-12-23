@@ -16,9 +16,9 @@ export const nodes: MapNodes = {
 	}),
 	endpoints: feature({
 		status: "live",
-		does: "endpoint candidate refresh reports changed observed endpoints on a periodic tick (cmd/labctl/coordinator.go helpers)",
-		ui: "cmd/labctl/coordinator.go",
-		expect: "go test ./cmd/labctl -run 'TestEndpointRefreshPeriodicTriggerCount|TestEndpointCandidateStrings' → ok",
+		does: "endpoint candidate refresh reports changed observed endpoints on a periodic tick (cmd/wooctl/coordinator.go helpers)",
+		ui: "cmd/wooctl/coordinator.go",
+		expect: "go test ./cmd/wooctl -run 'TestEndpointRefreshPeriodicTriggerCount|TestEndpointCandidateStrings' → ok",
 	}),
 	"relay-pairs": feature({
 		status: "live",

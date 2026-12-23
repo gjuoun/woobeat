@@ -1,4 +1,4 @@
-# Sample labctl client configuration for the intranet coordinator
+# Sample wooctl client configuration for the intranet coordinator
 # (see docs/coord.md). Copy to configs/lab.yaml (gitignored) and fill in
 # real paths/fingerprint. The key below is the same disposable placeholder
 # used by configs/server.yaml.example: a valid 32-byte base64 key, never a
@@ -19,7 +19,7 @@ coordinator:
   # stable node name: server peer name and <name>.<dns-suffix> DNS label.
   name: laptop
   # 64 lowercase hex digits of the SHA-256 of the certificate's
-  # SubjectPublicKeyInfo (SPKI) DER printed by `labctl srv` as cert-sha256.
+  # SubjectPublicKeyInfo (SPKI) DER printed by `wooctl srv` as cert-sha256.
   # The zeros below are a placeholder — replace
   # with that printed value, and update every client when the cert rotates.
   tls-fingerprint: "0000000000000000000000000000000000000000000000000000000000000000"

@@ -5,10 +5,10 @@ distinct surfaces; they do not share a port or a credential:
 
 | Surface | Where | Auth |
 |---|---|---|
-| Local health check (`labctl serve`) | plain HTTP, loopback `127.0.0.1:9127` by default | none |
-| Coordinator protocol (`labctl srv`) | TLS on the intranet `coord.listen` address | bootstrap or node token (Bearer) |
-| Coordinator Admin API (`labctl srv`) | same TLS listener as the coordinator protocol | admin token (Bearer) |
-| `labctl status` | local CLI, reads the local state file | none (local file access) |
+| Local health check (`wooctl serve`) | plain HTTP, loopback `127.0.0.1:9127` by default | none |
+| Coordinator protocol (`wooctl srv`) | TLS on the intranet `coord.listen` address | bootstrap or node token (Bearer) |
+| Coordinator Admin API (`wooctl srv`) | same TLS listener as the coordinator protocol | admin token (Bearer) |
+| `wooctl status` | local CLI, reads the local state file | none (local file access) |
 
 All HTTP responses below are JSON (`Content-Type: application/json`). Error bodies use
 the coordinator style `{"error":"..."}` unless noted otherwise: `401` unauthorized,
@@ -16,12 +16,12 @@ the coordinator style `{"error":"..."}` unless noted otherwise: `401` unauthoriz
 The `serve` health endpoint and unknown-path handling have their own exact bodies,
 noted in their sections.
 
-## Local health check: `labctl serve`
+## Local health check: `wooctl serve`
 
-`labctl serve [-addr host:port]` runs the local control API (default
+`wooctl serve [-addr host:port]` runs the local control API (default
 `127.0.0.1:9127`, plain HTTP, intended for loopback) and exposes exactly one endpoint.
-It does not proxy or serve coordinator endpoints; those live on the `labctl srv` TLS
-listener. Note the coordinator listener (`labctl srv`) also registers `GET /healthz`
+It does not proxy or serve coordinator endpoints; those live on the `wooctl srv` TLS
+listener. Note the coordinator listener (`wooctl srv`) also registers `GET /healthz`
 with the same `{"status":"ok"}` response (no auth), so `/healthz` exists on both
 listeners; every other coordinator path is coordinator-only.
 
@@ -39,11 +39,11 @@ listeners; every other coordinator path is coordinator-only.
   `{"error":"unknown endpoint: <path> (see docs/control-api.md)"}`. There are no other
   endpoints on `serve`: no `/status`, `/up`, `/down`, or `/peers` HTTP routes.
   Local state is reported by the `status` CLI instead (below); tunnel lifecycle stays
-  with `labctl up` / `labctl down` / `labctl srv`.
+  with `wooctl up` / `wooctl down` / `wooctl srv`.
 
 ## Coordinator protocol endpoints
 
-Hosted by `labctl srv` on the TLS intranet listener (`server.coord.listen`; see
+Hosted by `wooctl srv` on the TLS intranet listener (`server.coord.listen`; see
 `docs/coord.md` for the binding rules and certificate pinning). Auth is
 `Authorization: Bearer <token>`; a missing or malformed header is `401`.
 
@@ -100,7 +100,7 @@ Hosted by `labctl srv` on the TLS intranet listener (`server.coord.listen`; see
 
 ## Admin API
 
-Hosted on the same `labctl srv` TLS listener as the coordinator protocol. The Admin
+Hosted on the same `wooctl srv` TLS listener as the coordinator protocol. The Admin
 API is **disabled unless `server.coord.admin-token-file` is configured**: when it is not
 set, both endpoints return `404`. When set, the file holds the admin token (operator
 only, mode `0600`) and requests authenticate with `Authorization: Bearer <token>`.
@@ -136,10 +136,10 @@ Missing or wrong admin token → `401` `{"error":"unauthorized"}`.
 
 - Unknown node name → `404` `{"error":"not found"}`.
 
-## Local status CLI: `labctl status`
+## Local status CLI: `wooctl status`
 
-`labctl status` is read-only and local: it reads the state file written by `labctl up`
-(`/tmp/woobeat-state.json`) or `labctl srv` (`/tmp/woobeat-server-state.json` server
+`wooctl status` is read-only and local: it reads the state file written by `wooctl up`
+(`/tmp/woobeat-state.json`) or `wooctl srv` (`/tmp/woobeat-server-state.json` server
 state) and prints, per recorded tunnel:
 
 - mode (client or server, as recorded in state)
@@ -163,13 +163,13 @@ listen-port: 51820
 peer <base64-public-key>  handshake: 12s ago  rx: 102400  tx: 204800
 ```
 
-`labctl status` makes no HTTP call: it does not talk to `labctl serve` and does not
+`wooctl status` makes no HTTP call: it does not talk to `wooctl serve` and does not
 contact the coordinator, so it also works while the coordinator is unreachable. With
 no recorded state file, it reports that no tunnel state was found and exits non-zero.
 
 ## Boundaries
 
-- `labctl serve` is health-check only; it has no mutating endpoints and no token file.
+- `wooctl serve` is health-check only; it has no mutating endpoints and no token file.
   Mutations happen through the coordinator protocol (registration) and the Admin API.
 - Coordinator and Admin endpoints are TLS-only and intranet-bound
   (`server.coord.listen`); see `docs/coord.md` for the hard binding rules.

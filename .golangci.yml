@@ -80,7 +80,7 @@ linters:
           files: ["**/internal/**"]
           deny:
             - pkg: "woobeat/cmd/"
-              desc: "internal packages must not import cmd/labctl"
+              desc: "internal packages must not import cmd/wooctl"
         config-is-leaf:
           files: ["**/internal/config/**"]
           deny:
@@ -135,9 +135,9 @@ linters:
         - pattern: ^panic$
           msg: "return an error instead of panic"
         - pattern: ^log\.Fatal(f|ln)?$
-          msg: "return an error; only cmd/labctl/main.go may exit"
+          msg: "return an error; only cmd/wooctl/main.go may exit"
         - pattern: ^os\.Exit$
-          msg: "exit only in cmd/labctl/main.go"
+          msg: "exit only in cmd/wooctl/main.go"
         - pattern: ^context\.TODO$
           msg: "pass context or use Background with a comment"
   exclusions:
@@ -147,7 +147,7 @@ linters:
       - legacy
       - std-error-handling
     rules:
-      - path: cmd/labctl/main\.go
+      - path: cmd/wooctl/main\.go
         linters: [forbidigo]
         text: "os\\.Exit"
       - path: experiments/m2w4-wp3-precheck/hotupdate/main\.go
@@ -185,16 +185,16 @@ linters:
         linters: [funlen, mnd]
         desc: "G1 test exemption: _test.go files exempt from funlen and mnd"
 
-      - path: ^cmd/labctl/coordinator\.go$
+      - path: ^cmd/wooctl/coordinator\.go$
         linters: [mnd]
         desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/down\.go$
+      - path: ^cmd/wooctl/down\.go$
         linters: [mnd]
         desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/serve\.go$
+      - path: ^cmd/wooctl/serve\.go$
         linters: [mnd]
         desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/server\.go$
+      - path: ^cmd/wooctl/server\.go$
         linters: [mnd]
         desc: "G1 mnd baseline: 1 pre-existing hits; shrink-only"
       - path: ^experiments/m2w4-wp3-precheck/hotupdate/main\.go$
@@ -255,31 +255,31 @@ linters:
         linters: [mnd]
         desc: "G1 mnd baseline: 2 pre-existing hits; shrink-only"
 
-      - path: ^cmd/labctl/coordinator\.go$
+      - path: ^cmd/wooctl/coordinator\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/coordinator_test\.go$
+      - path: ^cmd/wooctl/coordinator_test\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 2 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/direct\.go$
+      - path: ^cmd/wooctl/direct\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 3 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/direct_test\.go$
+      - path: ^cmd/wooctl/direct_test\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 5 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/down\.go$
+      - path: ^cmd/wooctl/down\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/pprof_test\.go$
+      - path: ^cmd/wooctl/pprof_test\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/server\.go$
+      - path: ^cmd/wooctl/server\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/status\.go$
+      - path: ^cmd/wooctl/status\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/up\.go$
+      - path: ^cmd/wooctl/up\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
       - path: ^experiments/m2w4-wp3-precheck/hotupdate/main\.go$
@@ -471,19 +471,19 @@ linters:
       - path: ^internal/wg/tunnel_peer_update_test\.go$
         linters: [cyclop]
         desc: "G1 cyclop baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/direct\.go$
+      - path: ^cmd/wooctl/direct\.go$
         linters: [funlen]
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/down\.go$
+      - path: ^cmd/wooctl/down\.go$
         linters: [funlen]
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/server\.go$
+      - path: ^cmd/wooctl/server\.go$
         linters: [funlen]
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/status\.go$
+      - path: ^cmd/wooctl/status\.go$
         linters: [funlen]
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
-      - path: ^cmd/labctl/up\.go$
+      - path: ^cmd/wooctl/up\.go$
         linters: [funlen]
         desc: "G1 funlen baseline: 1 pre-existing hits; shrink-only"
       - path: ^internal/config/yaml\.go$

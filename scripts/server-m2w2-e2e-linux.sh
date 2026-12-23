@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # server-m2w2-e2e-linux.sh - M2-W2 acceptance:
 #   1. nodes-version : GET /v1/nodes top-level version == snapshot version; DELETE advances it; 401.
-#   2. ipforward     : wgsrv netns ip_forward 0 -> srv up 1 -> kill -9 -> labctl down 0.
+#   2. ipforward     : wgsrv netns ip_forward 0 -> srv up 1 -> kill -9 -> wooctl down 0.
 #   3. localnet      : DNS redirect 127.0.0.53:53 -> route_localnet 0 -> 1 -> kill -9 -> down -> orig.
 #   4. direct-off    : B2 direct peer established; srv restart with coord direct-peers=false (same
 #                      keys/iface/IP, clients untouched, re-handshake); A direct peer removed by
@@ -14,7 +14,7 @@ CT=${CT:-woobeat-m2w2-e2e}
 IMG=ubuntu:24.04
 WORK=${WORK:-/tmp/jun/server-m2w2-e2e}
 LOG=$WORK/server-m2w2-e2e-linux.log
-BIN=$WORK/labctl-linux-arm64
+BIN=$WORK/wooctl-linux-arm64
 POOL=10.191.0.0/29
 A_PORT=51831
 B_PORT=51832
@@ -73,8 +73,8 @@ log "runtime=$RT_NAME version=$RT_VERSION repo=$REPO"
 cleanup() { "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/labctl) \
-  || blocked "go build labctl failed"
+(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/wooctl) \
+  || blocked "go build wooctl failed"
 
 write_container_helpers() {
   dcsh "cat > /root/e2e/wbhttp.py <<'PYEOF'
@@ -194,8 +194,8 @@ provision_container() {
   log "container_iproute=$(dcsh 'ip -V | head -1')"
   log "container_wg=$(dcsh 'wg --version 2>&1 | head -1')"
   dcsh 'mkdir -p /root/e2e'
-  "$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/labctl" >/dev/null
-  dcsh 'chmod +x /root/e2e/labctl'
+  "$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/wooctl" >/dev/null
+  dcsh 'chmod +x /root/e2e/wooctl'
   write_container_helpers
 }
 
@@ -251,15 +251,15 @@ wait_for_log() {
 
 start_srv() {
   local cfg=$1 logf=$2 pidf=$3
-  "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec ip netns exec wgsrv /root/e2e/labctl srv -c '$cfg' > '$logf' 2>&1"
+  "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec ip netns exec wgsrv /root/e2e/wooctl srv -c '$cfg' > '$logf' 2>&1"
 }
 
 start_client() {
   local ns=$1 cfg=$2 logf=$3 pidf=$4
   if [ "$ns" = root ]; then
-    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec /root/e2e/labctl up -c '$cfg' > '$logf' 2>&1"
+    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec /root/e2e/wooctl up -c '$cfg' > '$logf' 2>&1"
   else
-    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec ip netns exec $ns /root/e2e/labctl up -c '$cfg' > '$logf' 2>&1"
+    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > '$pidf'; exec ip netns exec $ns /root/e2e/wooctl up -c '$cfg' > '$logf' 2>&1"
   fi
 }
 
@@ -530,7 +530,7 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens /root/e2e/adm
 
   write_server_coord_cfg /root/e2e/cfg-server.yaml /root/e2e/admin.token false false
   start_srv /root/e2e/cfg-server.yaml /root/e2e/srv.log /root/e2e/srv.pid
-  wait_for_log /root/e2e/srv.log 'labctl: interface woobeat-srv up' srv \
+  wait_for_log /root/e2e/srv.log 'wooctl: interface woobeat-srv up' srv \
     || fail "server did not come up"
   log "=== srv.log (nodes-version) ==="
   dc cat /root/e2e/srv.log | tee -a "$LOG"
@@ -672,7 +672,7 @@ chmod 600 /root/e2e/cfg-server-ipfwd.yaml"
   [ "$IPF_BEFORE" = "0" ] || fail "ip_forward before srv=$IPF_BEFORE, want 0"
 
   start_srv /root/e2e/cfg-server-ipfwd.yaml /root/e2e/srv.log /root/e2e/srv.pid
-  wait_for_log /root/e2e/srv.log 'labctl: interface woobeat-srv up' srv \
+  wait_for_log /root/e2e/srv.log 'wooctl: interface woobeat-srv up' srv \
     || fail "server did not come up"
   log "=== srv.log (ipforward) ==="
   dc cat /root/e2e/srv.log | tee -a "$LOG"
@@ -706,9 +706,9 @@ chmod 600 /root/e2e/cfg-server-ipfwd.yaml"
   dcsh 'ip netns exec wgsrv ip link show woobeat-srv >/dev/null 2>&1' || fail "server interface vanished after kill -9"
 
   local down_rc=0 down_out
-  down_out=$(dcsh 'ip netns exec wgsrv /root/e2e/labctl down 2>&1') || down_rc=$?
+  down_out=$(dcsh 'ip netns exec wgsrv /root/e2e/wooctl down 2>&1') || down_rc=$?
   log "server_down_rc=$down_rc"
-  log "=== labctl down (wgsrv, after kill -9) ==="
+  log "=== wooctl down (wgsrv, after kill -9) ==="
   printf '%s\n' "$down_out" | tee -a "$LOG"
   [ "$down_rc" -eq 0 ] || fail "server down rc=$down_rc"
 
@@ -767,7 +767,7 @@ chmod 600 /root/e2e/cfg-client-localnet.yaml"
   printf '%s' "$RL_ORIG" | grep -Eq '^[0-9]+$' || fail "route_localnet initial not int: [$RL_ORIG]"
 
   start_client root /root/e2e/cfg-client-localnet.yaml /root/e2e/cli.log /root/e2e/cli.pid
-  wait_for_log /root/e2e/cli.log 'labctl: interface woobeat up' cli \
+  wait_for_log /root/e2e/cli.log 'wooctl: interface woobeat up' cli \
     || fail "client localnet did not come up"
   log "=== cli.log (localnet) ==="
   dc cat /root/e2e/cli.log | tee -a "$LOG"
@@ -812,9 +812,9 @@ chmod 600 /root/e2e/cfg-client-localnet.yaml"
   log "client_kill9 pid=$CLI_PID proc_dead=yes state_present=yes link_present=yes nft_present=yes route_localnet=$RL_KILLED"
 
   local down_rc=0 down_out
-  down_out=$(dcsh '/root/e2e/labctl down 2>&1') || down_rc=$?
+  down_out=$(dcsh '/root/e2e/wooctl down 2>&1') || down_rc=$?
   log "client_down_rc=$down_rc"
-  log "=== labctl down (client after kill -9) ==="
+  log "=== wooctl down (client after kill -9) ==="
   printf '%s\n' "$down_out" | tee -a "$LOG"
   [ "$down_rc" -eq 0 ] || fail "client down rc=$down_rc"
 
@@ -843,15 +843,15 @@ chmod 600 /root/e2e/cfg-client-localnet.yaml"
   log "client_down_checks link=absent rule_51820=absent table_51820_woobeat=absent nft_woobeat_absent=yes state=deleted route_localnet=$RL_DOWN"
 
   local again_rc=0 again_out
-  again_out=$(dcsh '/root/e2e/labctl down 2>&1') || again_rc=$?
+  again_out=$(dcsh '/root/e2e/wooctl down 2>&1') || again_rc=$?
   log "client_down_repeat_rc=$again_rc"
-  log "=== labctl down (client repeat) ==="
+  log "=== wooctl down (client repeat) ==="
   printf '%s\n' "$again_out" | tee -a "$LOG"
   [ "$again_rc" -eq 0 ] || fail "client repeat down rc=$again_rc"
   printf '%s\n' "$again_out" | grep -q 'already cleaned' || fail "repeat down output missing already cleaned"
 
   local st_rc=0 st_out
-  st_out=$(dcsh '/root/e2e/labctl status 2>&1') || st_rc=$?
+  st_out=$(dcsh '/root/e2e/wooctl status 2>&1') || st_rc=$?
   log "status_after_down_rc=$st_rc"
   [ "$st_rc" -eq 1 ] || fail "status after down rc=$st_rc, want 1"
   printf '%s\n' "$st_out" | grep -q 'no state found' || fail "status after down output missing no state found"
@@ -880,7 +880,7 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens'
 
   write_b2_server_cfg /root/e2e/cfg-server.yaml true
   start_srv /root/e2e/cfg-server.yaml /root/e2e/srv.log /root/e2e/srv.pid
-  wait_for_log /root/e2e/srv.log 'labctl: interface woobeat-srv up' srv \
+  wait_for_log /root/e2e/srv.log 'wooctl: interface woobeat-srv up' srv \
     || fail "server did not come up (direct-off)"
   log "=== srv.log (first start) ==="
   dc cat /root/e2e/srv.log | tee -a "$LOG"
@@ -899,7 +899,7 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens'
   dcsh "grep -v private-key /root/e2e/cfg-bob.yaml" | tee -a "$LOG"
 
   start_client root /root/e2e/cfg-alice.yaml /root/e2e/cliA.log /root/e2e/cliA.pid
-  wait_for_log /root/e2e/cliA.log 'labctl: interface woobeat up' cliA \
+  wait_for_log /root/e2e/cliA.log 'wooctl: interface woobeat up' cliA \
     || fail "client A did not come up"
   log "=== cliA.log ==="
   dc cat /root/e2e/cliA.log | tee -a "$LOG"
@@ -910,7 +910,7 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens'
   dcsh 'ping -c 1 -W 1 10.191.0.1 >/dev/null 2>&1' || fail "client A cannot reach server tunnel IP after bringup"
 
   start_client clientb /root/e2e/cfg-bob.yaml /root/e2e/cliB.log /root/e2e/cliB.pid
-  wait_for_log /root/e2e/cliB.log 'labctl: interface woobeat up' cliB \
+  wait_for_log /root/e2e/cliB.log 'wooctl: interface woobeat up' cliB \
     || fail "client B did not come up"
   log "=== cliB.log ==="
   dc cat /root/e2e/cliB.log | tee -a "$LOG"
@@ -997,12 +997,12 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens'
   stop_by_pidfile server /root/e2e/srv.pid srv-flip
   log "=== srv.log (first stop) ==="
   dc cat /root/e2e/srv.log | tee -a "$LOG"
-  dcsh 'grep -q "labctl: interface woobeat-srv down" /root/e2e/srv.log' || fail "first server stop missing down line"
+  dcsh 'grep -q "wooctl: interface woobeat-srv down" /root/e2e/srv.log' || fail "first server stop missing down line"
   write_b2_server_cfg /root/e2e/cfg-server.yaml false
   log "=== cfg-server.yaml (restart, direct-peers false, no key material) ==="
   dcsh "grep -v private-key /root/e2e/cfg-server.yaml" | tee -a "$LOG"
-  "$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/labctl srv -c /root/e2e/cfg-server.yaml > /root/e2e/srv-off.log 2>&1'
-  wait_for_log /root/e2e/srv-off.log 'labctl: interface woobeat-srv up' srv-off \
+  "$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/wooctl srv -c /root/e2e/cfg-server.yaml > /root/e2e/srv-off.log 2>&1'
+  wait_for_log /root/e2e/srv-off.log 'wooctl: interface woobeat-srv up' srv-off \
     || fail "restarted server (direct-peers false) did not come up"
   local FLIP_MS
   FLIP_MS=$(dcsh 'date +%s%3N' | tr -d '\r\n')
@@ -1112,9 +1112,9 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens'
   dc cat /root/e2e/cliA.log | tee -a "$LOG"
   log "=== srv-off.log (teardown) ==="
   dc cat /root/e2e/srv-off.log | tee -a "$LOG"
-  dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliB.log' || fail "clientB missing down line"
-  dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliA.log' || fail "clientA missing down line"
-  dcsh 'grep -q "labctl: interface woobeat-srv down" /root/e2e/srv-off.log' || fail "server (restarted) missing down line"
+  dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliB.log' || fail "clientB missing down line"
+  dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliA.log' || fail "clientA missing down line"
+  dcsh 'grep -q "wooctl: interface woobeat-srv down" /root/e2e/srv-off.log' || fail "server (restarted) missing down line"
   if dc ip link show woobeat >/dev/null 2>&1; then fail "woobeat link still exists in root netns"; fi
   if dcsh 'ip -n clientb link show woobeat' >/dev/null 2>&1; then fail "woobeat link still exists in clientb netns"; fi
   if dcsh 'ip -n wgsrv link show woobeat-srv' >/dev/null 2>&1; then fail "woobeat-srv link still exists in wgsrv netns"; fi
@@ -1123,7 +1123,7 @@ chmod 600 /root/e2e/tokA /root/e2e/tokB /root/e2e/bootstrap.tokens'
   if dcsh 'test -e /tmp/woobeat-state.json || test -e /tmp/woobeat-server-state.json'; then
     fail "state file still exists after teardown"
   fi
-  if dcsh 'pgrep -x labctl >/dev/null'; then fail "labctl process still running after teardown"; fi
+  if dcsh 'pgrep -x wooctl >/dev/null'; then fail "wooctl process still running after teardown"; fi
   log "teardown_checks=links_absent nft_absent state_absent procs_absent"
 }
 

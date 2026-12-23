@@ -24,17 +24,17 @@ func cmdUp(args []string) int {
 		return 2
 	}
 	if *confPath == "" {
-		fmt.Fprintln(os.Stderr, "labctl: up needs -c <file.yaml>")
+		fmt.Fprintln(os.Stderr, "wooctl: up needs -c <file.yaml>")
 		return 2
 	}
 	conf, err := config.LoadFile(*confPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: %v\n", err)
 		return 1
 	}
 
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "labctl: up needs root: creating a utun interface, assigning its address and installing routes are privileged operations.")
+		fmt.Fprintln(os.Stderr, "wooctl: up needs root: creating a utun interface, assigning its address and installing routes are privileged operations.")
 		fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s up -c %s\n", os.Args[0], *confPath)
 		return exitNeedsRoot
 	}
@@ -59,7 +59,7 @@ func cmdUp(args []string) int {
 		advertiseEndpoints = cc.AdvertiseEndpoints
 		ownPub, err := wg.DerivePublicKey(conf.PrivateKey)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: up: coordinator: derive public key: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: up: coordinator: derive public key: %v\n", err)
 			return 1
 		}
 		ownPubStr = ownPub.String()
@@ -74,7 +74,7 @@ func cmdUp(args []string) int {
 			PollInterval:       10 * time.Second,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "labctl: up: coordinator: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: up: coordinator: %v\n", err)
 			return 1
 		}
 
@@ -88,20 +88,20 @@ func cmdUp(args []string) int {
 			cached, cacheErr := coord.LoadCachedSnapshot(cc.CacheFile)
 			switch {
 			case cacheErr == nil:
-				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator register failed (%v); using cached snapshot %s\n", regErr, cc.CacheFile)
+				fmt.Fprintf(os.Stderr, "wooctl: warning: coordinator register failed (%v); using cached snapshot %s\n", regErr, cc.CacheFile)
 				snap = cached
 				haveSnapshot = true
 			case len(conf.Addresses) > 0 && len(conf.Peers) > 0:
-				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator unavailable (%v); cached snapshot %s failed (%v); falling back to static config\n", regErr, cc.CacheFile, cacheErr)
+				fmt.Fprintf(os.Stderr, "wooctl: warning: coordinator unavailable (%v); cached snapshot %s failed (%v); falling back to static config\n", regErr, cc.CacheFile, cacheErr)
 			default:
-				fmt.Fprintf(os.Stderr, "labctl: up: coordinator: %v (no cached snapshot at %s: %v; config has no static addresses/peers)\n", regErr, cc.CacheFile, cacheErr)
+				fmt.Fprintf(os.Stderr, "wooctl: up: coordinator: %v (no cached snapshot at %s: %v; config has no static addresses/peers)\n", regErr, cc.CacheFile, cacheErr)
 				return 1
 			}
 		}
 		if haveSnapshot {
 			confCopy := *conf
 			if err := applySnapshotToConfig(&confCopy, snap, ownPub.String(), cc.Name); err != nil {
-				fmt.Fprintf(os.Stderr, "labctl: up: coordinator: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: up: coordinator: %v\n", err)
 				return 1
 			}
 			activeConf = &confCopy
@@ -128,7 +128,7 @@ func cmdUp(args []string) int {
 			fmt.Fprintf(os.Stderr, "needs sudo: run  sudo %s up -c %s\n", os.Args[0], *confPath)
 			return exitNeedsRoot
 		}
-		fmt.Fprintf(os.Stderr, "labctl: up: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: up: %v\n", err)
 		return 1
 	}
 
@@ -152,7 +152,7 @@ func cmdUp(args []string) int {
 				return
 			}
 			if err := c.ReportEndpoints(ctx, desired); err != nil {
-				fmt.Fprintf(os.Stderr, "labctl: warning: coordinator report endpoints: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: warning: coordinator report endpoints: %v\n", err)
 				return
 			}
 			endpointState.commit(desired)
@@ -177,7 +177,7 @@ func cmdUp(args []string) int {
 				defer reportEndpoints(pollCtx, false)
 				peer, err := serverPeerFromSnapshotWithRoutes(s, tunnelDestinationCIDRs(confForPoll))
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+					fmt.Fprintf(os.Stderr, "wooctl: coordinator apply: %v\n", err)
 					return
 				}
 				updateErr := func() error {
@@ -195,17 +195,17 @@ func cmdUp(args []string) int {
 					return tunnel.UpdatePeers(mergePeerLists(directBasePeers, tracker.ActivePeers()))
 				}()
 				if updateErr != nil {
-					fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", updateErr)
+					fmt.Fprintf(os.Stderr, "wooctl: coordinator apply: %v\n", updateErr)
 					return
 				}
 				if confForPoll.DNS != nil {
 					if err := tunnel.UpdateLocalRecords(localRecordsFromSnapshot(s), s.Server.DNSSuffix); err != nil {
-						fmt.Fprintf(os.Stderr, "labctl: coordinator apply: %v\n", err)
+						fmt.Fprintf(os.Stderr, "wooctl: coordinator apply: %v\n", err)
 					}
 				}
 			})
 			if err != nil && !errors.Is(err, context.Canceled) {
-				fmt.Fprintf(os.Stderr, "labctl: coordinator poll: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wooctl: coordinator poll: %v\n", err)
 			}
 		}()
 		if directEnabled {
@@ -219,7 +219,7 @@ func cmdUp(args []string) int {
 					case now := <-ticker.C:
 						st, err := tunnel.Status()
 						if err != nil {
-							fmt.Fprintf(os.Stderr, "labctl: warning: direct peers status: %v\n", err)
+							fmt.Fprintf(os.Stderr, "wooctl: warning: direct peers status: %v\n", err)
 							continue
 						}
 						handshakes := make(map[string]time.Time, len(st.Peers))
@@ -234,7 +234,7 @@ func cmdUp(args []string) int {
 						}
 						directMu.Unlock()
 						if updateErr != nil {
-							fmt.Fprintf(os.Stderr, "labctl: warning: direct peers apply: %v\n", updateErr)
+							fmt.Fprintf(os.Stderr, "wooctl: warning: direct peers apply: %v\n", updateErr)
 						}
 					}
 				}
@@ -242,29 +242,29 @@ func cmdUp(args []string) int {
 		}
 	}
 
-	fmt.Printf("labctl: interface %s up (addr %s, %d routes)\n",
+	fmt.Printf("wooctl: interface %s up (addr %s, %d routes)\n",
 		tunnel.Interface(), activeConf.Addresses[0], tunnel.RouteCount())
-	fmt.Printf("labctl: carrier %s (rules=%d, dns=%v)\n",
+	fmt.Printf("wooctl: carrier %s (rules=%d, dns=%v)\n",
 		tunnel.Carrier(), len(activeConf.Rules), activeConf.DNS != nil)
 
 	state := tunnel.State(*confPath)
 	if err := wg.SaveState(state); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: warning: %v (labctl down will not find this tunnel)\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: warning: %v (wooctl down will not find this tunnel)\n", err)
 	}
-	fmt.Printf("labctl: state %s (pid %d)\n", wg.StatePath, state.PID)
+	fmt.Printf("wooctl: state %s (pid %d)\n", wg.StatePath, state.PID)
 
 	<-signals
 	if pollCancel != nil {
 		pollCancel()
 	}
-	fmt.Println("labctl: teardown requested")
+	fmt.Println("wooctl: teardown requested")
 	if err := tunnel.Close(); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: teardown: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: teardown: %v\n", err)
 		return 1
 	}
 	if err := wg.RemoveState(); err != nil {
-		fmt.Fprintf(os.Stderr, "labctl: warning: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wooctl: warning: %v\n", err)
 	}
-	fmt.Printf("labctl: interface %s down\n", state.Interface)
+	fmt.Printf("wooctl: interface %s down\n", state.Interface)
 	return 0
 }

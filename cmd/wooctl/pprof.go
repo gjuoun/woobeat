@@ -39,7 +39,7 @@ func startPProfFromEnv() (*http.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(os.Stderr, "labctl: pprof listening on %s (%s)\n", bound, envPProfAddr)
+	fmt.Fprintf(os.Stderr, "wooctl: pprof listening on %s (%s)\n", bound, envPProfAddr)
 	return srv, nil
 }
 
@@ -51,7 +51,7 @@ func startPProf(addr string) (*http.Server, net.Addr, error) {
 	srv := &http.Server{Handler: pprofMux(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintf(os.Stderr, "labctl: pprof serve: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wooctl: pprof serve: %v\n", err)
 		}
 	}()
 	return srv, ln.Addr(), nil

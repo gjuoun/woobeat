@@ -2,7 +2,7 @@
 # server-m2w5-ipv6-e2e-linux.sh - M2-W5 IPv6 acceptance in one disposable
 # Linux container with four netns:
 #   root netns : client A (alice) plus the path to upstream
-#   wgsrv      : labctl srv (coordinator + WireGuard egress node, IPv6 pool)
+#   wgsrv      : wooctl srv (coordinator + WireGuard egress node, IPv6 pool)
 #   clientb    : client B (bob)
 #   upstream   : external IPv6 target fd00:77::10/128 on lo (simulated internet)
 #
@@ -23,7 +23,7 @@ IMG=ubuntu:24.04
 WORK=${WORK:-/tmp/jun/server-m2w5-e2e}
 LOG=$WORK/server-m2w5-e2e-linux.log
 ARCH=$(go env GOARCH)
-BIN=$WORK/labctl-linux-$ARCH
+BIN=$WORK/wooctl-linux-$ARCH
 TESTBIN=$WORK/wg-linux-$ARCH.test
 
 POOL=fd00:191::/64
@@ -87,11 +87,11 @@ log "runtime=$RT_NAME version=$RT_VERSION repo=$REPO arch=$ARCH"
 cleanup() { "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-# 1. Build linux labctl and the cross-compiled internal/wg test binary.
-log "=== build labctl ==="
-(cd "$REPO" && GOOS=linux GOARCH="$ARCH" go build -o "$BIN" ./cmd/labctl) \
-  || blocked "go build labctl failed"
-log "labctl_build=ok binary=$BIN"
+# 1. Build linux wooctl and the cross-compiled internal/wg test binary.
+log "=== build wooctl ==="
+(cd "$REPO" && GOOS=linux GOARCH="$ARCH" go build -o "$BIN" ./cmd/wooctl) \
+  || blocked "go build wooctl failed"
+log "wooctl_build=ok binary=$BIN"
 
 log "=== build linux wg test binary ==="
 if (cd "$REPO" && GOOS=linux GOARCH="$ARCH" go test -c -o "$TESTBIN" ./internal/wg) \
@@ -135,11 +135,11 @@ log "container_dig=$(dcsh 'dig -v 2>&1 | head -1')"
 log "container_ipv6_lo=$(dcsh 'ip -6 addr show lo | grep -c "::1"')"
 
 dcsh 'mkdir -p /root/e2e'
-"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/labctl" >/dev/null
+"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/wooctl" >/dev/null
 if [ -f "$TESTBIN" ]; then
   "$DOCKER_BIN" cp "$TESTBIN" "$CT:/root/e2e/wg-linux.test" >/dev/null
 fi
-dcsh 'chmod +x /root/e2e/labctl
+dcsh 'chmod +x /root/e2e/wooctl
 [ -f /root/e2e/wg-linux.test ] && chmod +x /root/e2e/wg-linux.test || true
 umask 077
 wg genkey > /root/e2e/srv.key;  wg pubkey < /root/e2e/srv.key  > /root/e2e/srv.pub
@@ -316,10 +316,10 @@ EOF
 chmod 600 /root/e2e/cfg-$name.yaml"
 }
 
-start_labctl() {
+start_wooctl() {
   local kind=$1 logfile=$2 pidfile=$3 cmd=${4:-}
   if [ "$kind" = server ]; then
-    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > $pidfile; exec ip netns exec wgsrv /root/e2e/labctl srv -c /root/e2e/cfg-server.yaml > $logfile 2>&1"
+    "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > $pidfile; exec ip netns exec wgsrv /root/e2e/wooctl srv -c /root/e2e/cfg-server.yaml > $logfile 2>&1"
   else
     "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > $pidfile; exec $cmd > $logfile 2>&1"
   fi
@@ -377,8 +377,8 @@ server:
 EOF
 chmod 600 /root/e2e/cfg-server.yaml"
 
-  start_labctl server /root/e2e/srv.log /root/e2e/srv.pid
-  wait_for_log /root/e2e/srv.log 'labctl: interface woobeat-srv up' srv \
+  start_wooctl server /root/e2e/srv.log /root/e2e/srv.pid
+  wait_for_log /root/e2e/srv.log 'wooctl: interface woobeat-srv up' srv \
     || { log "FAIL: server did not come up"; return 1; }
   log "=== srv.log (first start) ==="
   dc cat /root/e2e/srv.log | tee -a "$LOG"
@@ -391,14 +391,14 @@ chmod 600 /root/e2e/cfg-server.yaml"
   write_client_cfg alice cliA.key tokA nodeA.token cacheA.json "$fp"
   write_client_cfg bob cliB.key tokB nodeB.token cacheB.json "$fp"
 
-  start_labctl clientA /root/e2e/cliA.log /root/e2e/cliA.pid '/root/e2e/labctl up -c /root/e2e/cfg-alice.yaml'
-  wait_for_log /root/e2e/cliA.log 'labctl: interface woobeat up' cliA \
+  start_wooctl clientA /root/e2e/cliA.log /root/e2e/cliA.pid '/root/e2e/wooctl up -c /root/e2e/cfg-alice.yaml'
+  wait_for_log /root/e2e/cliA.log 'wooctl: interface woobeat up' cliA \
     || { log "FAIL: client A did not come up"; dc cat /root/e2e/cliA.log | tee -a "$LOG" || true; return 1; }
   log "=== cliA.log ==="
   dc cat /root/e2e/cliA.log | tee -a "$LOG"
 
-  start_labctl clientB /root/e2e/cliB.log /root/e2e/cliB.pid 'ip netns exec clientb /root/e2e/labctl up -c /root/e2e/cfg-bob.yaml'
-  wait_for_log /root/e2e/cliB.log 'labctl: interface woobeat up' cliB \
+  start_wooctl clientB /root/e2e/cliB.log /root/e2e/cliB.pid 'ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/cfg-bob.yaml'
+  wait_for_log /root/e2e/cliB.log 'wooctl: interface woobeat up' cliB \
     || { log "FAIL: client B did not come up"; dc cat /root/e2e/cliB.log | tee -a "$LOG" || true; return 1; }
   log "=== cliB.log ==="
   dc cat /root/e2e/cliB.log | tee -a "$LOG"
@@ -680,9 +680,9 @@ check_cleanup() {
     dcsh 'ls -l /tmp/woobeat-state.json /tmp/woobeat-server-state.json 2>/dev/null || true' | tee -a "$LOG"
     rc=1
   fi
-  if dcsh 'pgrep -x labctl >/dev/null'; then
-    log "FAIL: labctl process still running after teardown"
-    dcsh 'pgrep -a -x labctl' | tee -a "$LOG" || true
+  if dcsh 'pgrep -x wooctl >/dev/null'; then
+    log "FAIL: wooctl process still running after teardown"
+    dcsh 'pgrep -a -x wooctl' | tee -a "$LOG" || true
     rc=1
   fi
   if [ "$rc" -eq 0 ]; then
@@ -733,9 +733,9 @@ if [ "$TOPOLOGY_OK" -eq 1 ]; then
     dc cat "$lf" 2>/dev/null | tee -a "$LOG" || true
   done
   if [ "$SERVICES_OK" -eq 1 ]; then
-    dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliB.log' || { log "FAIL: clientB missing down line"; SERVICES_OK=0; }
-    dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliA.log' || { log "FAIL: clientA missing down line"; SERVICES_OK=0; }
-    dcsh 'grep -q "labctl: interface woobeat-srv down" /root/e2e/srv.log' || { log "FAIL: server missing down line"; SERVICES_OK=0; }
+    dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliB.log' || { log "FAIL: clientB missing down line"; SERVICES_OK=0; }
+    dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliA.log' || { log "FAIL: clientA missing down line"; SERVICES_OK=0; }
+    dcsh 'grep -q "wooctl: interface woobeat-srv down" /root/e2e/srv.log' || { log "FAIL: server missing down line"; SERVICES_OK=0; }
   fi
   if [ "$SERVICES_OK" -eq 1 ] && check_cleanup; then
     CLEANUP_STATUS=ok

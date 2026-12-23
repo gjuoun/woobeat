@@ -2,7 +2,7 @@
 # server-m2w4-nat-e2e-linux.sh - M2-W4 NAT rebind/fallback/switch-off acceptance in one
 # disposable Linux container with four netns (plus a link-local hub-only veth in scenario b):
 #   root netns : client A (alice, coordinator client, local split DNS)
-#   wgsrv      : labctl srv (coordinator + WireGuard egress node)
+#   wgsrv      : wooctl srv (coordinator + WireGuard egress node)
 #   clientb    : client B (bob, coordinator client)
 #   upstream   : HTTP echo target 198.18.77.10:8080 behind wgsrv's veth-srv egress
 set -euo pipefail
@@ -13,7 +13,7 @@ CT=woobeat-server-m2w4-nat-e2e
 IMG=ubuntu:24.04
 WORK=${WORK:-/tmp/jun/server-m2w4-nat-e2e}
 LOG=$WORK/server-m2w4-nat-e2e-linux.log
-BIN=$WORK/labctl-linux-arm64
+BIN=$WORK/wooctl-linux-arm64
 A_PORT=51831
 B_PORT=51832
 
@@ -69,9 +69,9 @@ trap cleanup EXIT
 # Clear any stale same-name container before starting the single instance.
 "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true
 
-# 1. Build linux/arm64 labctl from the mounted repo.
-(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/labctl) \
-  || fail "go build labctl failed"
+# 1. Build linux/arm64 wooctl from the mounted repo.
+(cd "$REPO" && GOOS=linux GOARCH=arm64 go build -o "$BIN" ./cmd/wooctl) \
+  || fail "go build wooctl failed"
 
 # 2. Provision disposable container.
 RUN_ARGS=(run -d --name "$CT" --cap-add NET_ADMIN --cap-add SYS_ADMIN
@@ -101,8 +101,8 @@ log "container_dig=$(dcsh 'dig -v 2>&1 | head -1')"
 log "container_python=$(dcsh 'python3 --version 2>&1')"
 
 dcsh 'mkdir -p /root/e2e'
-"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/labctl" >/dev/null
-dcsh 'chmod +x /root/e2e/labctl'
+"$DOCKER_BIN" cp "$BIN" "$CT:/root/e2e/wooctl" >/dev/null
+dcsh 'chmod +x /root/e2e/wooctl'
 dcsh 'umask 077
 wg genkey > /root/e2e/srv.key;  wg pubkey < /root/e2e/srv.key  > /root/e2e/srv.pub
 wg genkey > /root/e2e/cliA.key; wg pubkey < /root/e2e/cliA.key > /root/e2e/cliA.pub
@@ -379,8 +379,8 @@ ping_b_srv() {
 }
 start_server() {
   local logfile=$1
-  "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/labctl srv -c /root/e2e/cfg-server.yaml > $logfile 2>&1"
-  wait_for_log "$logfile" 'labctl: interface woobeat-srv up' srv \
+  "$DOCKER_BIN" exec -d "$CT" sh -c "echo \$\$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/wooctl srv -c /root/e2e/cfg-server.yaml > $logfile 2>&1"
+  wait_for_log "$logfile" 'wooctl: interface woobeat-srv up' srv \
     || fail "server did not come up ($logfile)"
   log "=== $logfile ==="
   dc cat "$logfile" | tee -a "$LOG"
@@ -444,8 +444,8 @@ stop_by_pidfile() {
 }
 
 # Assertion 1 (direct): start srv, then A, then B; both advertise and opt in to direct peers.
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/labctl srv -c /root/e2e/cfg-server.yaml > /root/e2e/srv.log 2>&1'
-wait_for_log /root/e2e/srv.log 'labctl: interface woobeat-srv up' srv \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/srv.pid; exec ip netns exec wgsrv /root/e2e/wooctl srv -c /root/e2e/cfg-server.yaml > /root/e2e/srv.log 2>&1'
+wait_for_log /root/e2e/srv.log 'wooctl: interface woobeat-srv up' srv \
   || fail "server did not come up"
 log "=== srv.log (first start) ==="
 dc cat /root/e2e/srv.log | tee -a "$LOG"
@@ -463,8 +463,8 @@ dcsh "grep -v private-key /root/e2e/cfg-bob.yaml" | tee -a "$LOG"
 log "=== cfg-server.yaml (no key material) ==="
 dcsh "grep -v private-key /root/e2e/cfg-server.yaml" | tee -a "$LOG"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/labctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA.log 2>&1'
-wait_for_log /root/e2e/cliA.log 'labctl: interface woobeat up' cliA \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/wooctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA.log 2>&1'
+wait_for_log /root/e2e/cliA.log 'wooctl: interface woobeat up' cliA \
   || fail "client A did not come up"
 log "=== cliA.log ==="
 dc cat /root/e2e/cliA.log | tee -a "$LOG"
@@ -474,8 +474,8 @@ for _ in $(seq 1 80); do
 done
 dcsh 'ping -c 1 -W 1 10.191.0.1 >/dev/null 2>&1' || fail "client A cannot reach server tunnel IP after bringup"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/labctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB.log 2>&1'
-wait_for_log /root/e2e/cliB.log 'labctl: interface woobeat up' cliB \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB.log 2>&1'
+wait_for_log /root/e2e/cliB.log 'wooctl: interface woobeat up' cliB \
   || fail "client B did not come up"
 log "=== cliB.log ==="
 dc cat /root/e2e/cliB.log | tee -a "$LOG"
@@ -698,11 +698,11 @@ dcsh 'ip -n clientb addr add 192.168.98.3/24 dev veth-cb'
 stop_by_pidfile clientB /root/e2e/cliB.pid cliB-kernel-rebuild
 stop_by_pidfile clientA /root/e2e/cliA.pid cliA-kernel-rebuild
 dcsh 'rm -f /root/e2e/cacheA.json /root/e2e/cacheB.json /tmp/woobeat-state.json'
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/labctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA.log 2>&1'
-wait_for_log /root/e2e/cliA.log 'labctl: interface woobeat up' cliA-rebuild \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/wooctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA.log 2>&1'
+wait_for_log /root/e2e/cliA.log 'wooctl: interface woobeat up' cliA-rebuild \
   || fail "client A did not come up for direct rebuild"
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/labctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB.log 2>&1'
-wait_for_log /root/e2e/cliB.log 'labctl: interface woobeat up' cliB-rebuild \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB.log 2>&1'
+wait_for_log /root/e2e/cliB.log 'wooctl: interface woobeat up' cliB-rebuild \
   || fail "client B did not come up for direct rebuild"
 A_REBUILD_PING=0
 for _ in $(seq 1 80); do
@@ -821,29 +821,29 @@ dcsh "grep -v private-key /root/e2e/cfg-alice.yaml" | tee -a "$LOG"
 log "=== cfg-bob.yaml (userspace, no key material) ==="
 dcsh "grep -v private-key /root/e2e/cfg-bob.yaml" | tee -a "$LOG"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/labctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA-us.log 2>&1'
-wait_for_log /root/e2e/cliA-us.log 'labctl: interface woobeat up' cliA-us \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliA.pid; exec /root/e2e/wooctl up -c /root/e2e/cfg-alice.yaml > /root/e2e/cliA-us.log 2>&1'
+wait_for_log /root/e2e/cliA-us.log 'wooctl: interface woobeat up' cliA-us \
   || fail "userspace client A did not come up"
 log "=== cliA-us.log ==="
 dc cat /root/e2e/cliA-us.log | tee -a "$LOG"
-dcsh 'grep -q "labctl: carrier userspace" /root/e2e/cliA-us.log' || fail "client A did not report carrier userspace"
+dcsh 'grep -q "wooctl: carrier userspace" /root/e2e/cliA-us.log' || fail "client A did not report carrier userspace"
 A_PING_SRV=0
 for _ in $(seq 1 80); do
   if dcsh 'ping -c 1 -W 1 10.191.0.1 >/dev/null 2>&1'; then A_PING_SRV=1; break; fi
   sleep 0.25
 done
 [ "$A_PING_SRV" -eq 1 ] || fail "userspace client A cannot reach server tunnel IP after bringup"
-STATUS_US=$(dc /root/e2e/labctl status 2>&1 || true)
-log "=== labctl status (userspace A) ==="
+STATUS_US=$(dc /root/e2e/wooctl status 2>&1 || true)
+log "=== wooctl status (userspace A) ==="
 printf '%s\n' "$STATUS_US" | tee -a "$LOG"
 printf '%s\n' "$STATUS_US" | grep -qF 'carrier: userspace' || fail "status missing carrier userspace: [$STATUS_US]"
 
-"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/labctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB-us.log 2>&1'
-wait_for_log /root/e2e/cliB-us.log 'labctl: interface woobeat up' cliB-us \
+"$DOCKER_BIN" exec -d "$CT" sh -c 'echo $$ > /root/e2e/cliB.pid; exec ip netns exec clientb /root/e2e/wooctl up -c /root/e2e/cfg-bob.yaml > /root/e2e/cliB-us.log 2>&1'
+wait_for_log /root/e2e/cliB-us.log 'wooctl: interface woobeat up' cliB-us \
   || fail "userspace client B did not come up"
 log "=== cliB-us.log ==="
 dc cat /root/e2e/cliB-us.log | tee -a "$LOG"
-dcsh 'grep -q "labctl: carrier userspace" /root/e2e/cliB-us.log' || fail "client B did not report carrier userspace"
+dcsh 'grep -q "wooctl: carrier userspace" /root/e2e/cliB-us.log' || fail "client B did not report carrier userspace"
 B_PING_SRV_US=0
 for _ in $(seq 1 80); do
   if dcsh 'ip netns exec clientb ping -c 1 -W 1 10.191.0.1 >/dev/null 2>&1'; then B_PING_SRV_US=1; break; fi
@@ -953,9 +953,9 @@ dc cat /root/e2e/cliA-us.log | tee -a "$LOG"
 log "=== srv-us.log (teardown) ==="
 dc cat /root/e2e/srv-us.log | tee -a "$LOG"
 
-dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliB-us.log' || fail "userspace clientB missing down line"
-dcsh 'grep -q "labctl: interface woobeat down" /root/e2e/cliA-us.log' || fail "userspace clientA missing down line"
-dcsh 'grep -q "labctl: interface woobeat-srv down" /root/e2e/srv-us.log' || fail "server missing down line"
+dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliB-us.log' || fail "userspace clientB missing down line"
+dcsh 'grep -q "wooctl: interface woobeat down" /root/e2e/cliA-us.log' || fail "userspace clientA missing down line"
+dcsh 'grep -q "wooctl: interface woobeat-srv down" /root/e2e/srv-us.log' || fail "server missing down line"
 
 if dc ip link show woobeat >/dev/null 2>&1; then fail "woobeat link still exists in root netns"; fi
 if dcsh 'ip -n clientb link show woobeat' >/dev/null 2>&1; then fail "woobeat link still exists in clientb netns"; fi
@@ -966,7 +966,7 @@ if dcsh 'test -e /tmp/woobeat-state.json || test -e /tmp/woobeat-server-state.js
   dcsh 'ls -l /tmp/woobeat-state.json /tmp/woobeat-server-state.json 2>/dev/null || true' | tee -a "$LOG"
   fail "state file still exists after teardown"
 fi
-if dcsh 'pgrep -x labctl >/dev/null'; then fail "labctl process still running after teardown"; fi
+if dcsh 'pgrep -x wooctl >/dev/null'; then fail "wooctl process still running after teardown"; fi
 log "teardown_checks=links_absent nft_absent state_absent procs_absent direct_peers_absent"
 
 "$DOCKER_BIN" rm -f "$CT" >/dev/null 2>&1 || true
