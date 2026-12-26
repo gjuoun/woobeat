@@ -10,6 +10,6 @@
     },
   },
   "packages": {
-    "@gjuoun/domain-ts": ["@gjuoun/domain-ts@github:gjuoun/domain-ts#2526bd8", { "bin": { "domain-ts": "./dist/cli.js" } }, "gjuoun-domain-ts-2526bd8", "sha512-suBVcfRC6yZhnn1Gx35+oKX/K5+Q5Al33k6RkrQSgm6OuSiObBsRhORPZme4h+nZ6Iji9591tqxIPDKdZtf3ig=="],
+    "@gjuoun/domain-ts": ["@gjuoun/domain-ts@github:gjuoun/domain-ts#e29f53f", { "bin": { "domain-ts": "./dist/cli.js" } }, "gjuoun-domain-ts-e29f53f", "sha512-aaIJkqUOECk7QFXioJbHHSqfznNQBT2NoFF6U7jHHzr5mPFTUGeKTxuxXWO/o1P+p2xUcfhM4PX49MAeAZLbMQ=="],
   }
 }
