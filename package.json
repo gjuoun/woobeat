@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "@gjuoun/domain-ts": "github:gjuoun/domain-ts"
-  }
+  },
+  "trustedDependencies": [
+    "@gjuoun/domain-ts"
+  ]
 }
