@@ -12,8 +12,12 @@ export const LABELS: Record<Status, string> = {
 	gap: "gap",
 };
 
-export const REPO = ".";
+export interface WoobeatFields {
+	readonly status: Status;
+	readonly does: string;
+	readonly api?: string;
+}
 
-export const { area, feature, defineMap, isStatus } = makeDsl(STATUSES);
+export const { area, feature, defineMap } = makeDsl<WoobeatFields>(STATUSES);
 
-export type MapNodes = Readonly<Record<string, Def<Status>>>;
+export type MapNodes = Readonly<Record<string, Def<WoobeatFields>>>;
